@@ -7,19 +7,19 @@ path: "/docs/operations/observability"
 
 # Observability
 
-Adhar collects metrics, logs, traces and cost through one contract (OpenTelemetry), stores them in one tier (the Grafana LGTM stack) and shows them in one place (Grafana). This page is for platform engineers who run that stack and developers who want their service visible in it. It covers how signals flow, what you get with no setup, the two things a service must do itself, and how to investigate, alert and size storage.
+Observability means you can see what your services are doing: their numbers (metrics), their messages (logs), the path of each request (traces) and what they cost. Adhar collects all four in one way, stores them in one place and shows them in Grafana. This page shows what you get for free, the two things your service must add, and how to investigate, alert and size storage.
 
 ## At a glance
 
 | | |
 |---|---|
-| **Collection** | Grafana Alloy (OTLP receiver, scraper, log tailer); Hubble for network flows |
-| **Storage** | Prometheus (10d, pod-local), Mimir (long-term), Loki, Tempo, Pyroscope (opt-in) |
-| **UX** | Grafana — metrics, logs, traces, profiles and cost, cross-linked |
-| **Alert routing** | Alertmanager to the Console's Notification Center. Grafana OnCall ships for schedules and paging, but is not wired to Alertmanager by default |
-| **Fleet (T3)** | Hub-and-spoke — spokes ship telemetry through Alloy and keep no stores of their own |
-| **For your apps** | Free: pod logs, flows, Kubernetes state. Opt-in: a `ServiceMonitor` or an OTLP exporter |
-| **Cost** | OpenCost for attribution; `adhar-cost-governance` records `adhar:namespace_cost_usd:*` from resource requests |
+| **Collection** | Grafana Alloy (takes OTLP, scrapes metrics, reads logs); Hubble for network flows |
+| **Storage** | Prometheus (10d, inside the pod), Mimir (long-term), Loki, Tempo, Pyroscope (opt-in) |
+| **Where you look** | Grafana: metrics, logs, traces, profiles and cost, linked to each other |
+| **Alert delivery** | Alertmanager sends to the Console's Notification Center. Grafana OnCall ships for schedules and paging, but Alertmanager does not send to it by default |
+| **Fleet (T3)** | Hub-and-spoke: workload clusters send data through Alloy and keep no stores of their own |
+| **For your apps** | Free: pod logs, network flows, Kubernetes state. You add: a `ServiceMonitor` or an OTLP exporter |
+| **Cost** | OpenCost for who-spends-what; `adhar-cost-governance` records `adhar:namespace_cost_usd:*` from resource requests |
 
 ## How it works
 
@@ -27,17 +27,17 @@ Adhar collects metrics, logs, traces and cost through one contract (OpenTelemetr
 gd-observability-signals
 ```
 
-Three decisions shape the design.
+Three choices shape the design:
 
-- **OpenTelemetry is the collection contract.** Workloads never talk to a storage backend. They send OTLP to Alloy, or expose `/metrics` for Alloy or Prometheus to scrape. The platform can change where data lands without touching an application.
-- **The Grafana LGTM stack is storage and UX.** LGTM is Loki (logs), Grafana (the UI), Tempo (traces) and Mimir (long-term metrics); Pyroscope adds profiles. Loki and Mimir write to object storage, so their retention is a policy decision, not a disk limit. Tempo, as shipped, keeps traces on local storage for a short window (see [Retention](#retention-and-object-storage-sizing)).
-- **Fleets are hub-and-spoke.** Workload clusters run no telemetry stores. Alloy is their only observability component, and everything flows to the management cluster's stores, stamped with a cluster name. One query spans the fleet.
+- **OpenTelemetry (OTLP) is the one way in.** OpenTelemetry is the open standard for sending metrics, logs and traces. Apps never talk to a storage system. They send OTLP to Alloy, or serve `/metrics` for Alloy or Prometheus to read. So the platform can move the data without touching any app.
+- **The Grafana LGTM stack stores and shows it.** LGTM is Loki (logs), Grafana (the UI), Tempo (traces) and Mimir (long-term metrics). Pyroscope adds profiles. Loki and Mimir write to object storage, so how long they keep data is a setting, not a disk limit. Tempo, as shipped, keeps traces on local storage for a short time (see [Retention](#retention-and-object-storage-sizing)).
+- **Fleets are hub-and-spoke.** Workload clusters (spokes) run no stores. Alloy is their only observability part. Everything flows to the management cluster (the hub), tagged with a cluster name. One query covers the whole fleet.
 
-> **Note:** The local profile enables only `kube-prometheus` and `metrics-server`, which gives you Prometheus, Grafana and Alertmanager. Alloy, Loki, Tempo and Mimir are production-profile packages. Enable them locally with `adhar stack enable` if you have the capacity (see [Customization](/docs/operations/customization)).
+> **Note:** The local profile turns on only `kube-prometheus` and `metrics-server`. That gives you Prometheus, Grafana and Alertmanager. Alloy, Loki, Tempo and Mimir are production-profile packages. You can turn them on locally (set their stack entries to `enabled: "true"`, or `adhar stack enable`) if your machine has room. See [Customization](/docs/operations/customization).
 
 ### Where Alloy sends data
 
-The endpoints in the diagram are not compiled in. Alloy reads them, via `envFrom`, from the `observability-hub` ConfigMap in `adhar-system`. On the management cluster the defaults are in-cluster service URLs:
+The addresses in the diagram are not built in. Alloy reads them from the `observability-hub` ConfigMap in `adhar-system`. On the management cluster they point at in-cluster services:
 
 | Key | Default on the management cluster |
 |---|---|
@@ -46,7 +46,7 @@ The endpoints in the diagram are not compiled in. Alloy reads them, via `envFrom
 | `HUB_TEMPO_URL` | `http://tempo.adhar-system.svc.cluster.local:4318` |
 | `HUB_CLUSTER_NAME` | `management` |
 
-> **Warning:** In-cluster, metrics must go through `mimir-gateway`, never straight to the distributor. Mimir runs multi-tenant, and the distributor answers `401 no org id` to any push without an `X-Scope-OrgID` header. Alloy sends none; the gateway's nginx injects the tenant. Grafana reads through the same gateway, so its datasource looks healthy even when every push is being refused.
+> **Warning:** Inside the cluster, metrics must go through `mimir-gateway`, never straight to the distributor. Mimir keeps each tenant's data apart, and the distributor answers `401 no org id` to any push without an `X-Scope-OrgID` header. Alloy sends no such header; the gateway adds it. Grafana reads through the same gateway, so it looks healthy even when every push is being refused.
 
 ### Shipping from a workload cluster
 
@@ -54,53 +54,62 @@ The endpoints in the diagram are not compiled in. Alloy reads them, via `envFrom
 nop-fleet-telemetry
 ```
 
-On a spoke, override the same four keys with the hub's external Gateway URLs and the spoke's own name:
+A spoke needs the same four keys, set to the hub's public Gateway addresses and the spoke's own name. For a data plane it manages, the Adhar controller writes this ConfigMap for you. For any other spoke, apply it yourself:
 
 ```yaml
-# kubectl -n adhar-system edit configmap observability-hub   (on the SPOKE)
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: observability-hub
+  namespace: adhar-system
 data:
-  HUB_MIMIR_URL: https://mimir.platform.example.com/api/v1/push
+  HUB_MIMIR_URL: https://mimir.platform.example.com/api/v1/push    # the hub's Mimir route
   HUB_LOKI_URL: https://loki.platform.example.com/loki/api/v1/push
   HUB_TEMPO_URL: https://tempo.platform.example.com
-  HUB_CLUSTER_NAME: wl-blr1
+  HUB_CLUSTER_NAME: wl-blr1                                         # this spoke's name, added to every sample
 ```
 
-The hub's ingestion routes sit behind a Keycloak oauth2-proxy in bearer mode. A spoke must present an access token, obtained with `client_credentials` against the `mimir`, `loki` or `tempo` client.
+```bash
+# on the SPOKE; ArgoCD ignores fields written by the "adhar" field manager, so it keeps these values
+kubectl apply --server-side --field-manager=adhar -f observability-hub.yaml
+```
+
+The hub's routes sit behind a Keycloak oauth2-proxy in bearer mode. So a spoke must send an access token. It gets one with `client_credentials` from the `mimir`, `loki` or `tempo` Keycloak client.
 
 ## What ships enabled
 
-The two profiles differ on purpose: the local core keeps a laptop usable.
+The two profiles differ on purpose: the local set keeps a laptop usable.
 
 | Package | Local | Prod | What it gives you |
 |---|---|---|---|
-| `observability/metrics-server` | on | on | `kubectl top`, HPA input |
-| `observability/kube-prometheus` | on | on | Prometheus, Grafana, Alertmanager, and 100+ curated dashboards (the chart's own defaults are switched off) |
-| `observability/alloy` | off | on | OTLP receiver, log shipping, hub forwarding |
+| `observability/metrics-server` | on | on | `kubectl top`, input for autoscaling |
+| `observability/kube-prometheus` | on | on | Prometheus, Grafana, Alertmanager, and 100+ chosen dashboards (the chart's own defaults are off) |
+| `observability/alloy` | off | on | OTLP receiver, log shipping, sending to the hub |
 | `loki` (`observability/loki-stack`) | off | on | Log storage |
 | `observability/tempo` | off | on | Trace storage and span metrics |
 | `observability/mimir` | off | on | Long-term metrics |
-| `observability/hubble` | off | on | Network flow visibility |
-| `observability/opencost`, `adhar-cost-governance` | off | on | Cost attribution and budget alerts |
+| `observability/hubble` | off | on | Network flow view |
+| `observability/opencost`, `adhar-cost-governance` | off | on | Cost per team and budget alerts |
 | `observability/oncall` | off | on | Paging and schedules |
 | `application/adhar-scorecards` | off | on | Production-readiness grades (see [Scorecards](#production-readiness-scorecards)) |
-| `observability/beyla` | off | off | eBPF auto-instrumentation — opt-in |
-| `observability/pyroscope` | off | off | Continuous profiling — opt-in |
+| `observability/beyla` | off | off | eBPF auto-instrumentation, opt-in |
+| `observability/pyroscope` | off | off | Continuous profiling, opt-in |
 
 ## What you get with no setup
 
-- **Pod logs.** Alloy tails every container's stdout and stderr. Before writing to Loki it labels each stream with `namespace`, `pod`, `container`, `node` and `app`, which is what makes namespace filtering and Grafana's log-volume panel work.
-- **Kubernetes state and node metrics**, plus every platform component. Each package ships its own `ServiceMonitor` or `PodMonitor` and a Grafana dashboard.
-- **Network flows** from Hubble (production profile): every connection and every policy verdict.
-- **Cost**, attributed per namespace by OpenCost (production profile).
-- **Automatic discovery.** Prometheus runs with `serviceMonitorSelector`, `podMonitorSelector` and `ruleSelector` all empty and `*NilUsesHelmValues: false`, so it picks up monitors and rules from any namespace with no extra label. The Grafana dashboard sidecar runs `searchNamespace: ALL` for the same reason.
+- **Pod logs.** Alloy reads every container's output. Before saving to Loki, it labels each stream with `namespace`, `pod`, `container`, `node` and `app`. That is what lets you filter by namespace and see Grafana's log-volume panel.
+- **Kubernetes and node metrics**, plus every platform part. Each package ships its own `ServiceMonitor` or `PodMonitor` and a Grafana dashboard.
+- **Network flows** from Hubble (production profile): every connection and every allow/deny decision.
+- **Cost** per namespace, from OpenCost (production profile).
+- **Automatic pickup.** Prometheus runs with `serviceMonitorSelector`, `podMonitorSelector` and `ruleSelector` all empty, and `*NilUsesHelmValues: false`. So it finds monitors and rules in any namespace, with no extra label. Grafana's dashboard sidecar uses `searchNamespace: ALL` for the same reason.
 
 ## Instrument your service
 
-A service has two things to do. Each is one object or one environment variable.
+Your service has two jobs. Each is one object or one environment variable.
 
 ### Metrics: ship a ServiceMonitor
 
-Expose `/metrics` on your Service's port, then commit this next to your Deployment. Services scaffolded from the web-service golden-path templates do not need one: they push metrics to Alloy over OTLP, as the next section describes.
+A `ServiceMonitor` tells Prometheus "read metrics from this Service". Serve `/metrics` on your Service's port, then commit this next to your Deployment. Argo CD applies it. Services made from the web-service golden-path templates do not need one: they push metrics to Alloy over OTLP, as the next section shows.
 
 ```yaml
 apiVersion: monitoring.coreos.com/v1
@@ -109,59 +118,59 @@ metadata:
   name: checkout
   namespace: checkout
   annotations:
-    argocd.argoproj.io/sync-wave: "10"   # CRDs may not exist on first boot
+    argocd.argoproj.io/sync-wave: "10"   # apply late: the CRDs may not exist on first boot
   labels:
     app.kubernetes.io/name: checkout
 spec:
   jobLabel: app.kubernetes.io/name       # makes the Prometheus `job` label = checkout
   namespaceSelector:
-    matchNames: [checkout]
+    matchNames: [checkout]               # look in this namespace
   selector:
     matchLabels:
-      app.kubernetes.io/name: checkout
+      app.kubernetes.io/name: checkout   # must match your Service's labels exactly
   endpoints:
-    - port: http
+    - port: http                         # the Service port name
       path: /metrics
-      interval: 60s
+      interval: 60s                      # read once a minute
 ```
 
 ### Traces, app metrics and logs: send OTLP to Alloy
 
-Point your OpenTelemetry SDK at Alloy. Alloy fans the three signals out to Tempo, Mimir and Loki. This needs the production-profile packages (Alloy, Tempo, Mimir and Loki are off locally).
+Point your OpenTelemetry SDK at Alloy. Alloy splits the three signals out to Tempo, Mimir and Loki. This needs the production-profile packages (Alloy, Tempo, Mimir and Loki are off locally). Add this to your container:
 
 ```yaml
 env:
   - name: OTEL_EXPORTER_OTLP_ENDPOINT
-    value: http://alloy.adhar-system.svc.cluster.local:4318
+    value: http://alloy.adhar-system.svc.cluster.local:4318   # Alloy's OTLP HTTP port
   - name: OTEL_SERVICE_NAME
-    value: checkout
+    value: checkout                                           # the name you search by
 ```
 
-> **Note:** The stock Alloy chart publishes only its own `:12345`. Adhar adds `4317` and `4318` to both the container and the Service through `alloy.extraPorts`. If you run a stock Alloy chart elsewhere and OTLP does nothing, check the Service ports first.
+> **Note:** The stock Alloy chart opens only its own port `12345`. Adhar adds `4317` and `4318` to the container and the Service through `alloy.extraPorts`. If you run a stock Alloy chart elsewhere and OTLP does nothing, check the Service ports first.
 
-To avoid code changes altogether, enable `observability/beyla`. It is eBPF auto-instrumentation that produces basic spans. It is off by default because it runs an agent on every node.
+To skip code changes entirely, turn on `observability/beyla`. It is eBPF auto-instrumentation that creates basic spans. It is off by default because it runs an agent on every node.
 
-### Verify a service end to end
+### Check a service end to end
 
-Verify at the reader, with a query that must return data. A healthy-looking configuration proves nothing.
+Check from the reading side, with a query that must return data. A config that looks right proves nothing.
 
-1. **The monitor exists and selects your Service.**
+1. **The monitor exists and matches your Service.**
 
    ```bash
    kubectl -n checkout get servicemonitor checkout
    kubectl -n checkout get svc -l app.kubernetes.io/name=checkout   # the selector must match
    ```
 
-2. **Prometheus is scraping it.** Port-forward and ask for the target's `up` series.
+2. **Prometheus is reading it.** Port-forward, then ask for the `up` series.
 
    ```bash
    kubectl -n adhar-system port-forward svc/prometheus-kube-prometheus-prometheus 9090:9090 &
    adhar metrics list --query 'up{job="checkout"}' --prometheus-url http://localhost:9090
    ```
 
-   **Check:** one series per pod with value `1`. No series means the selector missed. `0` means the target is down.
+   **Check:** one series per pod, with value `1`. No series means the selector missed. `0` means the target is down.
 
-3. **Traces arrive in Tempo.** Send one real request, then search for it.
+3. **Traces reach Tempo.** Send one real request, then search for it.
 
    ```bash
    kubectl -n adhar-system port-forward svc/tempo 3200:3200 &
@@ -172,19 +181,19 @@ Verify at the reader, with a query that must return data. A healthy-looking conf
 
 4. **Logs carry Kubernetes labels.** In Grafana Explore, query Loki with `{namespace="checkout"}`.
 
-   **Check:** lines appear and can be filtered by `pod` and `container`.
+   **Check:** lines appear, and you can filter them by `pod` and `container`.
 
-5. **The cross-links work.** Open a trace from step 3 and follow its link into Loki. The jump filters on `service.name` / `k8s.pod.name` and the trace ID within ±5 minutes.
+5. **The links between signals work.** Open a trace from step 3 and follow its link into Loki. The jump filters on `service.name` / `k8s.pod.name` and the trace ID, within ±5 minutes.
 
-   **Check:** matching log lines appear. If the result is empty while both stores have data, confirm that the spans carry `service.name` (set `OTEL_SERVICE_NAME`) and that your log lines include the trace ID.
+   **Check:** matching log lines appear. If nothing shows while both stores have data, check that spans carry `service.name` (set `OTEL_SERVICE_NAME`) and that your log lines include the trace ID.
 
 ## Use it
 
-Every UI is behind Keycloak SSO on the platform host:
+Every UI sits behind Keycloak single sign-on on the platform host:
 
 ```text
 https://grafana.<host>      dashboards, Explore, alerting
-https://prometheus.<host>   raw PromQL (oauth2-proxy fronted)
+https://prometheus.<host>   raw PromQL (behind oauth2-proxy)
 https://hubble.<host>       live network flows
 https://opencost.<host>     cost UI
 https://oncall.<host>       schedules and escalation
@@ -192,23 +201,23 @@ https://oncall.<host>       schedules and escalation
 
 ### Investigate in Grafana
 
-In **Explore**, the datasources are cross-linked, so one investigation follows one path:
+In **Explore**, the data sources link to each other. So one investigation follows one path:
 
 ```diagram
 do-investigation
 ```
 
-1. Start on a metric spike in `Prometheus` or `Mimir`. Exemplars carry a `trace_id` and render a **View trace** button into Tempo.
-2. From the Tempo trace, `tracesToLogsV2` jumps to the Loki lines for that `service.name` / `k8s.pod.name` within ±5 minutes, filtered by trace ID. From a Loki line, the `TraceID` derived field goes back the other way.
-3. Use Tempo's service map and node graph. They work out of the box, because Tempo's metrics generator is enabled and remote-writes span metrics and service graphs into Mimir.
+1. Start on a metric spike in `Prometheus` or `Mimir`. Exemplars (sample points tied to a request) carry a `trace_id` and show a **View trace** button into Tempo.
+2. From the Tempo trace, `tracesToLogsV2` jumps to the Loki lines for that `service.name` / `k8s.pod.name` within ±5 minutes, filtered by trace ID. From a Loki line, the `TraceID` field links back.
+3. Use Tempo's service map and node graph. They work out of the box, because Tempo's metrics generator is on and writes span metrics and service graphs into Mimir.
 
 ### Investigate from the CLI
 
 ```bash
 adhar get status                 # platform conditions + per-package health
-adhar metrics list               # every ServiceMonitor the cluster knows about
+adhar metrics list               # every ServiceMonitor the cluster knows
 adhar metrics alert              # firing and pending alerts from /api/v1/alerts
-adhar metrics dashboard          # dashboards provisioned in the cluster
+adhar metrics dashboard          # dashboards installed in the cluster
 adhar traces search --tags 'service.name=checkout http.status_code=500' --tempo-url http://localhost:3200
 adhar logs --namespace checkout --search "timeout" --lines 200
 adhar cost                       # spend per namespace, against declared budgets
@@ -217,14 +226,14 @@ cilium status
 hubble observe --since 5m --namespace checkout
 ```
 
-> **Note:** Two CLI details to know.
+> **Note:** Two CLI details:
 >
-> - `adhar metrics` and `adhar traces` default to service URLs that do not exist on an Adhar cluster (a `monitoring` namespace and old service names). Port-forward first, then pass `--prometheus-url` or `--tempo-url`. `adhar cost` needs no flag: it reaches Prometheus through the API server's service proxy, authorised by your own RBAC.
+> - `adhar metrics` and `adhar traces` default to service addresses that do not exist on an Adhar cluster (a `monitoring` namespace and old service names). Port-forward first, then pass `--prometheus-url` or `--tempo-url`. `adhar cost` needs no flag: it reaches Prometheus through the API server's service proxy, using your own permissions.
 > - Filter traces with `--tags 'service.name=<name>'`. The `search` subcommand does not accept the `--service` and `--operation` flags shown in its help examples; it fails with `unknown flag: --service`.
 
 ## Add a dashboard
 
-Dashboards are ConfigMaps. Grafana runs with `allowUiUpdates: false`, so anything saved in the UI is lost on the next pod restart. Export the JSON and commit it.
+Dashboards are ConfigMaps. Grafana runs with `allowUiUpdates: false`, so anything you save in the UI is lost when the pod restarts. Export the JSON and commit it as a ConfigMap:
 
 ```yaml
 apiVersion: v1
@@ -233,7 +242,7 @@ metadata:
   name: adhar-dashboard-checkout
   namespace: adhar-system
   labels:
-    grafana_dashboard: "1"          # the sidecar selects on this
+    grafana_dashboard: "1"          # Grafana's sidecar loads ConfigMaps with this label
   annotations:
     grafana_folder: "Application"   # Platform | Application
 data:
@@ -241,11 +250,11 @@ data:
     { "title": "Checkout", "panels": [ ... ] }
 ```
 
-Pin panel datasources to the fixed UIDs: `prometheus`, `mimir`, `loki`, `tempo`, `pyroscope`, `alertmanager`. A dashboard that references a generated UID renders "datasource not found".
+Point each panel at a fixed data source UID: `prometheus`, `mimir`, `loki`, `tempo`, `pyroscope` or `alertmanager`. A dashboard that uses a generated UID shows "datasource not found".
 
 ## Add an alert
 
-Alerts are `PrometheusRule` objects, picked up from any namespace.
+An alert is a `PrometheusRule`. Prometheus picks it up from any namespace. Commit it next to your app.
 
 ```diagram
 nop-alert-routing
@@ -263,74 +272,76 @@ spec:
     - name: checkout.slo
       rules:
         - alert: CheckoutErrorBudgetBurn
-          expr: |
+          expr: |                                   # share of requests that failed with 5xx
             sum(rate(http_requests_total{job="checkout",code=~"5.."}[5m]))
             / sum(rate(http_requests_total{job="checkout"}[5m])) > 0.02
-          for: 10m
-          labels: {severity: critical}
+          for: 10m                                  # must stay true for 10 minutes
+          labels: {severity: critical}              # critical | warning | info
           annotations:
             summary: checkout is serving >2% 5xx
             runbook_url: https://wiki.example.com/runbooks/checkout-error-budget   # your own runbook
 ```
 
-Routing is already wired:
+Delivery is already set up:
 
 | Behaviour | Shipped setting |
 |---|---|
 | Grouping | By `namespace` and `alertname` (`group_wait: 30s`, `group_interval: 5m`, `repeat_interval: 12h`) |
-| Delivery | The Console's Notification Center, over an authenticated webhook |
-| Heartbeat | `Watchdog` routes to `null` |
-| Inhibition | `critical` inhibits `warning` and `info`; `warning` inhibits `info`, for the same namespace and alert name |
+| Delivery | The Console's Notification Center, over a webhook that needs a token |
+| Heartbeat | `Watchdog` goes to `null` |
+| Muting | `critical` mutes `warning` and `info`; `warning` mutes `info`, for the same namespace and alert name |
 
 Grafana OnCall is installed in production for schedules and escalation, but no Alertmanager route sends to it. To page through OnCall, add an OnCall integration and an Alertmanager receiver for it.
 
 ## Retention and object-storage sizing
 
-Loki and Mimir write to the platform's S3-compatible object store (RustFS), so growth costs storage, not availability. The shipped defaults:
+Loki and Mimir write to the platform's S3-compatible object store (RustFS). So growth costs storage, not uptime. The shipped defaults:
 
-| Store | Retention | Backing |
+| Store | Keeps data for | Where it lives |
 |---|---|---|
-| Prometheus | `10d` | Pod-local `emptyDir` (no PVC by default), so a rescheduled pod starts empty; Mimir is the durable tier |
+| Prometheus | `10d` | Inside the pod (`emptyDir`, no PVC by default). A moved pod starts empty; Mimir is the lasting copy |
 | Mimir | Object-store lifecycle | Buckets `mimir-blocks`, `mimir-ruler`, `mimir-alertmanager` |
 | Loki | `retention_period: 720h` (30d) | Bucket `loki`, plus a 50Gi index/cache PVC |
-| Tempo | `block_retention: 24h` | `local` backend inside the pod, no PVC — traces do not survive a pod restart. Point `storage.trace` at the object store if you need more |
-| Alertmanager | `120h` | Pod-local (no PVC by default) — notification state, not telemetry |
+| Tempo | `block_retention: 24h` | `local` backend inside the pod, no PVC: traces are lost when the pod restarts. Point `storage.trace` at the object store to keep more |
+| Alertmanager | `120h` | Inside the pod (no PVC by default). Notification state, not telemetry |
 
-> **Warning:** Keep Loki's PVC and its ingestion limits in proportion, and raise them together. Loki accepts `ingestion_rate_mb: 32` with 30 days of retention, and its index-shipper cache lives on the PVC. An undersized PVC does not degrade Loki, it stops it: the cache write hits `ENOSPC`, the store module fails to initialise (`err="short write"`), and `loki-0` enters `CrashLoopBackOff`. Grafana then reports "no Loki datasource configured" and "Log volume has not been configured" — configuration messages for a backend that is down.
+> **Warning:** Keep Loki's PVC and its intake limits in step, and raise them together. Loki accepts `ingestion_rate_mb: 32` with 30 days of retention, and its index cache lives on the PVC. A PVC that is too small does not slow Loki down, it stops it. The cache write hits `ENOSPC`, the store fails to start (`err="short write"`), and `loki-0` enters `CrashLoopBackOff`. Grafana then says "no Loki datasource configured" and "Log volume has not been configured". Those sound like config problems, but Loki is down.
 
 ## Alerts that predict outages
 
-Alert on leading indicators, not on everything.
+Alert on early warning signs, not on everything.
 
-| Area | Alert on | Why it leads |
+| Area | Alert on | Why it comes first |
 |---|---|---|
-| ArgoCD | Apps `Degraded`/`OutOfSync` > 15 min | A stack push briefly flips many apps `OutOfSync`; a state that persists is a real sync failure |
+| Argo CD | Apps `Degraded`/`OutOfSync` > 15 min | A stack push briefly flips many apps `OutOfSync`; a state that lasts is a real sync failure |
 | Databases | `lastFailedBackup` on any CNPG cluster | Your recovery point is already gone |
 | Capacity | PVC usage > 80% (object store, Loki, backup targets) | A full volume stops the store (see the Loki warning above) |
 | Capacity | Pods `Pending`; autoscaler `lastReason` at `maxWorkers reached` | The cluster wants to grow and is not allowed to |
-| Edge | 5xx rate; certificate expiry < 21 days | Wildcard renewal is DNS-01 and fails quietly |
-| Controllers | Reconcile error rate, workqueue depth | Reconciliation stops before anything looks unhealthy |
-| Cilium | Agent health, policy-drop anomalies (Hubble) | Policy regressions read as application bugs |
-| Cost | `AdharNamespaceBudgetWarning` at 80% of projected spend | 100% tells you after the money is spent |
+| Edge | 5xx rate; certificate expiry < 21 days | Wildcard renewal uses DNS-01 and fails quietly |
+| Controllers | Reconcile error rate, workqueue depth | Controllers stop before anything looks unhealthy |
+| Cilium | Agent health, unusual policy drops (Hubble) | Policy mistakes look like app bugs |
+| Cost | `AdharNamespaceBudgetWarning` at 80% of projected spend | At 100% the money is already spent |
 
 ### Cost budgets
 
-Cost alerting is opt-in. `adhar-cost-governance` ships its budget rule group empty, so installing it pages nobody. Declare a budget to switch it on:
+Cost alerts are opt-in. `adhar-cost-governance` ships its budget rule group empty, so installing it alerts nobody. Add a budget to the group in `stack/packages/observability/adhar-cost-governance/manifests/rules.yaml`, then run `adhar upgrade`:
 
 ```yaml
-# in the adhar.cost.budgets group of the adhar-cost-governance PrometheusRule
-- record: adhar:namespace_budget_usd:monthly
-  labels: {namespace: team-payments}
-  expr: vector(500)
+    - name: adhar.cost.budgets
+      interval: 300s
+      rules:
+        - record: adhar:namespace_budget_usd:monthly
+          labels: {namespace: team-payments}   # the team's namespace
+          expr: vector(500)                    # its monthly budget in USD
 ```
 
-The figures are the cost of resource **requests**, not usage. Requests are what the scheduler reserves, and so what denies capacity to everyone else.
+The figures are the cost of resource **requests**, not actual use. Requests are what the scheduler sets aside, so they are what other teams cannot use.
 
 ## Production readiness scorecards
 
-The `application/adhar-scorecards` package grades every service 0–100 (A–F) from in-cluster signals:
+The `application/adhar-scorecards` package grades every service from 0 to 100 (A to F), using signals in the cluster:
 
-- ArgoCD health and sync
+- Argo CD health and sync
 - probes
 - resource requests and limits
 - no `:latest` tag
@@ -338,7 +349,7 @@ The `application/adhar-scorecards` package grades every service 0–100 (A–F) 
 - HTTPRoute exposure
 - backup presence
 
-A CronJob scores every 30 minutes. To run it on demand and read the result:
+A CronJob scores every 30 minutes. To run it now and read the result:
 
 ```bash
 kubectl -n adhar-system create job \
@@ -351,24 +362,24 @@ kubectl -n adhar-system get configmap adhar-scorecards \
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| No metrics from my service | No `ServiceMonitor`, or its selector misses the Service labels | `adhar metrics list`; match `spec.selector.matchLabels` to the Service exactly |
+| No metrics from my service | No `ServiceMonitor`, or its selector misses the Service labels | `adhar metrics list`; make `spec.selector.matchLabels` match the Service exactly |
 | Monitor exists, target `DOWN` | The app does not serve `/metrics` on that port | `kubectl port-forward svc/<svc> 8080:http` then `curl localhost:8080/metrics` |
 | Monitor rejected on a fresh cluster | Prometheus Operator CRDs not installed yet | Add `argocd.argoproj.io/sync-wave: "10"` to every monitoring object |
-| Traces missing although the app sends OTLP | Wrong endpoint, or Alloy's Service does not publish 4317/4318 | Use `http://alloy.adhar-system.svc.cluster.local:4318`; check `kubectl -n adhar-system get svc alloy` lists both ports |
-| Spans arrive with no service name | `OTEL_SERVICE_NAME` unset | Set it — Alloy promotes `service.name` to the label dashboards key on |
+| Traces missing although the app sends OTLP | Wrong address, or Alloy's Service does not open 4317/4318 | Use `http://alloy.adhar-system.svc.cluster.local:4318`; check `kubectl -n adhar-system get svc alloy` lists both ports |
+| Spans have no service name | `OTEL_SERVICE_NAME` not set | Set it. Alloy turns `service.name` into the label dashboards use |
 | Grafana shows data, Mimir is empty | Pushed to the distributor, not `mimir-gateway` (`401 no org id`) | Fix `HUB_MIMIR_URL` in the `observability-hub` ConfigMap |
 | "No Loki datasource configured" | Loki is down, not misconfigured | `kubectl -n adhar-system logs loki-0`; look for `short write`, then grow the PVC |
-| Logs have no `namespace`/`pod` labels | The `discovery.relabel "pod_logs"` rules were dropped | Restore them in the Alloy config |
-| Spoke invisible in Grafana | `HUB_*` still in-cluster, or no bearer on the ingestion route | Override the ConfigMap; supply a `client_credentials` token for the `mimir`/`loki`/`tempo` client |
-| Dashboard edit vanished after a restart | `allowUiUpdates: false` — the UI is read-only by design | Export the JSON, commit it as a `grafana_dashboard: "1"` ConfigMap |
-| Panels show "datasource not found" | Dashboard pins a generated UID | Repin to `prometheus` / `mimir` / `loki` / `tempo` / `pyroscope` |
-| Alerts fire but nobody is told | Route lands on `null`, or the webhook token is missing | Check the route tree and `kubectl -n adhar-system get secret alertmanager-console-webhook` |
-| Nothing pages through OnCall | No Alertmanager receiver targets OnCall by default | Add an OnCall integration and a matching receiver |
-| `adhar traces search --service` fails with `unknown flag` | The flag is not registered on the `search` subcommand | Use `--tags 'service.name=<name>'` |
+| Logs have no `namespace`/`pod` labels | The `discovery.relabel "pod_logs"` rules were removed | Put them back in the Alloy config |
+| Spoke missing in Grafana | `HUB_*` still point in-cluster, or no token on the hub route | Set the ConfigMap; supply a `client_credentials` token for the `mimir`/`loki`/`tempo` client |
+| Dashboard edit gone after a restart | `allowUiUpdates: false`: the UI is read-only on purpose | Export the JSON, commit it as a `grafana_dashboard: "1"` ConfigMap |
+| Panels show "datasource not found" | The dashboard uses a generated UID | Change it to `prometheus` / `mimir` / `loki` / `tempo` / `pyroscope` |
+| Alerts fire but nobody is told | The route ends at `null`, or the webhook token is missing | Check the route tree and `kubectl -n adhar-system get secret alertmanager-console-webhook` |
+| Nothing pages through OnCall | No Alertmanager receiver sends to OnCall by default | Add an OnCall integration and a matching receiver |
+| `adhar traces search --service` fails with `unknown flag` | The flag does not exist on the `search` subcommand | Use `--tags 'service.name=<name>'` |
 
 ## Next steps
 
-- [Platform Services](/docs/core-concepts/platform-services) — the full observability package list.
-- [Production](/docs/operations/production) — sizing, HA, backup and the day-2 routine.
-- [Troubleshooting](/docs/reference/troubleshooting) — symptom-to-section lookup for the whole platform.
-- [CLI Reference](/docs/reference/cli) — `adhar metrics`, `adhar traces`, `adhar logs`, `adhar cost`.
+- [Platform Services](/docs/core-concepts/platform-services): the full list of observability packages.
+- [Production](/docs/operations/production): sizing, high availability, backup and the day-2 routine.
+- [Troubleshooting](/docs/reference/troubleshooting): find the fix from the symptom, for the whole platform.
+- [CLI Reference](/docs/reference/cli): `adhar metrics`, `adhar traces`, `adhar logs`, `adhar cost`.

@@ -7,40 +7,22 @@ path: "/adhar-kit/modules/test-commons"
 
 # Test Commons
 
-`adhar-kit-test-commons` is a test-scope library for services built on the kit. `@AdharIntegrationTest` starts the containers a test needs — PostgreSQL, MongoDB, Redis, Kafka, LocalStack, Toxiproxy, Dapr — once per JVM and points the Spring context at them. It also has base classes, WireMock and fault-injection helpers, contract matchers, and `@AdharBatchTest` for Spring Batch jobs.
+`adhar-kit-test-commons` makes integration tests easy to write. Put `@AdharIntegrationTest` on a test class, name the services it needs (PostgreSQL, MongoDB, Redis, Kafka, LocalStack, Toxiproxy, Dapr), and the library starts them in Docker and points Spring at them. It also has base classes, WireMock and network-fault helpers, contract checks, and `@AdharBatchTest` for Spring Batch jobs.
 
 ## At a glance
 
 | | |
 |---|---|
-| Artifact | `com.adhar.kit:adhar-kit-test-commons` (package `com.adhar.kit.test`); declare it with `<scope>test</scope>` |
+| Artifact | `com.adhar.kit:adhar-kit-test-commons` (package `com.adhar.kit.test`); add it with `<scope>test</scope>` |
 | Facade gate | None. It is not part of `adhar-kit-starter` |
-| Facade | `TestContainerFacade` (programmatic container control) |
-| Dependencies | **All `provided`**: Spring Boot Test, Testcontainers and its modules, WireMock, AssertJ, REST Assured, Awaitility, Spring Batch Test, `adhar-kit-commons`, `adhar-kit-batch`. Your build must declare the ones you use. |
+| Facade | `TestContainerFacade` (start and stop containers from code) |
+| Dependencies | **All `provided`**: Spring Boot Test, Testcontainers and its modules, WireMock, AssertJ, REST Assured, Awaitility, Spring Batch Test, `adhar-kit-commons`, `adhar-kit-batch`. Your build must add the ones you use. |
 | Needs | A Docker daemon, or a compatible endpoint, for every container helper |
 | Frameworks | Spring Boot (`@SpringBootTest`) |
 
-## How it works
-
-```diagram
-nka-test-containers
-```
-
-Each container helper (`PostgresTestContainer`, `KafkaTestContainer`, …) holds a static singleton, so every test class in a JVM shares one container per type. `TestContainerRegistry` tracks them on a shared Docker network and stops them in order.
-
-| `AdharContainer` | Image | Properties published |
-|---|---|---|
-| `POSTGRES` | `postgres:15-alpine` | `spring.datasource.url`, `.username`, `.password` |
-| `MONGO` | `mongo:6.0` | `spring.data.mongodb.uri` |
-| `REDIS` | `redis:7-alpine` | `spring.data.redis.host`, `spring.data.redis.port` |
-| `KAFKA` | `confluentinc/cp-kafka:7.5.0` | `spring.kafka.bootstrap-servers` |
-| `LOCALSTACK` | `localstack/localstack:3.4` | `aws.endpoint`, `aws.region`, `aws.accessKeyId`, `aws.secretAccessKey` |
-| `TOXIPROXY` | `ghcr.io/shopify/toxiproxy:2.5.0` | `toxiproxy.control.port` |
-| `DAPR` | `daprio/daprd:1.13.5` | `dapr.http.endpoint`, `dapr.grpc.port` |
-
 ## Add it
 
-With the BOM imported, declare the module and the Testcontainers modules for the containers you use. Spring Boot's BOM manages the Testcontainers versions.
+With the BOM imported, add the module and the Testcontainers modules for the containers you use. Spring Boot's BOM manages the Testcontainers versions.
 
 ```xml
 <dependency>
@@ -74,11 +56,9 @@ With the BOM imported, declare the module and the Testcontainers modules for the
 | `TOXIPROXY` | `testcontainers-toxiproxy` |
 | `REDIS`, `DAPR` | `testcontainers` (core) |
 
-## Use it
+## Write an integration test
 
-### Write an integration test
-
-`@AdharIntegrationTest` is `@ExtendWith(AdharKitExtension.class)` + `@SpringBootTest` + the dynamic-property configuration:
+`@AdharIntegrationTest` combines `@ExtendWith(AdharKitExtension.class)`, `@SpringBootTest` and the setup that passes container addresses to Spring:
 
 ```java
 import com.adhar.kit.test.junit.AdharContainer;
@@ -101,21 +81,43 @@ class OrderServiceIT {
 }
 ```
 
-**Check:** the test log shows each container starting once; a second test class with the same containers reuses them.
+**Check:** the test log shows each container starting once. A second test class with the same containers reuses them.
 
 Besides `@ContainerProperty` fields and parameters, the extension can inject a `ContainerConnectionInfo` (`get(key)`, `asMap()`) or the `TestContainerRegistry`.
 
+## How it works
+
+```diagram
+nka-test-containers
+```
+
+Each container helper (`PostgresTestContainer`, `KafkaTestContainer`, …) keeps one static instance. So all test classes in a JVM share one container of each type. `TestContainerRegistry` keeps track of them on a shared Docker network and stops them in order.
+
+| `AdharContainer` | Image | Spring properties it sets |
+|---|---|---|
+| `POSTGRES` | `postgres:15-alpine` | `spring.datasource.url`, `.username`, `.password` |
+| `MONGO` | `mongo:6.0` | `spring.data.mongodb.uri` |
+| `REDIS` | `redis:7-alpine` | `spring.data.redis.host`, `spring.data.redis.port` |
+| `KAFKA` | `confluentinc/cp-kafka:7.5.0` | `spring.kafka.bootstrap-servers` |
+| `LOCALSTACK` | `localstack/localstack:3.4` | `aws.endpoint`, `aws.region`, `aws.accessKeyId`, `aws.secretAccessKey` |
+| `TOXIPROXY` | `ghcr.io/shopify/toxiproxy:2.5.0` | `toxiproxy.control.port` |
+| `DAPR` | `daprio/daprd:1.13.5` | `dapr.http.endpoint`, `dapr.grpc.port` |
+
+## More ways to test
+
 ### Use a base class instead
 
-Each container also has an abstract base class with its own `@DynamicPropertySource`: `BaseIntegrationTest` (PostgreSQL), `MongoIntegrationTest`, `RedisIntegrationTest`, `KafkaIntegrationTest`, `LocalStackIntegrationTest`, `ToxiproxyIntegrationTest`, `DaprIntegrationTest`, `WireMockIntegrationTest` and `CompositeIntegrationTest`. For tests without containers there are `BaseUnitTest` (Mockito extension), `BaseControllerTest` (`@SpringBootTest` + MockMvc), and the tag annotations `@UnitTest` and `@IntegrationTest` (the latter also activates the `test` profile).
+Each container also has an abstract base class with its own `@DynamicPropertySource`: `BaseIntegrationTest` (PostgreSQL), `MongoIntegrationTest`, `RedisIntegrationTest`, `KafkaIntegrationTest`, `LocalStackIntegrationTest`, `ToxiproxyIntegrationTest`, `DaprIntegrationTest`, `WireMockIntegrationTest` and `CompositeIntegrationTest`.
 
-### Inject network faults
+For tests without containers there are `BaseUnitTest` (Mockito extension) and `BaseControllerTest` (`@SpringBootTest` + MockMvc). There are also the tag annotations `@UnitTest` and `@IntegrationTest`; `@IntegrationTest` also turns on the `test` profile.
 
-`NetworkToxics` drives a Toxiproxy proxy in front of another container:
+### Simulate network problems
+
+Toxiproxy sits between your code and a container and can slow or cut the connection. `NetworkToxics` controls it:
 
 ```java
 ContainerProxy proxy = NetworkToxics.proxy(ToxiproxyTestContainer.getInstance(), postgres, 5432);
-NetworkToxics.addLatency(proxy, "slow-db", 500, 50);   // latency and jitter, in ms
+NetworkToxics.addLatency(proxy, "slow-db", 500, 50);   // delay and jitter, in ms
 NetworkToxics.takeDown(proxy);                          // connection refused
 NetworkToxics.bringUp(proxy);
 ```
@@ -124,17 +126,24 @@ NetworkToxics.bringUp(proxy);
 
 | Helper | Use |
 |---|---|
-| `WireMockTestServer.start()` | A WireMock server; `baseUrl()`, `port()`, `rawServer()` |
-| `MockRestServer.create(restTemplate)` | Expectations on a `RestTemplate` |
-| `ContractLoader`, `JsonContractMatcher`, `ContractTestBase` | Load JSON contracts and verify responses against them |
+| `WireMockTestServer.start()` | A WireMock server (a fake HTTP service); `baseUrl()`, `port()`, `rawServer()` |
+| `MockRestServer.create(restTemplate)` | Expected calls on a `RestTemplate` |
+| `ContractLoader`, `JsonContractMatcher`, `ContractTestBase` | Load JSON contracts and check responses against them |
 | `DatabaseSeeder.forDataSource(ds)` | `execute`, `runScript`, `insert` and `insertAll` for test data |
-| `TestDataBuilder<T>` | Fluent fixtures, plus `randomId()`, `randomEmail()`, `randomName()` |
+| `TestDataBuilder<T>` | Fluent test data, plus `randomId()`, `randomEmail()`, `randomName()` |
 | `CustomAssertions` | `assertValidUUID`, `assertValidEmail`, `assertRecentTimestamp`, `assertSameProperties` |
 | `TestContainerFacade.getInstance()` | Start containers from code, such as `startPostgres()` |
 
 ### Test a batch job
 
-`@AdharBatchTest` runs a batch application as the platform does: `@SpringBootTest` with no web server, `@SpringBatchTest`'s `JobOperatorTestUtils` and `JobRepositoryTestUtils`, a fresh database on a PostgreSQL `postgres:18.4` container migrated by the kit's Flyway `batch` schema, and Spring Boot's start-up job runner off. `s3 = true` adds a LocalStack S3 endpoint. Without Docker the test fails rather than skips.
+`@AdharBatchTest` runs a batch application the way the platform does:
+
+- `@SpringBootTest` with no web server;
+- `@SpringBatchTest`'s `JobOperatorTestUtils` and `JobRepositoryTestUtils`;
+- a fresh database on a PostgreSQL `postgres:18.4` container, set up by the kit's Flyway `batch` schema;
+- Spring Boot's job runner at startup turned off.
+
+`s3 = true` adds a LocalStack S3 endpoint. Without Docker, the test fails rather than being skipped.
 
 ```java
 @AdharBatchTest
@@ -151,19 +160,19 @@ class ImportJobIT {
 }
 ```
 
-- **`RestartScenario`** with a `FailureInjector` bean fails the job at a chosen item, restarts it with the same parameters, and asserts it resumed from the last commit and wrote each row exactly once.
-- **`BatchContractAssertions.assertContract(context, DEFAULT_MANIFEST)`** checks the job's `@AdharBatchJob` parameters, memory and termination grace period against `deploy/base/batchjob.yaml`, and reports every difference at once.
+- **`RestartScenario`**, with a `FailureInjector` bean, makes the job fail at a chosen item. It then restarts the job with the same parameters. It checks that the job continued from its last commit and wrote each row exactly once.
+- **`BatchContractAssertions.assertContract(context, DEFAULT_MANIFEST)`** compares the job's `@AdharBatchJob` parameters, memory and shutdown grace period with `deploy/base/batchjob.yaml`. It reports every difference at once.
 
 See [Batch](/adhar-kit/modules/batch) for the job model these check.
 
 ## Limits
 
-- **Provided-scope dependencies.** Nothing comes transitively; a missing Testcontainers module shows up as `NoClassDefFoundError` when its container starts.
-- **Fixed images.** The helpers pin the images in the table above; `PostgresTestContainer.PLATFORM_IMAGE` (`postgres:18.4`) is used only by `@AdharBatchTest`.
-- **Shared state.** Containers are JVM-wide singletons; a test that writes data should clean up or use unique keys.
+- **Provided-scope dependencies.** Nothing comes along automatically. A missing Testcontainers module shows up as `NoClassDefFoundError` when its container starts.
+- **Fixed images.** The helpers use the images in the table above. `PostgresTestContainer.PLATFORM_IMAGE` (`postgres:18.4`) is used only by `@AdharBatchTest`.
+- **Shared state.** One container per type serves the whole JVM. A test that writes data should clean up or use unique keys.
 
 ## Next steps
 
-- [Batch](/adhar-kit/modules/batch) — the job model `@AdharBatchTest` and the contract assertions check.
-- [Building & Contributing](/adhar-kit/build#running-tests) — how the kit's own build runs unit and integration tests.
-- [Modules Overview](/adhar-kit/modules/overview) — the other modules.
+- [Batch](/adhar-kit/modules/batch): the job model `@AdharBatchTest` and the contract checks test.
+- [Building & Contributing](/adhar-kit/build#running-tests): how the kit's own build runs unit and integration tests.
+- [Modules Overview](/adhar-kit/modules/overview): the other modules.

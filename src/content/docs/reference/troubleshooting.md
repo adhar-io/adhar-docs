@@ -7,51 +7,51 @@ path: "/docs/reference/troubleshooting"
 
 # Troubleshooting
 
-Find out which layer of the platform is failing, then look up the symptom. This page is for whoever is on call when the platform misbehaves, on a laptop or in production. Each section is a table of symptom, cause and fix, followed by the commands that confirm the cause.
+Something on the platform is not working, and you need to find out what and fix it. First find which layer is broken, then look up what you see in the tables below. Each table lists the symptom, the usual cause and the fix, followed by commands that confirm the cause.
 
-Examples assume the namespace `adhar-system` and local Kind (`*.adhar.localtest.me`). On a cloud, substitute your `globalSettings.defaultHost`.
+Examples assume the namespace `adhar-system` and local Kind (`*.adhar.localtest.me`). On a cloud, use your `globalSettings.defaultHost` instead.
 
 ## Triage
 
-The platform is built in layers, and a failure in a lower layer explains every symptom above it. Work down this flow and stop at the first "no".
+The platform is built in layers, like floors of a building. If a lower floor is broken, everything above it looks broken too. Work down this flow and stop at the first "no".
 
 ```diagram
 do-triage
 ```
 
-The same checks as commands. The first one whose output disagrees with its comment names the failing layer:
+The same checks as commands. The first one whose output does not match its comment shows you the broken layer:
 
 ```bash
 kubectl config current-context                      # 1. the cluster you think you are on
 adhar get status                                    # 2. platform conditions + package health
-kubectl -n adhar-system get pods | grep -v Running  # 3. what is not up
+kubectl -n adhar-system get pods | grep -v Running  # 3. what is not running
 adhar stack list --problems                         # 4. packages not Synced + Healthy
 kubectl get gateway -n adhar-system adhar-gateway \
   -o custom-columns=PROGRAMMED:'.status.conditions[?(@.type=="Programmed")].status'
-                                                    # 5. is the data path live
+                                                    # 5. is traffic getting in
 ```
 
-`adhar get status` shows the conditions `ArgoCDReady`, `GatewayReady`, `GiteaReady`, `CrossplaneReady`, `GitOpsReady` and the aggregate `Ready`, plus package health. The raw resource holds the phase gates:
+`adhar get status` shows the conditions `ArgoCDReady`, `GatewayReady`, `GiteaReady`, `CrossplaneReady`, `GitOpsReady` and the overall `Ready`, plus package health. The raw resource shows each setup step's flag:
 
 ```bash
 kubectl get adharplatform -n adhar-system -o yaml
-# key gates: .status.gateway.available, .status.gitea.repositoriesCreated,
+# key flags: .status.gateway.available, .status.gitea.repositoriesCreated,
 #            .status.crossplane.controlPlaneApplied, .status.autoscaling
 ```
 
-> **Note:** `CrossplaneReady` means the control-plane configuration was applied. It does not prove Crossplane can provision now: the ProviderConfigs may have been deleted since, or the provider credentials may be wrong. See [Health is green but nothing provisions](#install-and-provisioning).
+> **Note:** `CrossplaneReady` means the control-plane configuration was applied. It does not prove Crossplane can build resources right now: the ProviderConfigs may have been deleted since, or the provider credentials may be wrong. See [Health is green but nothing provisions](#install-and-provisioning).
 
 ## Find your symptom
 
 | What you see | Section |
 |---|---|
 | `adhar up` was interrupted, or `failed installing <component>` | [Install and provisioning](#install-and-provisioning) |
-| `Gitea not ready`, `CrossplaneReady` stays false, nothing provisions | [Install and provisioning](#install-and-provisioning) |
+| `Gitea not ready`, `CrossplaneReady` stays false, nothing gets created | [Install and provisioning](#install-and-provisioning) |
 | `adhar cluster list` prints `No clusters found` | [Install and provisioning](#install-and-provisioning) |
-| ArgoCD is empty, every app is `OutOfSync`, a sync is stuck | [ArgoCD and GitOps](#argocd-and-gitops) |
-| SSO login works but the ArgoCD application list is empty | [ArgoCD and GitOps](#argocd-and-gitops) |
+| Argo CD is empty, every app is `OutOfSync`, a sync is stuck | [Argo CD and GitOps](#argocd-and-gitops) |
+| SSO login works but the Argo CD application list is empty | [Argo CD and GitOps](#argocd-and-gitops) |
 | `HTTP 000` on every URL, HTTPS fails, a service has no URL | [DNS, TLS and reachability](#dns-tls-and-reachability) |
-| Pods `Pending`, `exceed max volume count`, a node flaps `NotReady` | [Capacity](#capacity) |
+| Pods `Pending`, `exceed max volume count`, a node keeps going `NotReady` | [Capacity](#capacity) |
 | The autoscaler does nothing | [The autoscaler is not scaling](#the-autoscaler-is-not-scaling) |
 | Every SSO login returns 503 | [Storage saturation](#storage-saturation) |
 | `ExternalSecret` in `SecretSyncedError` | [Secrets and OpenBao](#secrets-and-openbao) |
@@ -59,51 +59,51 @@ kubectl get adharplatform -n adhar-system -o yaml
 
 ## How the platform comes up
 
-Bootstrap has two phases. An early failure blocks every later step, so the order tells you how to read a partial failure.
+Setup has two phases. If an early step fails, every later step waits, so the order tells you how to read a half-finished install.
 
 | Phase | What happens |
 |---|---|
-| **1. Foundation** (imperative) | The controller server-side-applies, in order: Gateway API CRDs, Cilium, the Gateway, the CNPG operator (HA mode only), ArgoCD, Gitea. It starts installing Crossplane core early so the images pull in the meantime. |
-| **2. GitOps** (declarative) | It seeds the `packages` and `environments` repositories in the Gitea `adhar` org, applies ArgoCD's repository credentials and the platform ApplicationSet, and only then applies Crossplane's control-plane configuration. After that, ArgoCD owns everything. |
+| **1. Foundation** (step by step) | The controller installs, in order: Gateway API CRDs, Cilium, the Gateway, the CNPG operator (HA mode only), Argo CD, Gitea. It starts installing Crossplane early, so its images download in the meantime. |
+| **2. GitOps** (from Git) | It fills the `packages` and `environments` repositories in the Gitea `adhar` org, gives Argo CD access to them, applies the platform ApplicationSet, and only then applies Crossplane's control-plane configuration. From then on, Argo CD manages everything. |
 
 ```diagram
 do-bootstrap-failures
 ```
 
-Locally, the controller runs inside the `adhar up` process. It exits once phase 2 is done, the Gateway is available and the GitOps sync has converged, or `--apps-timeout` (default 15m) has passed. **Nothing retries on its own after that.** Re-running `adhar up` without `--recreate` is safe: each phase keys on a status flag, so satisfied gates are skipped.
+Locally, the controller runs inside the `adhar up` process. It exits when phase 2 is done, the Gateway is available and the GitOps sync has settled, or when `--apps-timeout` (default 15m) runs out. **After that, nothing retries by itself.** Running `adhar up` again without `--recreate` is safe: each step records when it is done, and finished steps are skipped.
 
 ```bash
-adhar up               # safe resume
-adhar up --recreate    # DESTRUCTIVE: delete the cluster and rebuild
+adhar up               # safe: picks up where it stopped
+adhar up --recreate    # DESTRUCTIVE: deletes the cluster and starts over
 ```
 
-On a cloud, roll changes out with `adhar upgrade --yes` (preview with `--diff-only`). When you re-run `adhar up -f`, always pass `--env <name>`.
+On a cloud, roll changes out with `adhar upgrade --yes` (preview first with `--diff-only`). When you run `adhar up -f` again, always pass `--env <name>`.
 
 ## Install and provisioning
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| Ctrl-C, a sleep or a timeout interrupted `adhar up` | The local controller is ephemeral; nothing retries | Run `adhar up` again. It resumes from the pending gate |
-| `failed installing <component>: …` for `gateway-api-crds`, `cilium`, `gateway`, `cnpg`, `argocd` or `gitea`; the component never becomes `Available` | An image pull, admission webhook or resource-pressure failure in the ordered install | Usually self-heals on requeue. If not, run `adhar up`; if the node is starved, `adhar up --recreate` |
-| Bootstrap sits at "Setting up GitOps repositories…" and logs `Gitea not ready` or `Gitea API not responding after 5 minutes` | Gitea took longer than the seeding step allows: a slow disk, an image pull, or (HA mode) a CNPG database still initialising | `kubectl rollout status deploy/gitea -n adhar-system --timeout=10m`, then `adhar up` to resume seeding |
-| The foundation is up and apps exist, but `CrossplaneReady` stays false and `adhar up` keeps requeuing | The control-plane configuration applies only after the provider CRDs register, and `CrossplaneReady` waits for that | Wait; the loop requeues every 15 seconds. Then check the next row |
-| Health is green but nothing can be provisioned | The ProviderConfigs are missing: deleted later, or dropped by an older binary that applied them before their CRDs registered | Re-run `adhar up` with a current binary, or apply them by hand from the Adhar repository (see below) |
-| `adhar cluster list` prints `No clusters found` for a cluster that is running | Without `--file`, the command loads the default config, which declares no cloud provider | `adhar cluster list --file config.yaml`. The same applies to `status`, `scale`, `upgrade` and `delete` |
-| ArgoCD Applications hang `Terminating` after you delete a `Cluster` | Deleting the XR removes ArgoCD's cluster-registration Secret with the cluster, so the prune finalizer can never reach an API server | Clear the finalizers (see below). Next time, prune the Applications **before** you delete the XR |
+| Ctrl-C, sleep mode or a timeout stopped `adhar up` | The local controller only runs while `adhar up` runs; nothing retries | Run `adhar up` again. It continues from the step that was waiting |
+| `failed installing <component>: …` for `gateway-api-crds`, `cilium`, `gateway`, `cnpg`, `argocd` or `gitea`; the component never becomes `Available` | An image download, an admission webhook or a lack of resources broke the ordered install | It usually fixes itself on the next retry. If not, run `adhar up`; if the node is out of resources, `adhar up --recreate` |
+| Setup sits at "Setting up GitOps repositories…" and logs `Gitea not ready` or `Gitea API not responding after 5 minutes` | Gitea took longer than this step waits: a slow disk, an image download, or (HA mode) a CNPG database still starting | `kubectl rollout status deploy/gitea -n adhar-system --timeout=10m`, then `adhar up` to finish filling the repositories |
+| The foundation is up and apps exist, but `CrossplaneReady` stays false and `adhar up` keeps retrying | The control-plane configuration is applied only after the provider CRDs register, and `CrossplaneReady` waits for that | Wait; it retries every 15 seconds. If it still fails, check the next row |
+| Health is green but nothing can be created | The ProviderConfigs are missing: deleted later, or dropped by an older binary that applied them before their CRDs registered | Run `adhar up` again with a current binary, or apply them by hand from the Adhar repository (see below) |
+| `adhar cluster list` prints `No clusters found` for a cluster that is running | Without `--file`, the command loads the default config, which has no cloud provider | `adhar cluster list --file config.yaml`. The same goes for `status`, `scale`, `upgrade` and `delete` |
+| Argo CD Applications are stuck `Terminating` after you delete a `Cluster` | Deleting the `Cluster` also removed Argo CD's login Secret for it, so Argo CD's clean-up step (the prune finalizer) can never reach that cluster | Clear the finalizers (see below). Next time, remove the Applications **before** you delete the `Cluster` |
 
 Crossplane failures show up as `failed reconciling Crossplane`, not as `failed installing`.
 
-**Diagnose a stuck install:**
+**Find out why an install is stuck:**
 
 ```bash
-kubectl get adharplatform -n adhar-system -o yaml           # which gate is pending
+kubectl get adharplatform -n adhar-system -o yaml           # which step is waiting
 kubectl -n adhar-system describe pod <pod>                  # why a component is not Available
 kubectl get deploy,pods -n adhar-system -l app=gitea
 kubectl get clusters.postgresql.cnpg.io -n adhar-system     # HA: is gitea-db healthy?
 kubectl get pkg -A                                          # Crossplane packages
 ```
 
-**Check that the ProviderConfigs exist.** `adhar get status` does not make this check:
+**Check that the ProviderConfigs exist.** `adhar get status` does not check this:
 
 ```bash
 kubectl get clusterproviderconfigs.kubernetes.m.crossplane.io
@@ -111,7 +111,7 @@ kubectl get clusterproviderconfigs.helm.m.crossplane.io
 kubectl get clusterproviderconfigs.aws.m.upbound.io   # per cloud in use (Civo: providerconfigs.civo.crossplane.io)
 ```
 
-If every group returns "No resources found", they are missing. The manifests are in `platform/controlplane/configuration/providers/config/` (Kubernetes and Helm) and `platform/controlplane/configuration/providers/cloud/` (one file per cloud).
+If every one says "No resources found", they are missing. The files are in `platform/controlplane/configuration/providers/config/` (Kubernetes and Helm) and `platform/controlplane/configuration/providers/cloud/` (one file per cloud).
 
 **Clear a stuck Application finalizer:**
 
@@ -120,59 +120,59 @@ kubectl -n adhar-system patch application <app> --type merge \
   -p '{"metadata":{"finalizers":[]}}'
 ```
 
-## ArgoCD and GitOps
+## Argo CD and GitOps
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| ArgoCD is healthy and the UI is empty | The GitOps phase never completed; the Gitea `adhar` org was never seeded | Re-run `adhar up` without `--recreate` |
-| One commit to `adhar/packages` flips every application to `OutOfSync` | Expected. Every Application tracks `main` of the same repository, so one commit changes every target revision | Wait for the wave to drain. Investigate only an app that is still `Degraded` afterwards |
-| An operation sits at `waiting for healthy state of <resource>`; a pushed fix changes nothing | The in-flight operation is pinned to the revision it started with and keeps re-applying stale manifests | Terminate the operation, then hard-refresh the Application (see below) |
-| `kubectl edit` changes revert | ArgoCD self-heal | Change the stack and run `adhar upgrade`. See [Customization](/docs/operations/customization) |
-| On HA, a Keycloak user sees no applications while local `admin` sees everything | `argocd-rbac-cm.policy.csv` is empty, so no group maps to a role | Restore the shipped policy, then restart the ArgoCD server (see below) |
-| `Invalid redirect URL` on ArgoCD login (HA) | A wrong `argocd-cm.url` | Patch it to `https://argocd.<defaultHost>` and restart the ArgoCD server |
-| Two packages flap `Degraded` forever | A mutual exclusion (for example `vault` and `openbao`) is violated | `adhar stack conflicts`, disable one, `adhar upgrade` |
+| Argo CD is healthy but the UI is empty | The GitOps phase never finished; the Gitea `adhar` org was never filled | Run `adhar up` again, without `--recreate` |
+| One commit to `adhar/packages` turns every application `OutOfSync` | This is normal. Every Application follows `main` of the same repository, so one commit changes them all | Wait for them to catch up. Only look into an app that is still `Degraded` afterwards |
+| A sync sits at `waiting for healthy state of <resource>`; pushing a fix changes nothing | The running sync is stuck on the old commit it started with, and keeps applying old files | Stop the running sync, then hard-refresh the Application (see below) |
+| Your `kubectl edit` changes undo themselves | Argo CD self-heal puts managed objects back to what Git says | Change the stack and run `adhar upgrade`. See [Customization](/docs/operations/customization) |
+| On HA, a Keycloak user sees no applications, while the local `admin` sees everything | `argocd-rbac-cm.policy.csv` is empty, so no group gets a role | Restore the shipped policy, then restart the Argo CD server (see below) |
+| `Invalid redirect URL` when logging in to Argo CD (HA) | `argocd-cm.url` is wrong | Set it to `https://argocd.<defaultHost>` and restart the Argo CD server |
+| Two packages keep switching to `Degraded` | Two packages that cannot run together (for example `vault` and `openbao`) are both on | `adhar stack conflicts`, turn one off, `adhar upgrade` |
 
-**Diagnose an empty ArgoCD:**
+**Check for an empty Argo CD:**
 
 ```bash
-kubectl get applicationset,applications -n adhar-system    # empty = never seeded
-kubectl get svc -n adhar-system gitea-argocd               # missing = never seeded
+kubectl get applicationset,applications -n adhar-system    # empty = never filled
+kubectl get svc -n adhar-system gitea-argocd               # missing = never filled
 ```
 
-**Unstick a sync.** Terminate the operation through the ArgoCD UI or API. An API call needs the `content-type: application/json` header; without it you get `415 Unsupported Media Type`. Then force a recompute:
+**Unstick a sync.** Stop the running sync from the Argo CD UI or API. An API call needs the header `content-type: application/json`; without it you get `415 Unsupported Media Type`. Then force a fresh comparison:
 
 ```bash
 kubectl -n adhar-system annotate application <app> \
   argocd.argoproj.io/refresh=hard --overwrite
 ```
 
-**Restore the RBAC policy.** Confirm it is empty, copy the full `policy.csv` back, and restart the server:
+**Restore the access policy.** Check it is empty, copy the full `policy.csv` back, and restart the server:
 
 ```bash
 kubectl -n adhar-system get cm argocd-rbac-cm -o jsonpath='{.data.policy\.csv}'   # prints nothing
 kubectl -n adhar-system rollout restart deploy/argo-cd-argocd-server
 ```
 
-The shipped policy maps `platform-admin` to `role:admin`, `platform-viewer` to `role:readonly`, and `platform-developer` to a custom `role:platform-developer` (get and sync applications; read logs, repositories, projects and clusters). Copy it from the `argocd-rbac-cm` ConfigMap in the ArgoCD manifests of your Adhar version: `platform/controllers/adharplatform/resources/argocd/install.yaml`, or `install-ha.yaml` in HA mode. Do not write a shorter one: mapping developers to `role:readonly` takes away their sync rights.
+The shipped policy maps `platform-admin` to `role:admin`, `platform-viewer` to `role:readonly`, and `platform-developer` to a custom `role:platform-developer` (see and sync applications; read logs, repositories, projects and clusters). Copy it from the `argocd-rbac-cm` ConfigMap in the Argo CD manifests of your Adhar version: `platform/controllers/adharplatform/resources/argocd/install.yaml`, or `install-ha.yaml` in HA mode. Do not write a shorter one: mapping developers to `role:readonly` takes away their right to sync.
 
 ## DNS, TLS and reachability
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `curl` returns `HTTP 000` on every URL: the socket connects but nothing answers | The Gateway is not `Programmed`. Usually its `CiliumGatewayClassConfig` was applied before the CRD registered, so Cilium defaulted the Service to `LoadBalancer`, which stays pending on Kind | Re-run `adhar up`. The Gateway reconciler runs again because `Gateway.Available` was never set |
-| DNS, the load balancer and the Gateway look healthy, yet HTTPS fails | The ACME DNS-01 challenge never completed, so `Secret/adhar-cert` still holds the self-signed certificate. On AWS the usual reason is a missing Route 53 region; elsewhere, a missing or expired DNS credential | Correct the credential or region, then run `adhar upgrade`. Temporary cloud credentials expire and silently stop renewals |
-| A pod is `Running` but its hostname returns 404 or does not resolve | The package ships no `HTTPRoute`, or external-dns has not published the record yet | Add an `HTTPRoute` whose `parentRefs` point at `adhar-gateway` ([Customization](/docs/operations/customization)). Meanwhile, port-forward to the backend |
+| `curl` returns `HTTP 000` on every URL: it connects but nothing answers | The Gateway is not `Programmed`. Usually its `CiliumGatewayClassConfig` was applied before the CRD registered, so Cilium made the Service a `LoadBalancer`, which never gets an address on Kind | Run `adhar up` again. The Gateway step runs again because `Gateway.Available` was never set |
+| DNS, the load balancer and the Gateway look healthy, but HTTPS fails | The certificate request (ACME DNS-01) never finished, so `Secret/adhar-cert` still holds the self-signed certificate. On AWS the usual reason is a missing Route 53 region; elsewhere, a missing or expired DNS credential | Fix the credential or region, then run `adhar upgrade`. Temporary cloud credentials expire and silently stop renewals |
+| A pod is `Running` but its hostname returns 404 or does not resolve | The package ships no `HTTPRoute`, or external-dns has not published the DNS record yet | Add an `HTTPRoute` whose `parentRefs` point at `adhar-gateway` ([Customization](/docs/operations/customization)). Meanwhile, port-forward to the service |
 
-**Diagnose the Gateway:**
+**Check the Gateway:**
 
 ```bash
 kubectl get gateway -n adhar-system adhar-gateway \
   -o custom-columns=PROGRAMMED:'.status.conditions[?(@.type=="Programmed")].status'
-kubectl get svc -n adhar-system cilium-gateway-adhar-gateway   # want NodePort locally
-kubectl get ciliumgatewayclassconfig                           # empty = the root cause
+kubectl get svc -n adhar-system cilium-gateway-adhar-gateway   # should be NodePort locally
+kubectl get ciliumgatewayclassconfig                           # empty = this is the cause
 ```
 
-**Diagnose TLS and routes:**
+**Check TLS and routes:**
 
 ```bash
 kubectl -n adhar-system get certificate
@@ -181,7 +181,7 @@ kubectl get httproute -A | grep <service>
 dig +short <service>.<defaultHost>
 ```
 
-**Reach a backend directly** while DNS propagates:
+**Reach a service directly** while DNS catches up:
 
 ```bash
 kubectl port-forward -n adhar-system svc/argo-cd-argocd-server 8443:443
@@ -192,12 +192,12 @@ kubectl port-forward -n adhar-system svc/console              3000:80
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| Pods stay `Pending` on Kind; the node is under memory pressure | One Kind node cannot run the whole catalogue | `adhar stack disable <package>`, then `adhar upgrade`. Or give the container engine more resources: 8 GB of RAM is the minimum, and 8 CPU with 16 GiB free is comfortable for the local core. If everything is wedged, `adhar up --recreate` |
-| `0/3 nodes are available: 3 node(s) exceed max volume count` on a cloud, while CPU and memory look fine | Every cloud caps block volumes per VM: 7 per DigitalOcean droplet, 4–16 on Azure depending on size. Claims on `adhar-block` hit that cap | Add workers; each brings its own volume slots. Keep `adhar-local` as the default StorageClass |
-| Pods `Pending` with `volume node affinity conflict` | **Not** a capacity problem. The volume is pinned to a zone or node the pod cannot use, so more workers do not help | Check the PV's `nodeAffinity` and the StorageClass `volumeBindingMode` |
-| A worker drops to `NotReady`; `SystemOOM` events; containerd died | The node is saturated. eBPF agents usually fail first, and a starved kubelet takes its pods down | `sudo systemctl restart containerd kubelet` on the node. Then add workers and set limits on memory-hungry agents |
+| Pods stay `Pending` on Kind; the node is low on memory | One Kind node cannot run the whole catalogue | `adhar stack disable <package>`, then `adhar upgrade`. Or give the container engine more resources: 8 GB of RAM is the minimum, and 8 CPU with 16 GiB free is comfortable for the local core. If everything is stuck, `adhar up --recreate` |
+| `0/3 nodes are available: 3 node(s) exceed max volume count` on a cloud, while CPU and memory look fine | Every cloud limits how many disks one machine can attach: 7 per DigitalOcean droplet, 4–16 on Azure depending on size. Claims on `adhar-block` hit that limit | Add workers; each one brings its own disk slots. Keep `adhar-local` as the default StorageClass |
+| Pods `Pending` with `volume node affinity conflict` | **Not** a capacity problem. The disk is tied to a zone or node the pod cannot use, so more workers do not help | Check the PV's `nodeAffinity` and the StorageClass `volumeBindingMode` |
+| A worker drops to `NotReady`; `SystemOOM` events; containerd died | The node is overloaded. eBPF agents usually fail first, and a starved kubelet takes its pods down | Run `sudo systemctl restart containerd kubelet` on the node. Then add workers and set limits on memory-hungry agents |
 
-**Diagnose:**
+**Check:**
 
 ```bash
 kubectl top nodes
@@ -213,11 +213,11 @@ kubectl get volumeattachments
 adhar cluster scale <cluster> --workers 10 -p digitalocean -f config.yaml
 ```
 
-`spec.storageClassName` is immutable. To move a PVC that has the wrong class, you must delete it.
+`spec.storageClassName` cannot be changed. To move a PVC that has the wrong class, you must delete it.
 
 ### The autoscaler is not scaling
 
-Pods are `Pending`, or the cluster is idle, and the worker count does not move. This is usually a deliberate guard, and the platform resource records the reason:
+Pods are `Pending`, or the cluster is idle, but the number of workers does not change. This is usually a deliberate safety limit, and the platform resource records why:
 
 ```bash
 kubectl get adharplatform -n adhar-system \
@@ -227,22 +227,22 @@ kubectl get adharplatform -n adhar-system \
 
 | `lastReason` says | Cause | Fix |
 |---|---|---|
-| `N pod(s) pending for capacity but maxWorkers=N reached` | The spend ceiling | Raise `autoscaling.maxWorkers` |
-| `… waiting out the 3m0s scale-up cooldown` | `scaleUpCooldown` since the last addition (default 3m0s) | Wait, or lower the cooldown |
-| `cluster idle for Xs of the required 10m0s` | `scaleDownDelay` has not elapsed (default 10m0s) | Wait, or lower the delay |
-| `cluster idle … but minWorkers=N reached` | The floor | Lower `autoscaling.minWorkers` |
-| `cluster idle but a worker was added recently; holding` (or `removed recently`) | One move per delay window, so the cluster settles | Wait |
-| `… no worker is safe to drain: pod <ns>/<name> holds ReadWriteOnce volume <claim>` | A node hosting a ReadWriteOnce volume is never retired | Move or remove the volume if you need the node gone |
+| `N pod(s) pending for capacity but maxWorkers=N reached` | The spending limit | Raise `autoscaling.maxWorkers` |
+| `… waiting out the 3m0s scale-up cooldown` | The wait time after adding a worker, `scaleUpCooldown` (default 3m0s) | Wait, or lower the cooldown |
+| `cluster idle for Xs of the required 10m0s` | The cluster has not been idle for `scaleDownDelay` yet (default 10m0s) | Wait, or lower the delay |
+| `cluster idle … but minWorkers=N reached` | The lower limit | Lower `autoscaling.minWorkers` |
+| `cluster idle but a worker was added recently; holding` (or `removed recently`) | Only one change per waiting period, so the cluster can settle | Wait |
+| `… no worker is safe to drain: pod <ns>/<name> holds ReadWriteOnce volume <claim>` | A node with a ReadWriteOnce disk is never removed | Move or remove the disk if you need the node gone |
 
-Pods pending on taints, node affinity or a volume affinity conflict do not trigger a scale-up. A new worker is a clone of the existing ones, so it would not satisfy them either.
+Pods stuck on taints, node affinity or a disk affinity conflict do not trigger a scale-up. A new worker is a copy of the existing ones, so it would not help them either.
 
 ### Storage saturation
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| Every SSO login returns 503, and `barman-cloud-wal-archive: … no space left on device` appears on every database at once | The in-cluster object store (RustFS) is the default backup target for every platform database. When its volume fills, WAL archiving fails everywhere, no database can retire WAL, and the Postgres volumes fill. Keycloak usually runs out first | Grow the object store's claim, set a CNPG `retentionPolicy` on every database, then expand any Postgres claim that already filled |
+| Every SSO login returns 503, and `barman-cloud-wal-archive: … no space left on device` appears on every database at once | The in-cluster object store (RustFS) is where every platform database sends its backups by default. When its disk fills, backups fail everywhere, the databases cannot clear their logs (WAL), and their own disks fill. Keycloak usually runs out first | Grow the object store's claim, set a CNPG `retentionPolicy` on every database, then grow any Postgres claim that already filled |
 
-**Diagnose:**
+**Check:**
 
 ```bash
 kubectl -n adhar-system get pvc rustfs-data
@@ -250,14 +250,14 @@ kubectl -n adhar-system get clusters.postgresql.cnpg.io \
   -o custom-columns=NAME:.metadata.name,STATUS:.status.phase,LASTFAILED:.status.lastFailedBackup
 ```
 
-**Expand a filled Postgres claim:**
+**Grow a full Postgres claim:**
 
 ```bash
 kubectl -n adhar-system patch pvc keycloak-db-1 --type merge \
   -p '{"spec":{"resources":{"requests":{"storage":"20Gi"}}}}'
 ```
 
-In production, point the backup location at off-cluster object storage, and alert when the object store's PVC usage goes above 80%. See [Backup and Restore](/docs/guides/backup-and-restore).
+In production, send backups to object storage outside the cluster, and alert when the object store's PVC is more than 80% full. See [Backup and Restore](/docs/guides/backup-and-restore).
 
 ## Secrets and OpenBao
 
@@ -265,12 +265,12 @@ In production, point the backup location at off-cluster object storage, and aler
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `ExternalSecret`s sit in `SecretSyncedError` and their Secrets never appear | OpenBao is sealed or uninitialised | Sync the `openbao` Application: `adhar gitops sync openbao`. The `openbao-bootstrap` Job is an idempotent sync hook that re-runs init, unseal and configuration |
-| Same | `ClusterSecretStore/vault` is missing | Same sync; the bootstrap Job recreates the configuration |
-| Same, and `vault` and `openbao` both flap | Both secret backends are enabled. Both claim `ClusterSecretStore/vault` and `Service/vault` | Disable one, then `adhar upgrade` |
-| Same, for an ExternalSecret in an application namespace | It names `ClusterSecretStore/vault`, which serves `adhar-system` only | Use the namespace's own `SecretStore`, with OpenBao role `tenant` and ServiceAccount `adhar-secrets`. See [Manage Secrets End to End](/docs/guides/manage-secrets) |
+| `ExternalSecret`s sit in `SecretSyncedError` and their Secrets never appear | OpenBao is sealed (locked) or was never set up | Sync the `openbao` Application: `adhar gitops sync openbao`. Its `openbao-bootstrap` Job runs on every sync and safely repeats setup, unsealing and configuration |
+| Same | `ClusterSecretStore/vault` is missing | Same sync; the bootstrap Job creates the configuration again |
+| Same, and `vault` and `openbao` both keep failing | Both secret backends are on. Both create `ClusterSecretStore/vault` and `Service/vault` | Turn one off, then `adhar upgrade` |
+| Same, for an ExternalSecret in an application namespace | It names `ClusterSecretStore/vault`, which only serves `adhar-system` | Use the namespace's own `SecretStore`, with OpenBao role `tenant` and ServiceAccount `adhar-secrets`. See [Manage Secrets End to End](/docs/guides/manage-secrets) |
 
-**Diagnose:**
+**Check:**
 
 ```bash
 kubectl -n adhar-system get pods -l app.kubernetes.io/name=openbao
@@ -279,27 +279,27 @@ kubectl get clustersecretstore vault -o yaml
 adhar stack conflicts
 ```
 
-> **Note:** `adhar stack sync openbao` is not enough. It only asks ArgoCD to re-compare, and re-comparing an app that is already in sync starts no sync, so the hook does not run. Use `adhar gitops sync openbao` or **Sync** in the ArgoCD UI.
+> **Note:** `adhar stack sync openbao` is not enough. It only asks Argo CD to compare again, and comparing an app that is already in sync does not start a sync, so the Job does not run. Use `adhar gitops sync openbao` or **Sync** in the Argo CD UI.
 
-The unseal key and root token live in `Secret/openbao-keys`. In production, prefer KMS auto-unseal.
+The unseal key and root token are in `Secret/openbao-keys`. In production, prefer automatic unsealing with a cloud key service (KMS).
 
 ## Policy denials
 
-*Mostly production profile.* Locally, only `verify-supply-chain-images` (unsigned Harbor `library/*` images) enforces; the audit and enforce policy packs are off.
+*Mostly production profile.* Locally, only `verify-supply-chain-images` (unsigned Harbor `library/*` images) blocks anything; the audit and enforce policy packs are off.
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| A deploy is rejected by an admission webhook, or an app is `Degraded` with a Kyverno message | A `ClusterPolicy` with `failureAction: Enforce` matched the resource. The usual triggers are an unsigned image, a `:latest` tag, or a registry outside the allow-list | Correct the resource |
-| You added a `PolicyException` and the deploy is still rejected | Kyverno `PolicyException`s are switched off in the shipped install (`--enablePolicyException=false`) | Correct the resource, or change the policy in the stack |
-| A policy reports failures but blocks nothing | It is an Audit policy. Everything in `adhar-kyverno-policies` is Audit, so it reports but never blocks | Expected. Fix the finding in the resource |
+| A deploy is rejected by an admission webhook, or an app is `Degraded` with a Kyverno message | A `ClusterPolicy` with `failureAction: Enforce` matched the resource. The usual reasons are an unsigned image, a `:latest` tag, or a registry not on the allowed list | Fix the resource |
+| You added a `PolicyException` and the deploy is still rejected | Kyverno `PolicyException`s are turned off in the shipped install (`--enablePolicyException=false`) | Fix the resource, or change the policy in the stack |
+| A policy reports failures but blocks nothing | It is an Audit policy. Everything in `adhar-kyverno-policies` is Audit: it reports but never blocks | This is expected. Fix the finding in the resource |
 
-The supply-chain pack ships twice with identical rules: `adhar-supply-chain-policies` (Audit) reports and `adhar-supply-chain-policies-enforce` (Enforce) blocks. So audit findings predict what enforce rejects. The enforce policies exempt platform namespaces by name and by the `adhar.io/plane: control` label. Moving a rule from enforce to audit, or exempting a namespace, is a policy decision: make it in the stack, not with `kubectl`.
+The supply-chain pack ships twice, with the same rules: `adhar-supply-chain-policies` (Audit) reports, and `adhar-supply-chain-policies-enforce` (Enforce) blocks. So the audit findings tell you what enforce will reject. The enforce policies skip platform namespaces, by name and by the `adhar.io/plane: control` label. Moving a rule from enforce to audit, or skipping a namespace, is a policy decision: make it in the stack, not with `kubectl`.
 
-**Diagnose:**
+**Check:**
 
 ```bash
 adhar policy status                 # pass/fail/warn per PolicyReport
-adhar compliance --failures-only    # the same data as a control posture
+adhar compliance --failures-only    # the same data, per control
 kubectl get clusterpolicy
 ```
 
@@ -307,15 +307,15 @@ kubectl get clusterpolicy
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| You are diagnosing the wrong cluster | Another kube-context is current | `kubectl config current-context` before anything else |
-| `adhar up --recreate` "fixed" it but the data is gone | `--recreate` deletes the cluster | Re-run `adhar up` without it first; it resumes |
-| `adhar up -f config.yaml` touched every environment | No `--env` | Always pass `--env <name>` |
+| You are looking at the wrong cluster | Another kube-context is selected | Run `kubectl config current-context` before anything else |
+| `adhar up --recreate` "fixed" it but the data is gone | `--recreate` deletes the cluster | Run `adhar up` without it first; it continues where it stopped |
+| `adhar up -f config.yaml` changed every environment | No `--env` | Always pass `--env <name>` |
 | `adhar get apps` is empty | It lists your own applications, not platform packages | `adhar stack list --problems` |
 
 ## Debugging toolbox
 
 ```bash
-adhar ai diagnose <package>          # agentic triage, if the AI layer is on
+adhar ai diagnose <package>          # AI-assisted investigation, if the AI layer is on
 kubectl -n adhar-system logs deploy/argo-cd-argocd-server
 kubectl get events -n adhar-system --sort-by=.lastTimestamp | tail -30
 cilium status && hubble observe --since 5m --namespace <ns>   # needs the cilium and hubble CLIs; run `cilium hubble port-forward` first
@@ -325,6 +325,6 @@ Still stuck? Ask on [Slack](https://join.slack.com/t/adhar-io/shared_invite/zt-4
 
 ## Next steps
 
-- [Accessing the Platform](/docs/operations/accessing-the-platform) — the request path
-- [CLI Reference](/docs/reference/cli) — every diagnostic command
-- [Customization](/docs/operations/customization) — making a fix stick
+- [Accessing the Platform](/docs/operations/accessing-the-platform): how a request reaches a service
+- [CLI Reference](/docs/reference/cli): every diagnostic command
+- [Customization](/docs/operations/customization): making a fix last

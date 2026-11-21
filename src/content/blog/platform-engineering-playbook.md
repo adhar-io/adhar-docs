@@ -83,7 +83,7 @@ adhar application deploy hello --template microservice -n hello \
   --path manifests --project default --wait
 ```
 
-(`--path manifests` points ArgoCD at the skeleton's manifests directory; `--project default` lets the app live outside the platform Project's namespaces.)
+(`--path manifests` points Argo CD at the skeleton's manifests directory; `--project default` lets the app live outside the platform Project's namespaces.)
 
 What makes these more than snippets is where the service lands. It is routable through the Gateway API, in scope for Kyverno policy and sending telemetry into the shared stack, with no per-service setup. The escape hatch is the foundation itself. Everything a template generates is ordinary Kubernetes and ordinary Git. A team can stop using the template and keep its manifests.
 
@@ -104,7 +104,7 @@ Two rules make the road work. First, move a digest, not a tag. A tag can point a
 
 ### How Adhar builds the road
 
-Adhar builds the road as a supply chain inside the cluster. Tekton builds source with Cloud Native Buildpacks, Trivy scans the image, Cosign signs it and Harbor stores it. Kyverno admits only signed images. CI does not deploy directly. It commits, and ArgoCD applies the commit.
+Adhar builds the road as a supply chain inside the cluster. Tekton builds source with Cloud Native Buildpacks, Trivy scans the image, Cosign signs it and Harbor stores it. Kyverno admits only signed images. CI does not deploy directly. It commits, and Argo CD applies the commit.
 
 The audit-before-enforce sequence is written as configuration. Supply-chain policies ship in audit mode everywhere and in enforce mode in the production profile. What audit reports on an evaluation cluster is exactly what enforce would block.
 
@@ -114,7 +114,7 @@ adhar compliance --failures-only       # what would be blocked today
 adhar security vulnerabilities --severity high --limit 20
 ```
 
-ArgoCD reconciles the cluster from Git with self-heal on, so drift is not an incident to investigate. It is a condition the system removes.
+Argo CD reconciles the cluster from Git with self-heal on, so drift is not an incident to investigate. It is a condition the system removes.
 
 ## 4. Measure what matters
 

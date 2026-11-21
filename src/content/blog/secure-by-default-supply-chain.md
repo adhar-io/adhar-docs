@@ -135,9 +135,9 @@ A signed image is only one part of the picture. The controls below cover what th
 
 ### Identity: Keycloak SSO
 
-Keycloak is the single identity provider. ArgoCD, Gitea, Grafana, the Console and Kargo all authenticate against the `adhar` realm. Two things are yours to do:
+Keycloak is the single identity provider. Argo CD, Gitea, Grafana, the Console and Kargo all authenticate against the `adhar` realm. Two things are yours to do:
 
-- **Rotate the bootstrap credentials.** The day-0 Gitea and ArgoCD admin passwords are well known. The credential-rotation package, on in the production profile, replaces them and writes break-glass copies to OpenBao.
+- **Rotate the bootstrap credentials.** The day-0 Gitea and Argo CD admin passwords are well known. The credential-rotation package, on in the production profile, replaces them and writes break-glass copies to OpenBao.
 - **Enable API server OIDC as a day-2 change.** It is off by default, deliberately. Turning it on makes Keycloak group membership a grant of Kubernetes authority, so it is the operator's decision.
 
 One trap is worth repeating. On current Kubernetes, the built-in `edit` role can read Secrets. The `platform-developer` group is bound to `edit` cluster-wide, so bind a custom role if developers should not read Secrets.

@@ -7,128 +7,137 @@ path: "/adhar-kit/faq"
 
 # FAQ
 
-Short answers to the questions people ask most, grouped by when you are likely to ask them. Each answer links to the page with the detail. If something is already broken, start at [Troubleshooting](#troubleshooting).
+Short answers to common questions, grouped by when you are likely to ask them. Each answer links to the page with more detail. If something is already broken, start at [Troubleshooting](#troubleshooting).
 
 ## Getting started
 
 ### Is Adhar Kit tied to Spring Boot?
 
-`AdharFacade` itself is a plain class, and the starter has adapters for Quarkus, Micronaut, Helidon and Vert.x. In practice Spring Boot is the complete runtime today: the module auto-configurations, the `adhar.kit.modules.*` gates and the tracing and resilience wiring are Spring Boot only, and the starter brings Spring Boot onto any classpath. See [Framework Support](/adhar-kit/frameworks) for what works elsewhere.
+`AdharFacade` itself is a plain class, and the starter has adapters for Quarkus, Micronaut, Helidon and Vert.x. But today only Spring Boot gets the whole kit. The module auto-configurations, the `adhar.kit.modules.*` switches and the tracing and resilience wiring only work on Spring Boot. The starter also brings Spring Boot onto every classpath. See [Framework Support](/adhar-kit/frameworks) for what works elsewhere.
 
-### Do I have to use the whole toolkit?
+### Do I have to use the whole kit?
 
-No. You can trim in two ways:
+No. You can cut it down in two ways:
 
-- **Build time** — import `adhar-kit-bom` and declare only the modules you want. Most modules depend only on `adhar-kit-commons`, so `adhar-kit-metrics` alone is a working dependency. See [Picking only what you need](/adhar-kit/modules/overview#picking-only-what-you-need).
-- **Runtime** — with the starter, `adhar.kit.modules.<id>` decides which `AdharFacade` accessors work, and `adhar.<module>.enabled` switches a module's own auto-configuration off.
+- **When you build:** import `adhar-kit-bom` and add only the modules you want. Most modules depend only on `adhar-kit-commons`, so `adhar-kit-metrics` alone works. See [Picking only what you need](/adhar-kit/modules/overview#picking-only-what-you-need).
+- **When it runs:** with the starter, `adhar.kit.modules.<id>` decides which `AdharFacade` getters work. `adhar.<module>.enabled: false` turns off a module's own auto-configuration.
 
 ### What Java and Maven versions do I need?
 
-Java 25 or later: the artifacts are Java 25 bytecode. Maven 3.8 or later, which `adhar-kit-parent` enforces along with Java 25.
+Java 25 or later, because the jars are built for Java 25. Maven 3.8 or later. `adhar-kit-parent` checks both.
 
 ### Which artifact do I start from?
 
 | Artifact | Gives you |
 |---|---|
 | `adhar-kit-starter` | `AdharFacade`, 23 modules, the framework adapters |
-| `adhar-kit-bom` | Versions for every kit module and the third-party stack, including the Spring Boot and Spring Cloud BOMs |
-| `adhar-kit-parent` | Spring Boot parent, Java 25, the Enforcer and the 80% coverage gate — for your service too |
+| `adhar-kit-bom` | Versions for every kit module and the third-party libraries, including the Spring Boot and Spring Cloud BOMs |
+| `adhar-kit-parent` | Spring Boot parent, Java 25, the Enforcer and the 80% coverage rule, which applies to your service too |
 
 The [Quick Start](/adhar-kit/quickstart#choose-how-to-depend-on-the-kit) compares them.
 
 ### Is there a Gradle setup?
 
-The kit builds with Maven and documents Maven only. The artifacts are ordinary Maven artifacts, so Gradle can consume them: add `platform("com.adhar.kit:adhar-kit-bom:0.1.0")`, then the modules. You lose `adhar-kit-parent`, so set the Java 25 toolchain and any coverage rules yourself.
+The kit builds with Maven and only documents Maven. The jars are ordinary Maven artifacts, so Gradle can use them: add `platform("com.adhar.kit:adhar-kit-bom:0.1.0")`, then the modules. You do not get `adhar-kit-parent`, so set the Java 25 toolchain and any coverage rules yourself.
 
 ### How does it relate to the Adhar Platform?
 
-The kit is the application-side library; the [Adhar Platform](/docs) is the infrastructure. Neither requires the other. The platform's Spring Boot templates inherit `adhar-kit-parent` and depend on `adhar-kit-starter`, so a scaffolded service starts with the kit.
+The kit is a library inside your application. The [Adhar Platform](/docs) is the infrastructure. You can use either without the other. The platform's Spring Boot templates use `adhar-kit-parent` and `adhar-kit-starter`, so a new service from a template starts with the kit.
 
 ## Frameworks and portability
 
 ### How does the kit know which framework it is on?
 
-`FrameworkDetector` checks for marker classes in a fixed order — Spring Boot, Quarkus, Micronaut, Helidon, Vert.x — and caches the first match. `adhar.currentFramework()` returns `SPRING_BOOT`, `QUARKUS`, `MICRONAUT`, `HELIDON`, `VERTX` or `OTHER`. Because the starter brings Spring Boot along, an application that uses the starter reports `SPRING_BOOT` whatever its runtime.
+`FrameworkDetector` looks for one known class per framework, in a fixed order: Spring Boot, Quarkus, Micronaut, Helidon, Vert.x. It remembers the first match. `adhar.currentFramework()` returns `SPRING_BOOT`, `QUARKUS`, `MICRONAUT`, `HELIDON`, `VERTX` or `OTHER`. The starter brings Spring Boot along, so an application that uses the starter always reports `SPRING_BOOT`.
 
-### Can I use the facade outside a DI container?
+### Can I use the facade without a DI container?
 
-Yes. `AdharFacade.getInstance()` returns the process-wide singleton and creates it, with every module enabled, on the first call. Every framework adapter returns that same instance. Pass an `AdharModuleAccess` to the first call to gate modules: `AdharFacade.getInstance(AdharModuleAccess.of(Map.of("ai", false)))`.
+Yes. `AdharFacade.getInstance()` returns the single instance for the process. The first call creates it, with every module on. Every framework adapter returns that same instance. To switch modules off, pass an `AdharModuleAccess` to the first call: `AdharFacade.getInstance(AdharModuleAccess.of(Map.of("ai", false)))`.
 
-### How do I migrate a service between frameworks?
+### How do I move a service to another framework?
 
-The `AdharFacade` calls stay the same; the bootstrap, the build and framework-native code change. Check the [support table](/adhar-kit/frameworks#what-works-outside-spring-boot) for the target runtime first. For the mechanical annotation changes, [Rewrite](/adhar-kit/modules/rewrite) has `SpringToQuarkus` and `SpringToMicronaut` recipes.
+The `AdharFacade` calls stay the same. The startup code, the build and framework-specific code change. First check the [support table](/adhar-kit/frameworks#what-works-outside-spring-boot) for the new runtime. For the simple annotation changes, [Rewrite](/adhar-kit/modules/rewrite) has `SpringToQuarkus` and `SpringToMicronaut` recipes.
 
 ### Does it work with GraalVM native image?
 
-The kit has no native-image support yet. It ships no GraalVM reachability metadata or Spring AOT runtime hints, its build does not compile a native image, and the facades load adapters reflectively (`Class.forName`). Test a native build of your service before relying on it.
+Not yet. The kit ships no GraalVM reachability metadata or Spring AOT runtime hints. Its build does not compile a native image. The facades also load adapters by name at runtime (`Class.forName`). Test a native build of your service before you rely on it.
 
 ## Usage
 
 ### What does the facade cost at runtime?
 
-The shortcuts are thin wrappers — `traced(name, op)` is a Micrometer timer around a span — so you pay for the underlying library work, not the facade. Each sub-facade is built once, lazily, behind a `volatile` field; after that an access is a field read plus the gate check. A module you never call is never built.
+Very little. The shortcuts are thin wrappers: `traced(name, op)` is a Micrometer timer around a span. You pay for the library work underneath, not for the facade. Each module's facade is built once, on first use, behind a `volatile` field. After that, a call is a field read plus the gate check. A module you never call is never built.
 
 ### Should I use annotations or facade calls?
 
-Both end in the same module code, so it is mostly readability. Annotations work through Spring AOP proxies, so **a call from an object to its own annotated method bypasses the aspect**. Use annotations when the concern covers a whole method; use facade calls for part of a method, a computed name or a condition.
+Both run the same module code, so pick what reads better. Annotations work through Spring AOP proxies, so **a method that calls another annotated method on the same object skips the annotation**. Use annotations when the job covers a whole method. Use facade calls for part of a method, a name computed at runtime, or something that only runs sometimes.
 
 ## Production
 
 ### How do I turn modules on and off?
 
-There are two switches — see [Concepts](/adhar-kit/concepts#3-two-switches-the-facade-gate-and-the-module):
+There are two switches. See [Concepts](/adhar-kit/concepts#3-two-switches-the-facade-gate-and-the-module).
 
-- `adhar.kit.modules.<id>` gates the `AdharFacade` accessor. On by default: logging, metrics, tracing, resilience, security, persistence, cache, messaging, config, health, docs. Off: ai, analytics, kubernetes, dapr, grpc, graphql, batch, notification, event-sourcing, perf-profiler, rewrite.
-- `adhar.<module>.enabled` switches the module's Spring auto-configuration. It is on when absent, and the facade gate does not affect it.
+```yaml
+adhar:
+  kit:
+    modules:
+      ai: true          # facade gate: adhar.getAi() works
+  dapr:
+    enabled: false      # module switch: the Dapr module's Spring setup does not run
+```
 
-Both are startup configuration, fixed for the life of the process.
+- `adhar.kit.modules.<id>` opens or closes an `AdharFacade` getter. On by default: logging, metrics, tracing, resilience, security, persistence, cache, messaging, config, health, docs. Off: ai, analytics, kubernetes, dapr, grpc, graphql, batch, notification, event-sourcing, perf-profiler, rewrite.
+- `adhar.<module>.enabled` turns the module's Spring auto-configuration on or off. It is on when missing, and the facade gate does not affect it.
 
-### How do I see which modules are live?
+Both are read at startup and stay fixed while the process runs.
 
-The startup banner lists the runtime and the facade gates. With Spring Boot Actuator and `management.endpoints.web.exposure.include=health,adhar`:
+### How do I see which modules are on?
+
+The startup banner lists the runtime and the facade gates. With Spring Boot Actuator and `management.endpoints.web.exposure.include: health,adhar`:
 
 ```text
 GET /actuator/adhar          # version, counts and every gate's state
 GET /actuator/adhar/{id}     # one module, e.g. /actuator/adhar/cache
 ```
 
-The endpoint reads the same `AdharModuleAccess` that gates the facade. It does not show `adhar.<module>.enabled`; Spring Boot's `/actuator/conditions` does.
+The endpoint reads the same `AdharModuleAccess` that the facade uses. It does not show `adhar.<module>.enabled`; Spring Boot's `/actuator/conditions` does.
 
-### How does configuration precedence work?
+### Which setting wins?
 
-1. `adhar.kit.enabled` — the starter's banner, registry and gates; on when absent.
-2. `adhar.kit.modules.<id>` — the facade gate.
-3. `adhar.<module>.enabled` — the module's auto-configuration.
-4. `adhar.<module>.*` — module settings.
-5. The host framework's own source order.
+1. `adhar.kit.enabled`: the starter's banner, registry and gates. On when missing.
+2. `adhar.kit.modules.<id>`: the facade gate.
+3. `adhar.<module>.enabled`: the module's auto-configuration.
+4. `adhar.<module>.*`: the module's settings.
+5. The framework's own order of config sources.
 
-Separately, `adhar-kit-config`'s `ConfigFacade` merges its `ConfigSource`s by priority; higher wins and the default is `100`. See [Concepts](/adhar-kit/concepts#6-configuration-precedence).
+Separately, `adhar-kit-config`'s `ConfigFacade` merges its `ConfigSource`s by priority. Higher wins, and the default is `100`. See [Concepts](/adhar-kit/concepts#6-configuration-precedence).
 
-### Can I swap module implementations?
+### Can I replace a module's implementation?
 
-Yes: mock `AdharFacade`, replace one sub-facade with its setter (`adhar.setMetrics(stub)`), or register an `AdharFacadeCustomizer` — a Spring bean, or a `ServiceLoader` provider elsewhere. `AdharFacade.resetForTesting()` clears the singleton between tests; never call it in production.
+Yes. Mock `AdharFacade`, replace one module's facade with its setter (`adhar.setMetrics(stub)`), or register an `AdharFacadeCustomizer`: a Spring bean, or a `ServiceLoader` provider elsewhere. `AdharFacade.resetForTesting()` clears the instance between tests. Never call it in production.
 
 ## Troubleshooting
 
 ### `IllegalStateException: Adhar Kit module 'X' is disabled`
 
-The facade gate is off. Set `adhar.kit.modules.X=true`. Eleven modules are off by default.
+The facade gate is closed. Set `adhar.kit.modules.X: true`. Eleven modules are off by default.
 
 ### Every request returns 403
 
-`adhar-kit-security` requires authentication on every path except `/actuator/health` and `/actuator/info`, and with no JWT issuer nothing can authenticate. Configure `adhar.security.jwt.issuer-uri` or `adhar.security.jwt.jwk-set-uri`, or list public paths in `adhar.security.authorization.permit-all`.
+`adhar-kit-security` requires a login on every path except `/actuator/health` and `/actuator/info`. With no JWT issuer set, nobody can log in. Set `adhar.security.jwt.issuer-uri` or `adhar.security.jwt.jwk-set-uri`, or list public paths in `adhar.security.authorization.permit-all`.
 
 ### The startup banner never appears
 
-`adhar.kit.enabled` is `false`, or `adhar-kit-starter` is not on the runtime classpath (check for `provided` or `test` scope). The banner comes from `AdharKitAutoConfiguration`.
+Either `adhar.kit.enabled` is `false`, or `adhar-kit-starter` is not on the runtime classpath (check for `provided` or `test` scope). The banner comes from `AdharKitAutoConfiguration`.
 
 ### `/actuator/adhar` returns 404
 
-Spring Boot Actuator is not on the classpath — the starter declares it optional — or `adhar` is missing from `management.endpoints.web.exposure.include`.
+Spring Boot Actuator is not on the classpath (the starter declares it optional), or `adhar` is missing from `management.endpoints.web.exposure.include`.
 
 ### `resilient(...)` or `safe(...)` throws `UnsupportedOperationException`
 
-There is no `CircuitBreakerRegistry` bean for the facade to use: `adhar.resilience.enabled` is `false`, or the application is not running on Spring Boot. Re-enable the module or define the bean.
+The facade has no `CircuitBreakerRegistry` bean to use. Either `adhar.resilience.enabled` is `false`, or the application is not running on Spring Boot. Turn the module back on, or define the bean.
 
 ### `getBatch()` says `adhar-kit-batch is not on the classpath`
 
@@ -136,19 +145,19 @@ The starter declares `adhar-kit-batch` optional. Add `com.adhar.kit:adhar-kit-ba
 
 ### Compilation fails with `class file has wrong version 69.0`
 
-Your JDK is older than 25. Switch the toolchain; the kit cannot be consumed below Java 25.
+Your JDK is older than 25. Switch to JDK 25 or later; the kit does not work below Java 25.
 
 ### `mvn verify` fails on coverage
 
-`adhar-kit-parent` enforces 80% instruction coverage per module at `verify` — in the kit and in services that inherit the parent. Add tests; `-Djacoco.skip=true` skips the gate while you iterate. See [Building & Contributing](/adhar-kit/build#coverage).
+`adhar-kit-parent` requires 80% instruction coverage per module at `verify`. This applies in the kit and in services that use the parent. Add tests. While you work, `-Djacoco.skip=true` skips the check. See [Building & Contributing](/adhar-kit/build#coverage).
 
 ### Integration tests hang or fail to start
 
-TestContainers needs a running Docker daemon. A test that hangs fails after the five-minute default JUnit timeout set by `adhar-kit-parent`.
+TestContainers needs a running Docker daemon. A test that hangs fails after five minutes, the default JUnit timeout set by `adhar-kit-parent`.
 
 ## See also
 
-- [Concepts](/adhar-kit/concepts) — the model behind most answers here.
-- [Framework Support](/adhar-kit/frameworks) — per-runtime wiring and support.
-- [Modules Overview](/adhar-kit/modules/overview) — every module and its gate id.
-- [GitHub](https://github.com/adhar-io/adhar-kit) — issues and contributions.
+- [Concepts](/adhar-kit/concepts): the ideas behind most answers here.
+- [Framework Support](/adhar-kit/frameworks): setup and support per runtime.
+- [Modules Overview](/adhar-kit/modules/overview): every module and its gate id.
+- [GitHub](https://github.com/adhar-io/adhar-kit): issues and contributions.

@@ -7,9 +7,9 @@ path: "/docs/providers/aws"
 
 # AWS
 
-Take an AWS account to a working Adhar platform on EC2. This page is for platform engineers on an AWS estate. You clear the organization and IAM prerequisites, raise one quota, delegate a Route 53 zone, write one config file and run `adhar up`. Then you learn how to check, scale, upgrade and tear the cluster down.
+Run Adhar on AWS, on EC2 virtual machines. Use it when your team already works in AWS. You clear the account and IAM checks, raise one quota, delegate a Route 53 zone, write one `config.yaml` and run `adhar up`. This page then shows how to check, scale, upgrade and tear the cluster down.
 
-> **Status:** `status:in-progress` — the AWS provider is built and passes config validation and `adhar up --dry-run`, and it shares its kubeadm path with the other clouds, but it has not yet been proven end to end. Treat a first run as a bring-up exercise.
+> **Status:** `status:in-progress`. The AWS provider is built, passes config validation and `adhar up --dry-run`, and shares its kubeadm steps with the other clouds, but it has not yet been proven end to end. Treat a first run as a bring-up exercise.
 
 ## At a glance
 
@@ -24,9 +24,9 @@ Take an AWS account to a working Adhar platform on EC2. This page is for platfor
 | **DNS / trusted TLS** | Route 53 DNS-01 wildcard; needs **static** keys |
 | **Key quota** | EC2 vCPU `L-1216C47A`, sized for `maxWorkers` (44 vCPU for the shipped config) |
 | **Default StorageClass** | `adhar-local` (node-local); `adhar-block` (gp3) is installed but not default |
-| **Best for** | Teams standardized on AWS |
+| **Best for** | Teams that already use AWS |
 
-## Topology
+## How it works
 
 ```diagram
 npb-aws-topology
@@ -34,12 +34,12 @@ npb-aws-topology
 
 The provider creates:
 
-- one VPC, with a public subnet for the nodes and a private subnet tagged for internal load balancers (created, currently unused)
+- one VPC (private network), with a public subnet for the nodes and a private subnet tagged for internal load balancers (created, not used yet)
 - an internet gateway with a `0.0.0.0/0` route through it
-- one security group and one key pair
+- one security group (firewall) and one key pair
 - the EC2 instances
 
-Nodes take a public IP on launch, so there is no NAT gateway and no Elastic IP to pay for. The ELB or NLB in front of the Gateway is created later, by the cloud-controller-manager (CCM) inside the cluster. That is why teardown sweeps load balancers separately.
+Nodes get a public IP when they start, so there is no NAT gateway and no Elastic IP to pay for. The ELB or NLB in front of the Gateway is created later, by the cloud-controller-manager (CCM) inside the cluster. That is why teardown cleans up load balancers separately.
 
 ### The three identities
 
@@ -55,35 +55,35 @@ pv-aws-ownership
 | 2 | Node | The cloud-controller-manager and the EBS CSI driver | Reads `kube-system/aws-secret` |
 | 3 | DNS | external-dns and the cert-manager DNS-01 solver | Route 53 record changes, from the `adhar-dns-provider` Secret |
 
-**By default, identities 2 and 3 are copies of identity 1.** Adhar resolves the credential it provisioned with and writes it into both Secrets. On the kubeadm path it attaches no instance profile to the workers, so that Secret is the only credential identity 2 has. Until the cloud-controller-manager runs with it, every node keeps the `node.cloudprovider.kubernetes.io/uninitialized:NoSchedule` taint and nothing schedules.
+**By default, identities 2 and 3 are copies of identity 1.** Adhar takes the credential it built the cluster with and writes it into both Secrets. On the kubeadm path the workers get no instance profile, so that Secret is identity 2's only credential. Until the cloud-controller-manager runs with it, every node keeps the `node.cloudprovider.kubernetes.io/uninitialized:NoSchedule` taint and nothing starts.
 
-> **Warning:** Use static access keys. If identity 1 is temporary (an SSO session or an instance role), Adhar copies the temporary credentials with a warning. They stop working when they expire, and the cert-manager Route 53 solver cannot use a session token at all, so trusted TLS never issues. A long-lived key pair for a dedicated IAM user, supplied through the environment, is the path that works end to end.
+> **Warning:** Use static access keys. If identity 1 is temporary (an SSO session or an instance role), Adhar copies the temporary credentials with a warning. They stop working when they expire. The cert-manager Route 53 solver cannot use a session token at all, so a trusted certificate is never issued. A long-lived key pair for a dedicated IAM user, given through the environment, is the path that works end to end.
 
-In managed mode, identity 2 is the `adhar-<cluster>-eks-node` role that Adhar creates and the managed node group carries.
+In managed mode, identity 2 is the `adhar-<cluster>-eks-node` role that Adhar creates and the managed node group uses.
 
-## Prerequisites
+## Before you start
 
-Work through these in order. Each failure blocks everything after it.
+Work through these in order. Each one blocks everything after it.
 
-| # | Prerequisite | Who fixes it | Fails as |
+| # | What | Who fixes it | Fails as |
 |---|---|---|---|
 | 1 | No Service Control Policy denying EC2 | The organization's **management** account | `explicit deny in a service control policy` |
 | 2 | Provisioning permissions on identity 1 | This account's IAM admin | `no identity-based policy allows …` |
-| 3 | EC2 vCPU quota `L-1216C47A` at full cluster size | A support-case quota increase | `adhar up` refuses in preflight, naming the shortfall |
+| 3 | EC2 vCPU quota `L-1216C47A` at full cluster size | A support case asking for a quota increase | `adhar up` stops in preflight, naming the shortfall |
 | 4 | A delegated Route 53 zone for `defaultHost` | You and your registrar | Self-signed certificates; the platform still runs |
 
-You also need `adhar`, `kubectl`, `dig` and the `aws` CLI on your PATH. The platform stack is built into the binary, so `adhar up` works from any directory; there is no repository to clone. See [Installation](/docs/getting-started/installation) to install the CLI.
+You also need `adhar`, `kubectl`, `dig` and the `aws` CLI on your PATH. The platform stack is built into the `adhar` binary, so `adhar up` works from any folder; there is no repository to clone. See [Installation](/docs/getting-started/installation).
 
 ### Service Control Policies
 
-A Service Control Policy (SCP) on the organization or OU can deny an action that `AdministratorAccess` allows. Nothing inside the member account can grant it back. The end of the error line tells the two cases apart:
+A Service Control Policy (SCP) is a rule set by your AWS organization. It can block an action even when `AdministratorAccess` allows it, and nothing inside your account can undo that. The end of the error line tells the two cases apart:
 
 | Phrase in the error | Means | Fixed by |
 |---|---|---|
-| `explicit deny in a service control policy` | An org-level block above IAM | The management account |
-| `no identity-based policy allows` | A missing grant | This account's IAM admin |
+| `explicit deny in a service control policy` | An organization-level block above IAM | The management account |
+| `no identity-based policy allows` | A missing permission | This account's IAM admin |
 
-While an SCP is being edited, calls can pass and then go back to denied. Check with a repeated sample, not one call:
+While an SCP is being edited, calls can pass and then fail again. Test with repeated calls, not one:
 
 ```bash
 for i in $(seq 1 30); do
@@ -92,11 +92,11 @@ for i in $(seq 1 30); do
 done; echo
 ```
 
-**Check:** 30 dots. Any `D` means the policy is not stable yet.
+> **Check:** 30 dots. Any `D` means the policy has not settled yet.
 
 ### Provisioning permissions
 
-This policy lists the API calls the provider makes. `AmazonEC2FullAccess` plus the ELB, quota and STS entries also works.
+Attach this IAM policy to identity 1. It lists the API calls the provider makes. `AmazonEC2FullAccess` plus the ELB, quota and STS entries also works.
 
 ```json
 {
@@ -142,11 +142,11 @@ This policy lists the API calls the provider makes. `AmazonEC2FullAccess` plus t
 }
 ```
 
-The NAT and address entries exist only so teardown can remove resources that an in-cluster controller created. Managed mode (`clusterMode: managed`) also needs `eks:*` on the cluster and node groups, plus `iam:CreateRole`, `TagRole`, `GetRole`, `DeleteRole`, `AttachRolePolicy`, `DetachRolePolicy`, `ListAttachedRolePolicies` and `PassRole`.
+The NAT and address entries are there only so teardown can remove things an in-cluster controller created. Managed mode (`clusterMode: managed`) also needs `eks:*` on the cluster and node groups, plus `iam:CreateRole`, `TagRole`, `GetRole`, `DeleteRole`, `AttachRolePolicy`, `DetachRolePolicy`, `ListAttachedRolePolicies` and `PassRole`.
 
-> **Note:** A thin policy looks like a missing image. The first call it denies is usually `ec2:DescribeImages`, which surfaces as "no AMI found", not as a permissions error.
+> **Note:** Too few permissions can look like a missing image. The first call that is usually denied is `ec2:DescribeImages`, which shows up as "no AMI found", not as a permissions error.
 
-**Check:**
+**Check** the identity and one real permission:
 
 ```bash
 aws sts get-caller-identity          # the identity you expect
@@ -157,45 +157,47 @@ The second command must fail with `DryRunOperation` (allowed), not `Unauthorized
 
 ### vCPU quota
 
-`L-1216C47A` is *Running On-Demand Standard (A, C, D, H, I, M, R, T, Z) instances*. It counts **vCPUs, not instances**, and a new account often starts at 5. Size it for `maxWorkers`. The shipped `examples/aws-config.yaml` runs one `m6i.xlarge` control plane plus up to ten `r6i.xlarge` workers: 4 + (10 × 4) = **44 vCPU**. A lower `maxWorkers` needs less. Raising the quota takes a support case.
+`L-1216C47A` is *Running On-Demand Standard (A, C, D, H, I, M, R, T, Z) instances*. It counts **vCPUs, not machines**, and a new account often starts at 5. Size it for `maxWorkers`. The shipped `examples/aws-config.yaml` runs one `m6i.xlarge` control plane plus up to ten `r6i.xlarge` workers: 4 + (10 × 4) = **44 vCPU**. A lower `maxWorkers` needs less. Raising the quota takes a support case.
 
 ```bash
 aws service-quotas get-service-quota --service-code ec2 --quota-code L-1216C47A \
   --query 'Quota.Value' --output text --region ap-southeast-1
 ```
 
-**Check:** the value is at least 44 for the shipped config.
+> **Check:** the value is at least 44 for the shipped config.
 
-Elastic IP, NAT gateway and load balancer quotas are not pre-checked. If the identity cannot call `servicequotas:GetServiceQuota`, the vCPU check only warns and the run continues, so grant it.
+Elastic IP, NAT gateway and load balancer quotas are not checked first. If the identity cannot call `servicequotas:GetServiceQuota`, the vCPU check only warns and the run continues, so grant it.
 
 ### Route 53 zone
 
-`globalSettings.defaultHost` drives every URL and the wildcard certificate. It must be a subdomain delegated to a Route 53 **public** hosted zone. Adhar never creates the zone.
+`globalSettings.defaultHost` is the name every URL ends in, and the wildcard certificate covers `*.<defaultHost>`. It must be a subdomain delegated to a Route 53 **public** hosted zone. Adhar never creates the zone.
 
-```bash
-aws route53 create-hosted-zone --name platform.example.com \
-  --caller-reference "adhar-$(date +%s)" --query 'HostedZone.Id' --output text
-aws route53 get-hosted-zone --id <zone-id> \
-  --query 'DelegationSet.NameServers' --output text
-```
+1. Create the zone and read its nameservers:
 
-At your registrar, add four NS records named `platform` in the `example.com` zone, with those values. The apex stays where it is.
+   ```bash
+   aws route53 create-hosted-zone --name platform.example.com \
+     --caller-reference "adhar-$(date +%s)" --query 'HostedZone.Id' --output text
+   aws route53 get-hosted-zone --id <zone-id> \
+     --query 'DelegationSet.NameServers' --output text
+   ```
 
-Identity 3 needs `route53:ChangeResourceRecordSets`, `route53:ListHostedZonesByName` and `route53:GetChange` on that zone, as static keys.
+2. At your registrar, add four NS records named `platform` in the `example.com` zone, with those values. This **delegates** the subdomain to Route 53. `example.com` itself stays where it is.
+
+3. Identity 3 needs `route53:ChangeResourceRecordSets`, `route53:ListHostedZonesByName` and `route53:GetChange` on that zone, as static keys.
 
 **Check:**
 
 ```bash
 dig +short NS platform.example.com      # the four Route 53 nameservers
 dig +short NS example.com               # your registrar's, unchanged
-dig +noall +comment CAA example.com     # status: NOERROR — an empty answer is correct
+dig +noall +comment CAA example.com     # status: NOERROR (an empty answer is correct)
 ```
 
-> **Warning:** Delegate the subdomain, not the whole domain, unless you also host the apex zone in Route 53. Let's Encrypt reads CAA records up the tree, so issuing `*.platform.example.com` also queries CAA for `example.com`. If the apex is delegated to nameservers holding no zone for it, the order fails with a message naming CAA, while every app still resolves.
+> **Warning:** Delegate the subdomain, not the whole domain, unless you also host `example.com` in Route 53. Let's Encrypt reads CAA records up the tree, so issuing `*.platform.example.com` also asks about `example.com`. If `example.com` is delegated to nameservers holding no zone for it, the order fails with a message naming CAA, while every app still resolves.
 
-You can skip DNS. The platform comes up self-signed, and cert-manager issues a trusted certificate once the delegation is fixed.
+You can skip DNS. The platform runs self-signed, and cert-manager issues a trusted certificate once the delegation is fixed.
 
-## Configure
+### Access keys
 
 Export static keys. The same keys then serve all three identities:
 
@@ -204,13 +206,11 @@ export AWS_ACCESS_KEY_ID="<access-key-id>" AWS_SECRET_ACCESS_KEY="<secret-access
 aws sts get-caller-identity     # prints the IAM user you expect
 ```
 
-Without `useEnvironment`, Adhar falls back to the default AWS credential chain: environment variables, `AWS_PROFILE` and `~/.aws`, SSO, then an instance role. That works for provisioning, but see the warning about temporary credentials above. Do not put keys in the config file (`accessKeyId` / `secretAccessKey` are accepted): the file gets committed.
+Without `useEnvironment`, Adhar falls back to the default AWS credential chain: environment variables, `AWS_PROFILE` and `~/.aws`, SSO, then an instance role. That works for creating the cluster, but see the warning about temporary credentials above. Don't put keys in `config.yaml` (`accessKeyId` / `secretAccessKey` are accepted): the file gets committed.
 
-Start from the shipped example, then change `defaultHost`, `email` and `region`:
+## Write config.yaml
 
-```bash
-cp examples/aws-config.yaml config.yaml
-```
+Start from the shipped example `examples/aws-config.yaml` and change `defaultHost`, `email` and `region`. Here it is, shortened, with a comment on each important line:
 
 ```yaml
 apiVersion: v1alpha1
@@ -218,87 +218,107 @@ kind: Config
 
 globalSettings:
   adharContext: adhar-mgmt
-  defaultHost: platform.example.com    # your delegated Route 53 zone
+  defaultHost: platform.example.com    # your delegated Route 53 zone; every URL ends in this
   defaultHttpPort: 80
-  defaultHttpsPort: 443                # a real load balancer fronts the cloud path
-  enableHAMode: false                  # platform HA (ArgoCD, redis, CNPG replicas), not control-plane HA
+  defaultHttpsPort: 443                # a real load balancer is in front, so URLs need no port
+  enableHAMode: false                  # extra ArgoCD, redis and CNPG copies; not control-plane HA
   email: admin@example.com             # Let's Encrypt expiry notices
-  dnsProvider: aws                     # Route 53 for external-dns + DNS-01; `none` = self-signed
+  dnsProvider: aws                     # Route 53 for DNS records + DNS-01; `none` = self-signed
 
 providers:
   aws:
-    type: aws
-    region: ap-southeast-1
-    primary: true                      # only AWS's Crossplane providers install
-    useEnvironment: true               # AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY (+ AWS_SESSION_TOKEN)
+    type: aws                          # use the AWS provider
+    region: ap-southeast-1             # the AWS region
+    primary: true                      # only AWS's Crossplane packages install
+    useEnvironment: true               # read AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY (+ AWS_SESSION_TOKEN)
     clusterMode: compute               # EC2 + kubeadm; `managed` = EKS; `provided` = existing cluster
-    vpcConfig:                         # recorded only: these are the fixed CIDRs the provider uses
+    vpcConfig:                         # recorded only: these are the fixed ranges the provider uses
       cidr: 10.0.0.0/16
       subnetCidrs:
         - 10.0.1.0/24                  # public subnet: the nodes
-        - 10.0.2.0/24                  # private subnet: tagged, unused by nodes
+        - 10.0.2.0/24                  # private subnet: tagged, not used by nodes
 
 environmentTemplates:
   dev-defaults:
     clusterConfig:
       - { key: autoScale, value: "true" }
-    coreServices:                      # may not be empty; the chart pin is recorded, otherwise inert
+    coreServices:                      # may not be empty; recorded, otherwise has no effect
       cilium:
         chart: { repoURL: https://helm.cilium.io/, name: cilium, version: 1.15.7 }
 
-environments:                          # dev, test and prod as namespaces on ONE cluster
+environments:                          # dev, test and prod: namespaces on ONE cluster
   dev:
-    isolation: namespace
+    isolation: namespace               # the default; `cluster` = a cluster of its own
     type: non-production
-    provider: aws
+    provider: aws                      # must match the provider block above
     region: ap-southeast-1
     template: dev-defaults
     clusterConfig:
       - { key: name,                    value: adhar-dev }
       - { key: machineType,             value: r6i.xlarge }   # workers: 4 vCPU / 32 GiB
-      - { key: controlPlaneMachineType, value: m6i.xlarge }   # 4 vCPU / 16 GiB
+      - { key: controlPlaneMachineType, value: m6i.xlarge }   # control plane: 4 vCPU / 16 GiB
       - { key: nodeCount,               value: "2" }          # workers at creation
-      - { key: diskSizeGb,              value: "256" }        # root volume of every node
-      - { key: diskType,                value: gp3 }
-      # - { key: ami,               value: <ami-id> }            # pin exactly; skips AMI discovery
+      - { key: diskSizeGb,              value: "256" }        # disk size of every node
+      - { key: diskType,                value: gp3 }          # EBS disk type
+      # - { key: ami,               value: <ami-id> }            # pin an exact image; skips image lookup
       # - { key: imageNameFilter,   value: "my/hardened-*" }     # a private or hardened base image
       # - { key: imageOwner,        value: "<account-id>" }      # whose images to search
       # - { key: imageArchitecture, value: arm64 }               # pair with a Graviton machineType
-    autoscaling: { enabled: true, minWorkers: 2, maxWorkers: 10 }
-  # test: identical to dev except name: adhar-test
-  # prod: identical to dev except name: adhar-prod and type: production
+    autoscaling: { enabled: true, minWorkers: 2, maxWorkers: 10 }   # maxWorkers = spend and quota ceiling
+  # test: same as dev except name: adhar-test
+  # prod: same as dev except name: adhar-prod and type: production
 ```
 
-The example spells out `test` and `prod` in full.
+The example file spells out `test` and `prod` in full.
 
-### Key fields
+### What the main fields mean
 
 | Field | Meaning |
 |---|---|
 | `clusterMode` | `compute`, `managed` or `provided`. `clusterMode: eks` and the removed `useManagedK8s` are **rejected** with a message naming `managed`. |
-| `machineType`, `nodeCount`, `kubeVersion` | Matched ignoring case and separators, so `machineType` and `machine_type` are one key. `controlPlaneMachineType` and `name` must be spelled exactly as shown. |
-| `diskSizeGb`, `diskType`, `ami`, `imageNameFilter`, `imageOwner`, `imageArchitecture` | Node overrides. They are read from the environment's `clusterConfig` only; the loader drops them at provider level. The root volume defaults to 256 GiB gp3. |
-| `ami` | Pin it for anything reproducible. The default is the newest Ubuntu 24.04 LTS AMI that Canonical publishes for x86_64 in the region, so two runs can boot different images. |
+| `machineType`, `nodeCount`, `kubeVersion` | Matched ignoring case and separators, so `machineType` and `machine_type` are the same key. `controlPlaneMachineType` and `name` must be spelled exactly as shown. |
+| `diskSizeGb`, `diskType`, `ami`, `imageNameFilter`, `imageOwner`, `imageArchitecture` | Node settings. They are read from the environment's `clusterConfig` only; at provider level they are dropped. The disk defaults to 256 GiB gp3. |
+| `ami` | Pin it for repeatable builds. The default is the newest Ubuntu 24.04 LTS AMI that Canonical publishes for x86_64 in the region, so two runs can start different images. |
 | `vpcConfig` | Recorded but not read. The VPC is always `10.0.0.0/16` with subnets `10.0.1.0/24` and `10.0.2.0/24`, so two AWS clusters cannot be meshed on different ranges. |
-| `useInstanceProfile`, `roleArn` / `externalId`, `profile`, `credentialsFile` | Not read from `config.yaml` (assume-role is not implemented). For a named profile, `export AWS_PROFILE=<name>`. |
+| `useInstanceProfile`, `roleArn` / `externalId`, `profile`, `credentialsFile` | Not read from `config.yaml` (assume-role is not built). For a named profile, `export AWS_PROFILE=<name>`. |
 
 ### Node sizing
 
 | Node | Size | Why |
 |---|---|---|
-| Control plane | 4 vCPU / 16 GiB (`m6i.xlarge`) | The platform's CRD count makes a smaller API server unstable. Burstable types (`t3.*`) throttle etcd in ways that look like a network fault. |
-| Workers | 4 vCPU / 32 GiB (`r6i.xlarge`), at least two | With node-local storage as the default, memory per worker is the binding limit, and vCPU is the unit the quota counts. Two is the floor; the autoscaler adds more during the first sync. |
-| Root volume | 256 GiB gp3 | The containerd image cache and every node-local PersistentVolume share this disk. Too small, and the kubelet takes a `disk-pressure:NoSchedule` taint that looks like a CPU shortage. |
+| Control plane | 4 vCPU / 16 GiB (`m6i.xlarge`) | The platform has many CRDs, which makes a smaller API server unstable. Burstable types (`t3.*`) slow etcd down in ways that look like a network fault. |
+| Workers | 4 vCPU / 32 GiB (`r6i.xlarge`), at least two | With node-local storage as the default, memory per worker is the limit, and vCPU is what the quota counts. Two is the minimum; the autoscaler adds more during the first sync. |
+| Disk | 256 GiB gp3 | The image cache and every node-local volume share this disk. Too small, and the kubelet adds a `disk-pressure:NoSchedule` taint that looks like a CPU shortage. |
 
-### Dry run
+### Use managed EKS instead
+
+EKS is AWS's managed Kubernetes. Change one line:
+
+```yaml
+providers:
+  aws:
+    type: aws
+    clusterMode: managed     # EKS instead of EC2 + kubeadm
+```
+
+Managed mode creates the same VPC, subnets and security group, then:
+
+- two IAM roles, `adhar-<cluster>-eks-cluster` and `adhar-<cluster>-eks-node`
+- the EKS control plane
+- one managed node group per node group
+- the `aws-ebs-csi-driver` addon
+
+The kubeconfig logs in through `aws eks get-token`, so the `aws` CLI must be on PATH wherever the kubeconfig is used. EKS adds a control-plane charge, and the Adhar autoscaler cannot add workers to a managed node group.
+
+## Deploy
+
+**Step 1: check the file.** `--dry-run` prints the environment, provider, region, type and merged `clusterConfig`. It creates nothing and **checks no permissions, quota or DNS**, so it passes even on an account that cannot create anything. Use it to catch mistakes in the file.
 
 ```bash
 adhar up -f config.yaml --env dev --dry-run
 ```
 
-`--dry-run` resolves the configuration and prints the environment, provider, region, type and merged `clusterConfig`. It creates nothing and **checks no permissions, quota or DNS**, so it passes on an account that cannot create a single resource. Use it to catch schema mistakes.
-
-## Deploy
+**Step 2: build the cluster and install the platform.**
 
 ```bash
 adhar up -f config.yaml --env dev
@@ -308,7 +328,7 @@ adhar up -f config.yaml --env dev
 npb-aws-sequence
 ```
 
-The preflight runs before any create call. A `✖` line stops the run and names the limit and the remedy. Passing checks fold into the `Preflight ✓` stage; `--verbose` prints them:
+The preflight runs before anything is created. A `✖` line stops the run and names the limit and the fix. Passing checks fold into the `Preflight ✓` stage; `--verbose` prints them:
 
 ```text
 preflight ● EC2 permissions: all 13 required actions permitted
@@ -319,7 +339,7 @@ preflight ● instance type r6i.xlarge: offered in 3 zone(s):
 preflight ● ELB access (needed by teardown): load balancers are listable
 ```
 
-Then the CLI draws the same checklist as on every cloud:
+Then the CLI shows the same checklist as on every cloud:
 
 ```terminal
 $ adhar up -f config.yaml --env dev
@@ -343,11 +363,11 @@ After the first nodes join, compute mode installs these over SSH on the control 
 - the `adhar-block` gp3 StorageClass (the chart also adds a non-default `gp3` class)
 - the CSI startup-taint toleration
 
-The CLI finishes with a panel of platform URLs and warns if TLS is still self-signed. **The catalogue keeps converging after the CLI returns**, and the autoscaler adds workers while it does. `--apps-timeout` (default 45m on a cloud) limits only how long the CLI waits; ArgoCD keeps going either way.
+The CLI ends with a panel of platform URLs and warns if TLS is still self-signed. **The packages keep installing after the CLI returns**, and the autoscaler adds workers while they do. `--apps-timeout` (default 45m on a cloud) only sets how long the CLI waits.
 
-> **Note:** Without `--env`, `adhar up -f config.yaml` builds **one** cluster for every `isolation: namespace` environment, sized from the production-type environment, and creates the `dev`, `test` and `prod` namespaces on it. Each `isolation: cluster` environment gets a cluster of its own.
+> **Note:** Without `--env`, `adhar up -f config.yaml` builds **one** cluster for every `isolation: namespace` environment, sized from the production-type environment, and creates the `dev`, `test` and `prod` namespaces on it. Each `isolation: cluster` environment gets its own cluster.
 
-## Verify
+## Check it works
 
 ```bash
 export KUBECONFIG=~/.adhar/clusters/adhar/kubeconfig     # or: kubectl config use-context adhar
@@ -355,14 +375,14 @@ kubectl get nodes                                        # all Ready, none taint
 kubectl -n kube-system get pods | grep -E 'cloud-controller|ebs-csi'
 kubectl -n adhar-system get gateway adhar-gateway        # ADDRESS = the ELB/NLB hostname
 kubectl -n adhar-system get certificate adhar-cert       # READY True once DNS-01 completes
-adhar get status                                       # platform + per-package health
+adhar get status                                         # platform + per-package health
 ```
 
-If a node still carries `node.cloudprovider.kubernetes.io/uninitialized`, identity 2 has no working credential. See [Troubleshooting](#troubleshooting).
+If a node still has `node.cloudprovider.kubernetes.io/uninitialized`, identity 2 has no working credential. See [Troubleshooting](#troubleshooting).
 
-## Access
+## Sign in
 
-Log in at `https://console.<defaultHost>`. Get credentials with:
+Open `https://console.<defaultHost>`. Get the platform passwords:
 
 ```bash
 adhar get secrets              # all platform credentials
@@ -371,7 +391,7 @@ adhar get secrets -p argocd    # one package
 
 Your username is your email address, not a short name. For SSO, kubeconfig access and group-to-role mapping, see [Accessing the Platform](/docs/operations/accessing-the-platform).
 
-## Operate
+## Scale, upgrade and tear down
 
 Always pass `--file` to `adhar cluster` commands. The cluster is named `adhar` unless you passed `--name` to `adhar up`; `clusterConfig.name` is not the cluster name.
 
@@ -381,39 +401,23 @@ adhar cluster list --file config.yaml
 
 ### Scale
 
+With autoscaling on in `config.yaml`, the worker count moves between `minWorkers` and `maxWorkers` by itself. To set a count by hand:
+
 ```bash
 adhar cluster scale adhar --workers 4 -p aws -f config.yaml
 ```
 
-With autoscaling on, the worker count moves between `minWorkers` and `maxWorkers` on its own. Raise `autoscaling.maxWorkers`, and the vCPU quota with it, before you enable more of the catalogue.
+Raise `autoscaling.maxWorkers`, and the vCPU quota with it, before you turn on more of the catalogue.
 
 ### Upgrade
 
 ```bash
-adhar upgrade --name dev --diff-only                               # preview the stack diff
-adhar upgrade --name dev --yes                                     # converge foundation + stack
+adhar upgrade --name dev --diff-only                               # show what would change
+adhar upgrade --name dev --yes                                     # update foundation + stack
 adhar cluster upgrade adhar --version 1.37.2 -p aws -f config.yaml # Kubernetes itself
 ```
 
-On a cloud cluster the `AdharPlatform` resource is named after the environment you provisioned (`dev` here). `adhar upgrade` looks for one named `adhar` unless you pass `--name`. Find the name with `kubectl -n adhar-system get adharplatform`.
-
-### Managed EKS
-
-```yaml
-providers:
-  aws:
-    type: aws
-    clusterMode: managed     # EKS instead of EC2 + kubeadm
-```
-
-Managed mode creates the same VPC, subnets and security group, then:
-
-- two IAM roles, `adhar-<cluster>-eks-cluster` and `adhar-<cluster>-eks-node`
-- the EKS control plane
-- one managed node group per node group
-- the `aws-ebs-csi-driver` addon
-
-The kubeconfig authenticates through `aws eks get-token`, so the `aws` CLI must be on PATH wherever the kubeconfig is used. EKS adds a control-plane charge, and the Adhar node autoscaler cannot add workers to a managed node group.
+On a cloud the `AdharPlatform` resource is named after the environment you built (`dev` here). `adhar upgrade` looks for one named `adhar` unless you pass `--name`. Find the name with `kubectl -n adhar-system get adharplatform`.
 
 ### Tear down
 
@@ -422,7 +426,7 @@ adhar down -f config.yaml --env dev
 adhar down -f config.yaml --env dev --purge-orphaned-volumes
 ```
 
-`adhar down` shows what it will delete and asks you to type `yes` (skip with `--force`). Point it at the same config file you used for `up`. With any other file it prints `Nothing was deleted.` and names the providers it searched.
+`adhar down` shows what it will delete and asks you to type `yes` (skip with `--force`). Use the same config file you used for `up`. With any other file it prints `Nothing was deleted.` and names the providers it searched.
 
 > **Warning:** `--env dev` removes the whole cluster. With `isolation: namespace`, `dev`, `test` and `prod` share the one cluster `adhar`, so tearing down any of them deletes all three. If you passed `--name` to `adhar up`, pass the same `--name` to `adhar down`.
 
@@ -437,9 +441,9 @@ adhar down -f config.yaml --env dev --purge-orphaned-volumes
 
 The EBS CSI driver is installed without a cluster tag, so its `adhar-block` volumes normally fall in the fifth row. Pass `--purge-orphaned-volumes` if you used `adhar-block`, or check for leftovers afterwards.
 
-The load-balancer sweep runs before the security-group, subnet and VPC steps. An ELB holds a reference to the VPC; if one is left behind, the VPC delete fails with `DependencyViolation`.
+Load balancers are removed before the security group, subnets and VPC. A load balancer holds on to the VPC; if one is left behind, the VPC delete fails with `DependencyViolation`.
 
-**Check** that nothing is still billing:
+**Check** that nothing is still costing money:
 
 ```bash
 R=ap-southeast-1
@@ -455,9 +459,9 @@ aws ec2 describe-volumes --region $R --filters Name=status,Values=available \
 
 While the cluster runs you pay for:
 
-- node hours: `maxWorkers` is your spend ceiling as much as your quota ceiling
+- node hours: `maxWorkers` is your spend ceiling as well as your quota ceiling
 - one load balancer per `LoadBalancer` Service
-- each node's root volume, plus one EBS volume per `adhar-block` PersistentVolume
+- each node's disk, plus one EBS volume per `adhar-block` volume
 
 Node-local volumes cost nothing extra. Adhar creates no NAT gateway, so there are no NAT hours. EKS adds a control-plane charge.
 
@@ -465,21 +469,21 @@ Node-local volumes cost nothing extra. Adhar creates no NAT gateway, so there ar
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `explicit deny in a service control policy` | An org-level SCP above IAM | Amend it from the **management** account; IAM changes in this account do nothing |
+| `explicit deny in a service control policy` | An organization-level SCP above IAM | Change it from the **management** account; IAM changes in this account do nothing |
 | "no AMI found" | `ec2:DescribeImages` is denied | Add the read permissions; it is not an image problem |
 | Preflight `✖ EC2 vCPU quota` | The quota is sized for the starting node count | Raise `L-1216C47A` to cover `maxWorkers` (44 for the example) |
 | `clusterMode "eks" names a cloud service` | An old config spelling | `clusterMode: managed` |
-| Every pod `Pending`; nodes keep `…/uninitialized` | The cloud-controller-manager has no working credential (identity 2), often expired temporary credentials | Provision with static keys (`useEnvironment: true`); check `kube-system/aws-secret` |
-| A setting on the provider block has no effect | The loader drops provider-level keys it does not know (`ami`, `diskSizeGb`, `useInstanceProfile`, `roleArn`, …) | Put node overrides in the environment's `clusterConfig`; use `AWS_PROFILE` for profiles |
-| Order fails with `SERVFAIL looking up CAA` | The apex is delegated to nameservers holding no zone | Delegate only the platform label |
-| Trusted TLS never issues although provisioning works | Adhar provisioned with an instance role or SSO session, so DNS-01 got temporary credentials | Use static keys; Route 53 DNS-01 needs them |
-| Pods `Pending` with `exceed max volume count` | More `adhar-block` claims than the instances' EBS attach budget | Add workers, or move the workload to `adhar-local` |
-| Node tainted `disk-pressure` soon after boot | The root volume is too small for the image cache plus node-local volumes | `diskSizeGb: "256"` in the environment's `clusterConfig` |
+| Every pod `Pending`; nodes keep `…/uninitialized` | The cloud-controller-manager has no working credential (identity 2), often expired temporary credentials | Use static keys (`useEnvironment: true`); check `kube-system/aws-secret` |
+| A setting on the provider block has no effect | Unknown provider-level keys are dropped (`ami`, `diskSizeGb`, `useInstanceProfile`, `roleArn`, …) | Put node settings in the environment's `clusterConfig`; use `AWS_PROFILE` for profiles |
+| Order fails with `SERVFAIL looking up CAA` | `example.com` is delegated to nameservers holding no zone | Delegate only the platform subdomain |
+| Trusted TLS never issues although the cluster builds | Adhar used an instance role or SSO session, so DNS-01 got temporary credentials | Use static keys; Route 53 DNS-01 needs them |
+| Pods `Pending` with `exceed max volume count` | More `adhar-block` claims than the instances can attach | Add workers, or move the workload to `adhar-local` |
+| Node tainted `disk-pressure` soon after boot | The disk is too small for the image cache plus node-local volumes | `diskSizeGb: "256"` in the environment's `clusterConfig` |
 | `down` says `Nothing was deleted.` | The config file does not define the provider that built the cluster | Use the file you ran `up` with |
 
 ## Next steps
 
-- [Providers Overview](/docs/providers/overview) — the shared model, storage classes and the comparison table
-- [Accessing the Platform](/docs/operations/accessing-the-platform) — SSO, kubeconfig and platform identity
-- [Configuration](/docs/getting-started/configuration) — the full config schema
-- [Troubleshooting](/docs/reference/troubleshooting) — autoscaler and volume failures
+- [Providers Overview](/docs/providers/overview): the shared model, storage classes and the comparison table
+- [Accessing the Platform](/docs/operations/accessing-the-platform): SSO, kubeconfig and platform identity
+- [Configuration](/docs/getting-started/configuration): the full config schema
+- [Troubleshooting](/docs/reference/troubleshooting): autoscaler and volume failures

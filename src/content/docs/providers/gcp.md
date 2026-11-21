@@ -7,9 +7,9 @@ path: "/docs/providers/gcp"
 
 # Google Cloud
 
-Take a new Google Cloud project to a working Adhar platform on Compute Engine. This page is for platform engineers on GCP. You enable billing and six APIs, create a service account with four roles, raise three quotas, delegate a Cloud DNS zone, write one config file and run `adhar up`. Then you learn how to check, scale, upgrade and tear the cluster down.
+Run Adhar on Google Cloud, on Compute Engine virtual machines. Use it when your team already works in GCP. You turn on billing and six APIs, create a service account with four roles, raise three quotas, delegate a Cloud DNS zone, write one `config.yaml` and run `adhar up`. This page then shows how to check, scale, upgrade and tear the cluster down.
 
-Most of the setup effort is in the project itself. A new project has every API switched off and a service account with no permissions, and the resulting errors rarely name their cause.
+Most of the setup work is in the project itself. A new project has every API switched off and a service account with no permissions, and the errors rarely name the real cause.
 
 ## At a glance
 
@@ -20,23 +20,25 @@ Most of the setup effort is in the project itself. A new project has every API s
 | **Default model** | GCE + kubeadm (`clusterMode: compute`; Ubuntu 24.04 with the shipped config, containerd, Cilium from the bootstrap) |
 | **Other modes** | `managed` = GKE (needs `gke-gcloud-auth-plugin`) · `provided` = an existing cluster |
 | **Kubernetes** | `v1.37.0` unless pinned with `--kube-version` or `clusterConfig.kubeVersion` |
-| **Credentials** | A service-account key file (needed for DNS), or Application Default Credentials for provisioning only |
-| **DNS / trusted TLS** | Cloud DNS DNS-01 wildcard; the solver needs a mountable key file |
+| **Credentials** | A service-account key file (needed for DNS), or Application Default Credentials for building the cluster only |
+| **DNS / trusted TLS** | Cloud DNS DNS-01 wildcard; the solver needs a key file it can mount |
 | **Key quotas** | Regional `CPUS`, project-wide `CPUS_ALL_REGIONS`, and `SSD_TOTAL_GB` or `DISKS_TOTAL_GB` |
 | **Default StorageClass** | `adhar-local` (node-local); `adhar-block` (Persistent Disk) is installed but not default |
-| **Best for** | Teams standardized on GCP |
+| **Best for** | Teams that already use GCP |
 
-## Topology
+## How it works
 
 ```diagram
 dp-gcp-topology
 ```
 
-The provider creates a VPC network and subnet, tag-scoped firewall rules, and the instances. Each instance gets an **ephemeral external IP**, so there is no Cloud NAT and no NAT charge, but the nodes are internet-facing.
+The provider creates a VPC network (private network) and subnet, firewall rules scoped by network tag, and the instances. Each instance gets a **temporary public IP**, so there is no Cloud NAT and no NAT charge, but the nodes face the internet.
 
-The forwarding rule and target pool in front of the Gateway are created later, by `cloud-provider-gcp` inside the cluster. The provider's own resource tracker never sees them, which is why teardown sweeps them explicitly.
+The forwarding rule and target pool in front of the Gateway are created later, by `cloud-provider-gcp` inside the cluster. The provider's own tracker never sees them, which is why teardown cleans them up separately.
 
 ### Which credential does what
+
+A **service account** is a Google login for a program instead of a person.
 
 ```diagram
 pv-gcp-ownership
@@ -45,35 +47,37 @@ pv-gcp-ownership
 | Component | Credential |
 |---|---|
 | `adhar up` on your machine | The key file, or Application Default Credentials (`useApplicationDefault: true`), which also cover the GCE metadata server |
-| Cloud-controller-manager | The nodes' own service account, which carries the `cloud-platform` scope. No Secret |
+| Cloud-controller-manager | The nodes' own service account, which has the `cloud-platform` scope. No Secret |
 | Persistent Disk CSI driver | `gce-pd-csi-driver/cloud-sa`, from the key file, else Application Default Credentials |
 | external-dns and the cert-manager DNS-01 solver | A **mounted** service-account key |
 
-**Use a key file unless you skip DNS.** The DNS components run inside the cluster and need a key they can mount. With a real `defaultHost`, a deployment fails at `configuring edge DNS (gcp)` unless you supply `serviceAccountKeyFile` (or `GOOGLE_APPLICATION_CREDENTIALS`) **and** the provider-level `projectId` (or `GOOGLE_PROJECT`). `config.project_id` alone is not enough for this step. Treat the key as a DNS credential and keep it out of Git.
+**Use a key file unless you skip DNS.** The DNS parts run inside the cluster and need a key they can mount. With a real `defaultHost`, a deployment fails at `configuring edge DNS (gcp)` unless you give `serviceAccountKeyFile` (or `GOOGLE_APPLICATION_CREDENTIALS`) **and** the provider-level `projectId` (or `GOOGLE_PROJECT`). `config.project_id` alone is not enough for this step. Treat the key as a DNS credential and keep it out of Git.
 
 `useComputeMetadata` is accepted but behaves like the default chain. `useWorkloadIdentity` is not read from `config.yaml`.
 
-## Prerequisites
+## Before you start
 
-| Requirement | Check |
+| What | Check |
 |---|---|
-| A project with billing enabled | `gcloud billing projects describe $PROJECT --format='value(billingEnabled)'` prints `True` |
+| A project with billing turned on | `gcloud billing projects describe $PROJECT --format='value(billingEnabled)'` prints `True` |
 | A service account with four roles and a key file | `gcloud services list --project $PROJECT` works as that account |
-| Six APIs enabled, Service Usage first | `gcloud compute zones list --project $PROJECT` succeeds |
+| Six APIs turned on, Service Usage first | `gcloud compute zones list --project $PROJECT` succeeds |
 | `CPUS`, `CPUS_ALL_REGIONS` and disk quota for the full cluster | See [Quotas](#quotas) |
 | A Cloud DNS zone delegated from your registrar | `dig +short NS $HOST` |
 | `adhar`, `kubectl`, `gcloud` and `dig` on your PATH | `adhar version` |
 
-The platform stack is built into the binary, so `adhar up` works from any directory; there is no repository to clone. See [Installation](/docs/getting-started/installation) to install the CLI. Set two shell variables the commands below use:
+The platform stack is built into the `adhar` binary, so `adhar up` works from any folder; there is no repository to clone. See [Installation](/docs/getting-started/installation). Set two shell variables the commands below use:
 
 ```bash
 PROJECT=<project-id>
 REGION=asia-southeast1
 ```
 
-Billing is not only about cost. The Cloud DNS and Compute APIs refuse to serve a project without it, and the error only sometimes names billing, so it can look like a permissions problem.
+Billing is not only about cost. The Cloud DNS and Compute APIs refuse to work for a project without it, and the error only sometimes says so, so it can look like a permissions problem.
 
 ### Service account
+
+Create the account, give it four roles, and download a key file:
 
 ```bash
 SA=adhar@$PROJECT.iam.gserviceaccount.com
@@ -92,9 +96,9 @@ gcloud iam service-accounts keys create ~/.config/gcloud/$PROJECT-adhar.json \
 | `roles/compute.admin` | Instances, disks, networks, subnets, firewall rules, addresses, forwarding rules, health checks, backend services |
 | `roles/dns.admin` | external-dns writes one record per app; cert-manager writes the ACME TXT records |
 | `roles/iam.serviceAccountUser` | The nodes themselves run as a service account |
-| `roles/serviceusage.serviceUsageAdmin` | Enables and reads the APIs below |
+| `roles/serviceusage.serviceUsageAdmin` | Turns on and reads the APIs below |
 
-The last role is the one most often missed, and when it is missing the error blames the API rather than the role. Tell the two apart:
+The last role is the one most often missed, and when it is missing the error blames the API instead. Tell the two apart:
 
 ```bash
 gcloud services list --project $PROJECT        # AUTH_PERMISSION_DENIED → the role is missing
@@ -110,14 +114,14 @@ gcloud services enable \
   dns.googleapis.com iam.googleapis.com --project $PROJECT
 ```
 
-- **Enable `container.googleapis.com` even for compute mode.** Managed mode needs it, and the provider lists GKE clusters when it rediscovers clusters.
-- **Service Usage cannot bootstrap itself.** On a project where it has never been used, the API that turns APIs on is itself off. Enable it once from the console with a user account.
+- **Turn on `container.googleapis.com` even for compute mode.** Managed mode needs it, and the provider lists GKE clusters when it looks for existing clusters.
+- **Service Usage cannot turn itself on.** On a project where it has never been used, the API that turns APIs on is itself off. Turn it on once from the console with a user account.
 
 ### Quotas
 
 | Metric | Scope | Typical default | What it stops |
 |---|---|---|---|
-| `CPUS` | Per region | Varies by project | Node creation in that region |
+| `CPUS` | Per region | Varies by project | Creating nodes in that region |
 | `CPUS_ALL_REGIONS` | **Project-wide** | 12 on a new project | The last worker of a first deployment. It is not on the region object, so a regional-only check misses it |
 | `SSD_TOTAL_GB` | Per region | 250 GB | Any cluster on `pd-balanced` or `pd-ssd`. `pd-standard` counts against `DISKS_TOTAL_GB` (2 TB) instead |
 
@@ -128,24 +132,26 @@ gcloud compute project-info describe --project $PROJECT \
   --format='table(quotas.metric,quotas.limit)' | grep CPUS_ALL_REGIONS
 ```
 
-Size the CPU quotas for the full cluster: control plane + (`maxWorkers` × worker vCPU), on both `CPUS` and `CPUS_ALL_REGIONS`. With the shipped file every node is an `e2-standard-8`, because an environment's `machineType` overrides the provider's `machine_type` for the control plane too. So one control plane plus up to ten workers is 8 + (10 × 8) = **88 vCPU**. To bring that down:
+Size the CPU quotas for the full cluster: control plane + (`maxWorkers` × worker vCPU), on both `CPUS` and `CPUS_ALL_REGIONS`. With the shipped file every node is an `e2-standard-8`, because an environment's `machineType` also sizes the control plane, overriding the provider's `machine_type`. So one control plane plus up to ten workers is 8 + (10 × 8) = **88 vCPU**. To need less:
 
 - lower `autoscaling.maxWorkers` (six workers, 48 vCPU of workers, carry the full production catalogue), or
 - add `- { key: controlPlaneMachineType, value: e2-standard-4 }` to the environment.
 
-For disks, a few 100 GB `pd-balanced` nodes already exceed a default `SSD_TOTAL_GB`, and the create fails partway with `QUOTA_EXCEEDED`. That is why the shipped config uses `pd-standard`. For better etcd and image-pull latency, raise `SSD_TOTAL_GB` and switch to `pd-balanced`.
+For disks, a few 100 GB `pd-balanced` nodes already go past a default `SSD_TOTAL_GB`, and the create fails partway with `QUOTA_EXCEEDED`. That is why the shipped config uses `pd-standard`. For faster etcd and image pulls, raise `SSD_TOTAL_GB` and switch to `pd-balanced`.
 
 ### DNS zone
 
-```bash
-HOST=cloud.example.com        # must equal globalSettings.defaultHost
-gcloud dns managed-zones create adhar-platform --project $PROJECT \
-  --dns-name "$HOST." --description "Adhar platform zone for $HOST"
-gcloud dns managed-zones describe adhar-platform --project $PROJECT \
-  --format='value(nameServers)'
-```
+1. Create the zone and read its nameservers:
 
-That prints four `ns-cloud-XX.googledomains.com.` nameservers. At your registrar, in the **parent** zone, add one NS record per nameserver for the subdomain label only (`cloud` for `cloud.example.com`). The parent apex and its records stay untouched.
+   ```bash
+   HOST=cloud.example.com        # must equal globalSettings.defaultHost
+   gcloud dns managed-zones create adhar-platform --project $PROJECT \
+     --dns-name "$HOST." --description "Adhar platform zone for $HOST"
+   gcloud dns managed-zones describe adhar-platform --project $PROJECT \
+     --format='value(nameServers)'
+   ```
+
+2. That prints four `ns-cloud-XX.googledomains.com.` nameservers. At your registrar, in the **parent** zone, add one NS record per nameserver for the subdomain label only (`cloud` for `cloud.example.com`). This **delegates** the subdomain to Cloud DNS. The parent domain and its records stay untouched.
 
 **Check:**
 
@@ -154,17 +160,13 @@ dig +short NS $HOST                     # the four googledomains nameservers
 dig +noall +comment CAA "${HOST#*.}"    # status: NOERROR, not SERVFAIL
 ```
 
-> **Warning:** The apex must resolve, even though nothing of yours lives there. Let's Encrypt reads CAA records up the tree, so issuing `*.cloud.example.com` also queries CAA for `example.com`. If the apex is delegated to nameservers holding no zone for it, the order fails with a message naming CAA, while every app still resolves. It is a delegation fault, not a certificate fault.
+> **Warning:** The parent domain must resolve, even though nothing of yours lives there. Let's Encrypt reads CAA records up the tree, so issuing `*.cloud.example.com` also asks about `example.com`. If `example.com` is delegated to nameservers holding no zone for it, the order fails with a message naming CAA, while every app still resolves. It is a delegation fault, not a certificate fault.
 
-You can skip DNS. The platform comes up self-signed, and cert-manager issues a trusted certificate once the delegation is fixed. To skip it permanently, set `dnsProvider: none`; then, once the Gateway has its external IP, add a wildcard `A` record for `*.<host>` by hand.
+You can skip DNS. The platform runs self-signed, and cert-manager issues a trusted certificate once the delegation is fixed. To skip it for good, set `dnsProvider: none`; then, once the Gateway has its public IP, add a wildcard `A` record for `*.<host>` by hand.
 
-## Configure
+## Write config.yaml
 
-Start from the shipped example, then change `defaultHost`, `email`, `projectId` and the key path:
-
-```bash
-cp examples/gcp-config.yaml config.yaml
-```
+Start from the shipped example `examples/gcp-config.yaml` and change `defaultHost`, `email`, `projectId` and the key path. Here it is, shortened, with a comment on each important line. `test` is the same as `dev` except for its name.
 
 ```yaml
 apiVersion: v1alpha1
@@ -172,36 +174,36 @@ kind: Config
 
 globalSettings:
   adharContext: adhar-mgmt
-  defaultHost: cloud.example.com         # your Cloud DNS zone
+  defaultHost: cloud.example.com         # your Cloud DNS zone; every URL ends in this
   defaultHttpPort: 80
-  defaultHttpsPort: 443                  # a real load balancer fronts the cloud path
-  enableHAMode: false
+  defaultHttpsPort: 443                  # a real load balancer is in front, so URLs need no port
+  enableHAMode: false                    # true = extra ArgoCD, redis and CNPG copies
   email: admin@example.com               # Let's Encrypt expiry notices
-  dnsProvider: gcp                       # Cloud DNS for external-dns + DNS-01; `none` = self-signed
+  dnsProvider: gcp                       # Cloud DNS for DNS records + DNS-01; `none` = self-signed
 
 providers:
   gcp:
-    type: gcp
-    region: asia-southeast1
-    primary: true                        # only GCP's Crossplane providers install
+    type: gcp                            # use the Google Cloud provider
+    region: asia-southeast1              # the GCP region
+    primary: true                        # only GCP's Crossplane packages install
     projectId: <project-id>              # needed by the DNS-01 issuer and DNS secret
     serviceAccountKeyFile: /home/you/.config/gcloud/<project-id>-adhar.json   # full path
-    # useApplicationDefault: true        # provisioning-only alternative
+    # useApplicationDefault: true        # alternative for building the cluster only
     clusterMode: compute                 # GCE + kubeadm; `managed` = GKE; `provided` = existing
     config:
       project_id: <project-id>           # no default; required unless projectId is set
       zone: asia-southeast1-a            # must lie in the provider region
       vpc_name: adhar-vpc
       subnet_name: adhar-subnet
-      subnet_cidr: 10.20.0.0/16          # the firewall rules are built from this
+      subnet_cidr: 10.20.0.0/16          # node address range; the firewall rules are built from it
       machine_type: e2-standard-4        # overridden by an environment's machineType
       disk_type: pd-standard             # counts against DISKS_TOTAL_GB, not SSD_TOTAL_GB
-      disk_size_gb: 100
-      image_family: ubuntu-2404-lts-amd64
+      disk_size_gb: 100                  # boot disk size of every node
+      image_family: ubuntu-2404-lts-amd64   # the operating system image
       image_project: ubuntu-os-cloud
       # admin_source_ranges:             # who may reach SSH (22) and the API (6443);
-      #   - 203.0.113.4/32               # omitted = open to the internet, with a warning
-      labels:
+      #   - 203.0.113.4/32               # left out = open to the internet, with a warning
+      labels:                            # GCP labels on the resources
         environment: production
         project: adhar
 
@@ -209,23 +211,23 @@ environmentTemplates:
   prod-defaults:
     clusterConfig:
       - { key: autoScale, value: "true" }
-    coreServices:                        # may not be empty; recorded, otherwise inert
+    coreServices:                        # may not be empty; recorded, otherwise has no effect
       cilium:
         chart: { repoURL: https://helm.cilium.io/, name: cilium, version: 1.15.7 }
 
-environments:                            # dev, test and prod as namespaces on ONE cluster
+environments:                            # dev, test and prod: namespaces on ONE cluster
   dev:
-    isolation: namespace
+    isolation: namespace                 # the default; `cluster` = a cluster of its own
     type: non-production
-    provider: gcp
+    provider: gcp                        # must match the provider block above
     region: asia-southeast1
     template: prod-defaults
     clusterConfig:
       - { key: name,        value: adhar-dev }
-      - { key: machineType, value: e2-standard-8 }   # 8 vCPU / 32 GiB
-      - { key: nodeCount,   value: "2" }
-    autoscaling: { enabled: true, minWorkers: 2, maxWorkers: 10 }
-  # test: identical to dev except name: adhar-test
+      - { key: machineType, value: e2-standard-8 }   # 8 vCPU / 32 GiB, every node
+      - { key: nodeCount,   value: "2" }             # workers at creation
+    autoscaling: { enabled: true, minWorkers: 2, maxWorkers: 10 }   # maxWorkers = spend and quota ceiling
+  # test: same as dev except name: adhar-test
   prod:
     isolation: namespace
     type: production                     # sizes the shared cluster
@@ -239,32 +241,57 @@ environments:                            # dev, test and prod as namespaces on O
     autoscaling: { enabled: true, minWorkers: 3, maxWorkers: 10 }
 ```
 
-### Key fields
+### What the main fields mean
 
 | Field | Meaning |
 |---|---|
 | `projectId` / `config.project_id` | The project has **no default**. Set `projectId` on the provider block (it wins, and the DNS step needs it) and keep `project_id` the same. The preflight stops on a missing or placeholder value before anything is created. |
-| `serviceAccountKeyFile` | Write a **full path**. Provider authentication expands a leading `~`, but the steps that copy the key into the cluster (the PD CSI driver and the DNS secret) read the path as written. |
-| `image_family` | The shipped file sets `ubuntu-2404-lts-amd64`. Without it, the provider defaults to `ubuntu-2204-lts`. |
+| `serviceAccountKeyFile` | Write a **full path**. Logging in expands a leading `~`, but the steps that copy the key into the cluster (the PD CSI driver and the DNS secret) read the path as written. |
+| `image_family` | The shipped file sets `ubuntu-2404-lts-amd64`. Without it, the provider uses `ubuntu-2204-lts`. |
 | `subnet_cidr` | The firewall rules are built from it: SSH (22), the API server (6443), all internal traffic from the subnet, HTTP/HTTPS plus the NodePort range, and Google's load-balancer health-check ranges. Without the last rule, a `LoadBalancer` Service has backends that never turn healthy. |
-| `admin_source_ranges` | Who may reach SSH and the API server. Omitted, both are open to the internet. A range that excludes the machine running `adhar` also blocks scaling and upgrades. |
+| `admin_source_ranges` | Who may reach SSH and the API server. Left out, both are open to the internet. A range that leaves out the machine running `adhar` also blocks scaling and upgrades. |
 | `machineType` / `controlPlaneMachineType` | An environment's `machineType` sizes **every** node, the control plane included, unless you also set `controlPlaneMachineType`. |
 | `clusterConfig` keys | Matched ignoring case and separators. |
 | `clusterMode` | `compute`, `managed` or `provided`. `clusterMode: gke` and `useManagedK8s: true` are **rejected** with a message naming `managed`. |
 
 ### Node sizing
 
-The catalogue is CPU-bound on `e2-standard-8` workers:
+The catalogue runs out of CPU first on `e2-standard-8` workers:
 
 | Workers (`e2-standard-8`) | vCPU | Full production catalogue |
 |---|---|---|
-| 2 | 16 | Pods unschedulable; platform unusable |
-| 4 | 32 | Nodes saturate; a kubelet can go `NotReady` and Services lose endpoints |
+| 2 | 16 | Pods cannot be scheduled; platform unusable |
+| 4 | 32 | Nodes fill up; a kubelet can go `NotReady` and Services lose endpoints |
 | 6 | 48 | Stable |
 
 The shipped `prod` starts at 4 workers and lets the autoscaler add more as pods go `Pending`, up to `maxWorkers`. Keep the quotas in step with `maxWorkers`.
 
-### Dry run
+### Use managed GKE instead
+
+`status:in-progress`
+
+GKE is Google's managed Kubernetes. Change one line:
+
+```yaml
+providers:
+  gcp:
+    type: gcp
+    clusterMode: managed     # GKE instead of GCE + kubeadm
+```
+
+Managed mode creates the VPC and subnet as compute mode does. Then it creates a zonal GKE cluster in the provider's `zone`, with one node pool per node group (VPC-native, REGULAR release channel unless pinned).
+
+The kubeconfig logs in through `gke-gcloud-auth-plugin`, so the plugin must be on PATH wherever that kubeconfig is used:
+
+```bash
+gcloud components install gke-gcloud-auth-plugin
+```
+
+GKE adds a cluster-management charge. Installing Cilium on a managed control plane that ships its own network plugin is the least-proven part of managed mode.
+
+## Deploy
+
+**Step 1: check the file.** First make the `gcloud` CLI act as the same service account the provisioner uses, so your checks see the same permissions. `--dry-run` then prints the cluster shape. It creates nothing and **checks no permissions, quota or DNS**.
 
 ```bash
 gcloud auth activate-service-account --key-file ~/.config/gcloud/$PROJECT-adhar.json
@@ -273,9 +300,7 @@ gcloud config set project $PROJECT
 adhar up -f config.yaml --env prod --dry-run
 ```
 
-Activating the key makes the `gcloud` CLI act as the identity the provisioner uses, so your checks see the same permissions. `--dry-run` resolves the config and prints the cluster shape. It creates nothing and **checks no permissions, quota or DNS**.
-
-## Deploy
+**Step 2: build the cluster and install the platform.**
 
 ```bash
 adhar up -f config.yaml --env prod
@@ -293,35 +318,35 @@ preflight ● credentials and API access: the provider answered; note this provi
             unverified
 ```
 
-Before creating anything, the provider then runs its own quota check against `CPUS`, `CPUS_ALL_REGIONS` and `SSD_TOTAL_GB` / `DISKS_TOTAL_GB`. A shortfall stops the run and names the metric, the shortfall and the remedy.
+Before creating anything, the provider then runs its own quota check against `CPUS`, `CPUS_ALL_REGIONS` and `SSD_TOTAL_GB` / `DISKS_TOTAL_GB`. A shortfall stops the run and names the metric, the shortfall and the fix.
 
 > **Warning:** The quota check counts the **starting** nodes, not `maxWorkers`. A clean pass does not mean the autoscaler has room. Size the quotas yourself, as in [Quotas](#quotas).
 
-The CLI then draws the same checklist as on every cloud, with `Cloud cluster` reading `adhar · gcp · asia-southeast1`. After the first nodes join, compute mode installs:
+The CLI then shows the same checklist as on every cloud, with `Cloud cluster` reading `adhar · gcp · asia-southeast1`. After the first nodes join, compute mode installs:
 
 - the `cloud-provider-gcp` manifest
 - the Persistent Disk CSI driver
 - the `adhar-block` StorageClass, on the same disk type as the nodes (`pd-standard` with the shipped file)
 - the CSI startup-taint toleration
 
-The CLI finishes with a panel of platform URLs and warns if TLS is still self-signed. **The catalogue keeps converging after the CLI returns**, and the autoscaler adds workers while it does. `--apps-timeout` (default 45m on a cloud) limits only how long the CLI waits; ArgoCD keeps going either way.
+The CLI ends with a panel of platform URLs and warns if TLS is still self-signed. **The packages keep installing after the CLI returns**, and the autoscaler adds workers while they do. `--apps-timeout` (default 45m on a cloud) only sets how long the CLI waits.
 
-> **Note:** Without `--env`, `adhar up -f config.yaml` builds **one** cluster for every `isolation: namespace` environment, sized from the production-type environment, and creates the `dev`, `test` and `prod` namespaces on it. Each `isolation: cluster` environment gets a cluster of its own.
+> **Note:** Without `--env`, `adhar up -f config.yaml` builds **one** cluster for every `isolation: namespace` environment, sized from the production-type environment, and creates the `dev`, `test` and `prod` namespaces on it. Each `isolation: cluster` environment gets its own cluster.
 
-## Verify
+## Check it works
 
 ```bash
 export KUBECONFIG=~/.adhar/clusters/adhar/kubeconfig     # or: kubectl config use-context adhar
 kubectl get nodes                                        # all Ready
-kubectl -n adhar-system get svc | grep -i gateway        # an external IP, not <pending>
+kubectl -n adhar-system get svc | grep -i gateway        # a public IP, not <pending>
 gcloud compute firewall-rules list --project $PROJECT --format='value(name)' | grep health-checks
 kubectl -n adhar-system get certificate adhar-cert       # READY True once DNS-01 completes
-adhar get status                                       # platform + per-package health
+adhar get status                                         # platform + per-package health
 ```
 
-## Access
+## Sign in
 
-Log in at `https://console.<defaultHost>`. Get credentials with:
+Open `https://console.<defaultHost>`. Get the platform passwords:
 
 ```bash
 adhar get secrets              # all platform credentials
@@ -330,7 +355,7 @@ adhar get secrets -p argocd    # one package
 
 Your username is your email address, not a short name. For SSO, kubeconfig access and group-to-role mapping, see [Accessing the Platform](/docs/operations/accessing-the-platform).
 
-## Operate
+## Scale, upgrade and tear down
 
 Always pass `--file` to `adhar cluster` commands. The cluster is named `adhar` unless you passed `--name` to `adhar up`; `clusterConfig.name` is not the cluster name.
 
@@ -340,42 +365,23 @@ adhar cluster list --file config.yaml
 
 ### Scale
 
+With autoscaling on in `config.yaml`, the worker count moves between `minWorkers` and `maxWorkers` by itself. To set a count by hand:
+
 ```bash
 adhar cluster scale adhar --workers 6 -p gcp -f config.yaml
 ```
 
-With autoscaling on, the worker count moves between `minWorkers` and `maxWorkers` on its own. Raise `autoscaling.maxWorkers`, and the CPU quotas with it, before you enable more of the catalogue.
+Raise `autoscaling.maxWorkers`, and the CPU quotas with it, before you turn on more of the catalogue.
 
 ### Upgrade
 
 ```bash
-adhar upgrade --name prod --diff-only                              # preview the stack diff
-adhar upgrade --name prod --yes                                    # converge foundation + stack
+adhar upgrade --name prod --diff-only                              # show what would change
+adhar upgrade --name prod --yes                                    # update foundation + stack
 adhar cluster upgrade adhar --version 1.37.2 -p gcp -f config.yaml # Kubernetes itself
 ```
 
-On a cloud cluster the `AdharPlatform` resource is named after the environment you provisioned (`prod` here). `adhar upgrade` looks for one named `adhar` unless you pass `--name`. Find the name with `kubectl -n adhar-system get adharplatform`.
-
-### Managed GKE
-
-`status:in-progress`
-
-```yaml
-providers:
-  gcp:
-    type: gcp
-    clusterMode: managed     # GKE instead of GCE + kubeadm
-```
-
-Managed mode creates the VPC and subnet as compute mode does. Then it creates a zonal GKE cluster in the provider's `zone`, with one node pool per node group (VPC-native, REGULAR release channel unless pinned).
-
-The kubeconfig authenticates through `gke-gcloud-auth-plugin`, so the plugin must be on PATH wherever that kubeconfig is used:
-
-```bash
-gcloud components install gke-gcloud-auth-plugin
-```
-
-GKE adds a cluster-management charge. Installing Cilium on a managed control plane that ships its own CNI is the least-proven part of managed mode.
+On a cloud the `AdharPlatform` resource is named after the environment you built (`prod` here). `adhar upgrade` looks for one named `adhar` unless you pass `--name`. Find the name with `kubectl -n adhar-system get adharplatform`.
 
 ### Tear down
 
@@ -391,12 +397,12 @@ adhar down -f config.yaml --env prod --purge-orphaned-volumes
 | Resource | Removed by teardown |
 |---|---|
 | Instances, firewall rules, subnet, VPC | Yes |
-| The forwarding rule, target pool and `k8s-*` firewall rules that the cloud-controller-manager created | Always. They hold no data, and the firewall rule pins the VPC |
+| The forwarding rule, target pool and `k8s-*` firewall rules that the cloud-controller-manager created | Always. They hold no data, and the firewall rule keeps the VPC from being deleted |
 | Unattached `pvc-*` disks | Only with `--purge-orphaned-volumes`, because a disk may hold data worth keeping. Without the flag, the output names them |
 
-Teardown rediscovers the cluster from the project by network tag and naming convention, so a missing local state file does not block it.
+Teardown finds the cluster again from the project by network tag and naming pattern, so a missing local state file does not block it.
 
-**Check** that nothing is still billing:
+**Check** that nothing is still costing money:
 
 ```bash
 gcloud compute instances list --project $PROJECT
@@ -408,9 +414,9 @@ gcloud compute disks list --project $PROJECT --filter='-users:*'    # unattached
 
 While the cluster runs you pay for:
 
-- node hours: `maxWorkers` is your spend ceiling as much as your quota ceiling
+- node hours: `maxWorkers` is your spend ceiling as well as your quota ceiling
 - the Gateway's forwarding rule and target pool
-- each node's boot disk, plus one persistent disk per `adhar-block` PersistentVolume
+- each node's boot disk, plus one persistent disk per `adhar-block` volume
 
 No Cloud NAT is created. GKE adds a cluster-management charge.
 
@@ -418,23 +424,23 @@ No Cloud NAT is created. GKE adds a cluster-management charge.
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `SERVICE_DISABLED` on a compute call | An API is off | `gcloud services enable …`; enable Service Usage from the console first |
+| `SERVICE_DISABLED` on a compute call | An API is off | `gcloud services enable …`; turn on Service Usage from the console first |
 | `AUTH_PERMISSION_DENIED` from `gcloud services list` | `roles/serviceusage.serviceUsageAdmin` is missing | Grant the role; this is not an API problem |
-| Managed mode fails calling the Container API | `container.googleapis.com` is disabled | Enable it |
+| Managed mode fails calling the Container API | `container.googleapis.com` is off | Turn it on |
 | The run fails early naming the project | `projectId` / `project_id` is unset or a placeholder | Set both to your project ID |
 | Fails at the CSI step or `configuring edge DNS (gcp)` reading the key | `serviceAccountKeyFile` is written with `~` | Use the full path |
 | Fails at `configuring edge DNS (gcp)` | Application Default Credentials alone, or no provider-level `projectId` | Set `serviceAccountKeyFile` **and** `projectId` |
-| The DNS-01 ClusterIssuer is rejected outright | The cert-manager `cloudDNS` solver requires a `project` field | Supply `projectId` so the issuer renders with it |
+| The DNS-01 ClusterIssuer is rejected outright | The cert-manager `cloudDNS` solver requires a `project` field | Set `projectId` so the issuer is rendered with it |
 | Create fails partway with `QUOTA_EXCEEDED` on disks | `pd-balanced` / `pd-ssd` against a 250 GB `SSD_TOTAL_GB` | Use `disk_type: pd-standard`, or raise `SSD_TOTAL_GB` |
-| The last worker of a first deployment fails while the regional quota looks fine | Project-wide `CPUS_ALL_REGIONS` (default 12) | Raise the project-wide cap, not only the regional one |
-| Workers never finish joining | Node-to-node traffic is dropped by a firewall source range that does not match `subnet_cidr` | Set `subnet_cidr` to the range the nodes use |
-| `LoadBalancer` Service stays `<pending>` | Health-check ranges or CCM RBAC are missing, so the address is never written back | Confirm the `*-allow-health-checks` rule exists and the CCM pod is running |
-| Order fails with `SERVFAIL looking up CAA` | The apex is delegated to nameservers holding no zone | Delegate only the platform label |
+| The last worker of a first deployment fails while the regional quota looks fine | Project-wide `CPUS_ALL_REGIONS` (default 12) | Raise the project-wide limit, not only the regional one |
+| Workers never finish joining | A firewall source range that does not match `subnet_cidr` drops node-to-node traffic | Set `subnet_cidr` to the range the nodes use |
+| `LoadBalancer` Service stays `<pending>` | Health-check ranges or CCM permissions are missing, so the address is never written back | Confirm the `*-allow-health-checks` rule exists and the CCM pod is running |
+| Order fails with `SERVFAIL looking up CAA` | `example.com` is delegated to nameservers holding no zone | Delegate only the platform subdomain |
 | `useManagedK8s has been removed` / `clusterMode "gke" names a cloud service` | An old config spelling | `clusterMode: managed` |
 
 ## Next steps
 
-- [Providers Overview](/docs/providers/overview) — the shared model, storage classes and the comparison table
-- [Accessing the Platform](/docs/operations/accessing-the-platform) — SSO, kubeconfig and platform identity
-- [Configuration](/docs/getting-started/configuration) — the full config schema
-- [Troubleshooting](/docs/reference/troubleshooting) — autoscaler and volume failures
+- [Providers Overview](/docs/providers/overview): the shared model, storage classes and the comparison table
+- [Accessing the Platform](/docs/operations/accessing-the-platform): SSO, kubeconfig and platform identity
+- [Configuration](/docs/getting-started/configuration): the full config schema
+- [Troubleshooting](/docs/reference/troubleshooting): autoscaler and volume failures

@@ -7,7 +7,7 @@ path: "/docs/guides/promote-across-environments"
 
 # Promote Across Environments
 
-This guide moves one application through the platform's promotion chain, dev → test → prod, and back again when a release goes wrong. It is for developers and release owners whose application already builds through the platform's CI. You will see what runs where, promote to prod with a reviewable object, and roll back without touching the cluster.
+**Promotion** means moving a tested version of your app to the next environment: dev → test → prod. This guide moves one app along that chain, then back again when a release goes wrong. You need an app that already builds through the platform's CI.
 
 ## What you'll build
 
@@ -15,44 +15,48 @@ This guide moves one application through the platform's promotion chain, dev →
 ha-promotion-chain
 ```
 
-Promotion on Adhar is a **Git change**. One build produces one signed image. [Kargo](https://kargo.io), the promotion engine, records it as **Freight**, a content-addressed record of the image digest. Kargo then moves that same Freight from **Stage** to Stage (a Stage is Kargo's name for one environment in the chain). Each promotion renders the environment's Kustomize overlay with the digest pinned and commits the result to that environment's branch. ArgoCD, the GitOps sync engine, applies the commit.
+On Adhar, a promotion is a **Git change**. It works like this:
 
-Nothing is rebuilt between environments, so what you tested is byte-for-byte what you ship.
+1. One build makes one signed image.
+2. [Kargo](https://kargo.io), the promotion tool, records that image as **Freight**: a record of the image's exact fingerprint (its **digest**, `sha256:…`).
+3. Kargo moves the same Freight from **Stage** to Stage. A Stage is Kargo's name for one environment in the chain.
+4. Each move writes the environment's files, with the digest filled in, to that environment's Git branch.
+5. Argo CD, which copies Git into the cluster, applies the commit.
 
-> **Note:** The environments are `dev`, `test` and `prod`. The `Project` schema accepts only those names for `environments[].name` and `tier`. If your organisation says `staging` and `production`, map them to `test` and `prod`.
+Nothing is rebuilt between environments. What you tested is exactly what you ship.
+
+> **Note:** The environments are called `dev`, `test` and `prod`. The `Project` schema accepts only those names for `environments[].name` and `tier`. If you say `staging` and `production`, use `test` and `prod`.
 
 ## Prerequisites
 
-- **Kargo, Argo Rollouts and cert-manager.** Kargo is the promotion engine, the overlays use Argo Rollouts as the workload kind, and Kargo's webhook needs cert-manager certificates. Check with `adhar stack status kargo`, `adhar stack status argo-rollout` and `adhar stack status cert-manager`.
-- **A Project with environments, in `adhar-system`.** It owns the namespaces, the Kargo project, the Stages and the promotion policy. Check with `kubectl -n adhar-system get projects.platform.adhar.io`. This guide uses a project called `payments`; see [Onboard a Team](/docs/guides/onboard-a-team).
-- **An application repository in the `adhar` Gitea organisation, built by `app-ci`.** This guide uses `adhar/checkout`. You need a green `app-ci` PipelineRun for it, because Kargo watches the image CI publishes to Harbor.
-- **Access to the Kargo UI (`https://kargo.<host>`) or the `kargo` CLI**, to inspect Freight.
-
-All three packages are on in both the local and the production profile, so a fresh platform, including one on a laptop, can promote with no extra setup.
+- **Kargo, Argo Rollouts and cert-manager.** Kargo does the promotion. Argo Rollouts runs the workload. cert-manager makes the certificates Kargo's webhook needs. Check with `adhar stack status kargo`, `adhar stack status argo-rollout` and `adhar stack status cert-manager`. All three are on in both the local and production profiles, so this works on a laptop too.
+- **A Project with environments, in `adhar-system`.** It owns the namespaces, the Stages and the promotion rules. Check with `kubectl -n adhar-system get projects.platform.adhar.io`. This guide uses a project called `payments`; see [Onboard a Team](/docs/guides/onboard-a-team).
+- **An app repository in the `adhar` Gitea organisation, built by `app-ci`.** This guide uses `adhar/checkout`. It needs one successful `app-ci` run, because Kargo watches the image CI publishes to Harbor.
+- **The Kargo UI (`https://kargo.<host>`) or the `kargo` CLI**, to look at Freight.
 
 ## How it works
 
-Two objects create everything promotion needs:
+Two objects set up everything promotion needs:
 
 ```diagram
 nga-promotion-objects
 ```
 
-**The `Project` decides where environments live, who may promote into them, and the chain.** It composes one `Environment` per entry (by default `dev`, `test` and `prod`, in namespaces `<project>-dev`, `<project>-test` and `<project>-prod`) and publishes the resolved list on `status.environments`. In its home namespace `<project>` it also creates:
+**The `Project` says where the environments live, who may change them, and the order.** It makes one `Environment` per entry. By default these are `dev`, `test` and `prod`, in the namespaces `<project>-dev`, `<project>-test` and `<project>-prod`. It lists them on `status.environments`. In its home namespace `<project>` it also makes:
 
 - the Kargo `Project`;
-- a `ProjectConfig` holding the promotion policy: dev and test auto-promote, prod never does;
-- the shared Stages `dev`, `test` and `prod`, chained in that order. The `dev` Stage takes Freight from each application's Warehouse; each later Stage takes it only from its upstream Stage.
+- a `ProjectConfig` with the promotion rules: dev and test promote automatically, prod never does;
+- the Stages `dev`, `test` and `prod`, in that order. `dev` takes Freight from each app's Warehouse. Each later Stage takes it only from the Stage before it.
 
-Stages belong to the project, not the application. Every application in the project is promoted through the same three.
+Stages belong to the project, not the app. Every app in the project goes through the same three.
 
-**The `Application` decides what gets promoted.** Its default composition, `application-multienv`, reads the project's `status.environments`, so an application never guesses a namespace. It creates:
+**The `Application` says what gets promoted.** Its default composition, `application-multienv`, reads the project's `status.environments`, so an app never guesses a namespace. It makes:
 
-- one ArgoCD Application `<project>-<app>-<env>` per environment. It syncs the **rendered branch** `stage/<env>` of your repository into that environment's namespace, with automatic sync, prune and self-heal. Its annotation `kargo.akuity.io/authorized-stage: <project>:<env>` names the only Stage allowed to update it.
-- one Kargo Warehouse `<app>` in namespace `<project>`. It watches the image repository `<imageRegistry>/<app>` (Harbor's `library` project by default) and accepts only tags that are a full 40-character commit SHA, which is what `app-ci` signs.
-- a one-off Job that seeds each `stage/<env>` branch from `main`, so ArgoCD has something to sync before the first promotion.
+- one Argo CD Application `<project>-<app>-<env>` per environment. It copies the **rendered branch** `stage/<env>` of your repository into that environment's namespace, and keeps it in sync. Its annotation `kargo.akuity.io/authorized-stage: <project>:<env>` names the only Stage allowed to update it.
+- one Kargo **Warehouse** `<app>` in namespace `<project>`. It watches the image `<imageRegistry>/<app>` (Harbor's `library` project by default). It accepts only tags that are a full 40-character commit SHA, which is what `app-ci` signs.
+- a one-off Job that creates each `stage/<env>` branch from `main`, so Argo CD has something to sync before the first promotion.
 
-**A promotion is a commit on `stage/<env>`.** Each promotion into an environment runs these steps for the application whose Freight is moving:
+**A promotion is a commit on `stage/<env>`.** Each promotion runs these steps for the app being moved:
 
 ```diagram
 ha-promotion-steps
@@ -61,35 +65,37 @@ ha-promotion-steps
 | Step | What it does |
 |---|---|
 | `git-clone` | Checks out `main` into `./src` and `stage/<env>` into `./out` |
-| `kustomize-set-image` | Pins the image **digest** in `./src/deploy/envs/<env>/kustomization.yaml`. The edit stays in Kargo's working copy and never reaches `main` |
+| `kustomize-set-image` | Writes the image **digest** into `./src/deploy/envs/<env>/kustomization.yaml`. This edit stays in Kargo's copy and never reaches `main` |
 | `git-clear` | Empties `./out` |
-| `kustomize-build` | Renders the overlay into `./out/manifests.yaml` |
-| `git-commit` | Records `promote(<env>): <app> <image>@sha256:… [skip ci]`. `[skip ci]` stops the commit from triggering another build |
+| `kustomize-build` | Builds the final files into `./out/manifests.yaml` |
+| `git-commit` | Records `promote(<env>): <app> <image>@sha256:… [skip ci]`. `[skip ci]` stops the commit from starting another build |
 | `git-push` | Pushes to `stage/<env>` |
-| `argocd-update` | Waits until ArgoCD has applied that commit and the application is Healthy |
+| `argocd-update` | Waits until Argo CD has applied that commit and the app is Healthy |
 
-Two consequences follow:
+So:
 
-- Only promotions into an environment write to its branch, so a promotion cannot disturb another environment's replica count, hostname or resource limits.
-- Kargo never writes to the cluster. The cluster changes only because ArgoCD syncs the commit.
+- A promotion writes only to its own environment's branch. It cannot change another environment's replicas, hostname or limits.
+- Kargo never writes to the cluster. The cluster changes only when Argo CD syncs the commit.
 
-**Why the digest, not the tag.** CI pushes every build as `:latest` and `:<commit sha>`, and cosign signs that artifact. A later build can move a tag but not a digest. Pinning `sha256:…` makes the cluster run exactly the bytes that passed scanning and signing, and it is what the signature policy can verify.
+**Why the digest, not the tag.** CI pushes every build as `:latest` and `:<commit sha>`, and cosign signs it. A later build can move a tag, but a digest always means the same bytes. Pinning `sha256:…` makes the cluster run exactly what passed scanning and signing, and lets the signature policy check it.
 
 ## Step 1 — Put the overlays in the repository
 
-The Tekton pipeline `app-onboard-environments` in `adhar-system` writes the overlay layout for you. It runs two tasks:
+Each environment needs its own small folder of settings, called an **overlay** (a Kustomize file that changes the shared base). The pipeline `app-onboard-environments` in `adhar-system` writes them for you. It runs two tasks:
 
 | Task | What it does |
 |---|---|
-| `app-env-scaffold` | Writes `deploy/base` and one `deploy/envs/<env>` per environment of the project, and pushes them to `main`. It reads the namespaces and the image registry from the Project's `status`. |
-| `app-env-register` | Applies an `Application` named after the repository, in `adhar-system`, which composes the objects described above. |
+| `app-env-scaffold` | Writes `deploy/base` and one `deploy/envs/<env>` per environment of the project, and pushes them to `main`. It takes the namespaces and the image registry from the Project's `status`. |
+| `app-env-register` | Creates an `Application` named after the repository, in `adhar-system`, which makes the objects described above. |
+
+Start the pipeline with this file:
 
 ```yaml
 # onboard-checkout.yaml
 apiVersion: tekton.dev/v1
 kind: PipelineRun
 metadata:
-  generateName: onboard-checkout-
+  generateName: onboard-checkout-      # each run gets a new name
   namespace: adhar-system
 spec:
   pipelineRef:
@@ -106,15 +112,15 @@ spec:
 kubectl create -f onboard-checkout.yaml
 ```
 
-Use `kubectl create`, not `apply`: `generateName` gives each run a fresh name, and `apply` refuses objects without a fixed name. The scaffold is idempotent. It leaves a repository that already has `deploy/envs` alone, so you can run it again.
+Use `kubectl create`, not `apply`. `generateName` gives each run a new name, and `apply` needs a fixed name. Running it again is safe: it leaves a repository that already has `deploy/envs` alone.
 
-The `main` branch now looks like this:
+The `main` branch now has:
 
 ```text
 deploy/
 ├── base/
 │   ├── kustomization.yaml
-│   ├── rollout.yaml        # an Argo Rollout, canary 25% → 50% with pauses
+│   ├── rollout.yaml        # an Argo Rollout: 25% → 50% of traffic, with pauses
 │   └── service.yaml
 └── envs/
     ├── dev/kustomization.yaml
@@ -131,14 +137,14 @@ kubectl -n adhar-system get applications.argoproj.io | grep payments-checkout
 git ls-remote https://gitea.<host>/adhar/checkout.git 'refs/heads/stage/*'
 ```
 
-- The PipelineRun reports `Succeeded`.
-- The `Application` exists, and its status message counts healthy environments (`n/3 environments healthy`).
-- ArgoCD lists `payments-checkout-dev`, `payments-checkout-test` and `payments-checkout-prod`.
-- The seed Job created the branches `stage/dev`, `stage/test` and `stage/prod`.
+- The PipelineRun says `Succeeded`.
+- The `Application` exists, and its status counts healthy environments (`n/3 environments healthy`).
+- Argo CD lists `payments-checkout-dev`, `payments-checkout-test` and `payments-checkout-prod`.
+- The branches `stage/dev`, `stage/test` and `stage/prod` exist.
 
 ## Step 2 — Own the per-environment configuration
 
-Everything that differs between environments belongs in that environment's overlay on `main`. The scaffold starts you with different replica counts and canary pauses (`10s` in dev, `30s` in test, `120s` in prod). This is the generated prod overlay:
+Anything that is different in one environment goes in that environment's overlay on `main`. The scaffold starts you with different replica counts and pauses (`10s` in dev, `30s` in test, `120s` in prod). This is the prod overlay:
 
 ```yaml
 # deploy/envs/prod/kustomization.yaml
@@ -146,11 +152,11 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: payments-prod          # from Project.status.environments — never edit by hand
 resources:
-  - ../../base
-images:                           # KARGO OWNS THIS BLOCK — it overrides it on every promotion
+  - ../../base                    # start from the shared files
+images:                           # KARGO OWNS THIS BLOCK — it rewrites it on every promotion
   - name: harbor-core.adhar-system.svc.cluster.local/library/checkout
-    newTag: latest                # a placeholder; the rendered branch always pins a digest
-patches:                          # YOU OWN THESE — environment-specific settings
+    newTag: latest                # a placeholder; the rendered branch always has a digest
+patches:                          # YOU OWN THESE — settings for prod only
   - target: { kind: Rollout, name: checkout }
     patch: |-
       - op: replace
@@ -164,12 +170,12 @@ patches:                          # YOU OWN THESE — environment-specific setti
         value: 120s
 ```
 
-Add your own patches here: resource limits, a feature flag in a ConfigMap, a different hostname. Two rules keep promotion clean:
+Add your own patches here: resource limits, a feature flag in a ConfigMap, a different hostname. Two rules:
 
-1. **Never edit the `images:` block.** Every promotion sets the digest there before rendering, so a hand edit has no effect on what deploys and only misleads the next reader.
-2. **Configuration changes travel with the next promotion.** ArgoCD syncs `stage/<env>`, not `main`. A patch you commit to `deploy/envs/prod` on `main` reaches prod only when the next promotion into prod renders the overlay again. Review prod overlay changes as carefully as a release.
+1. **Never edit the `images:` block.** Every promotion overwrites it, so a hand edit changes nothing and only confuses the next reader.
+2. **Config changes go out with the next promotion.** Argo CD syncs `stage/<env>`, not `main`. A patch you commit to `deploy/envs/prod` reaches prod only when the next promotion into prod rebuilds the files. Review prod overlay changes as carefully as a release.
 
-**Check:** each environment renders what you expect, before you push.
+**Check:** each environment builds what you expect, before you push.
 
 ```bash
 kustomize build deploy/envs/prod | grep -E 'namespace:|replicas:|image:'
@@ -177,23 +183,23 @@ kustomize build deploy/envs/prod | grep -E 'namespace:|replicas:|image:'
 
 ## Step 3 — Watch the first promotion
 
-Push a change to the application's source. Then:
+Dev and test promote by themselves, so this step is just watching. Push a change to the app's code. Then:
 
 1. `app-ci` builds, tests, scans, signs and publishes the image.
-2. The Warehouse discovers the image and creates Freight.
-3. The dev Stage auto-promotes it.
-4. Once dev's Rollout is Healthy, test auto-promotes the same Freight.
+2. The Warehouse finds the image and makes Freight.
+3. The dev Stage promotes it automatically.
+4. Once dev's Rollout is Healthy, test promotes the same Freight.
 
-See the Freight and where it has landed:
+See the Freight and where it is:
 
 ```bash
 kargo get freight --project payments
 kargo get stages --project payments
 ```
 
-Or open `https://kargo.<host>` and choose project `payments`. The pipeline view shows the Warehouse, the three Stages, and the Freight each one holds.
+Or open `https://kargo.<host>` and pick project `payments`. You see the Warehouse, the three Stages, and the Freight each one holds.
 
-**Check:** the promotion commit is on the rendered branch `stage/dev`, not on `main`, and the cluster runs the digest it pins.
+**Check:** the promotion commit is on `stage/dev`, not on `main`, and the cluster runs the digest it names.
 
 ```bash
 git fetch origin
@@ -204,17 +210,17 @@ kubectl -n payments-dev get rollout checkout \
 ```
 
 - The log shows a `promote(dev): checkout …@sha256:… [skip ci]` commit.
-- The rendered manifest and the live Rollout both end in `@sha256:` with the same digest.
+- The file and the live Rollout both end in `@sha256:` with the same digest.
 
 ## Step 4 — Promote to prod with a Release
 
-Production is never auto-promoted, and by default the owning team has only `view` in the prod namespace. A prod change arrives as a **`Release`**: one promotion of one Freight into one environment, as an object you can review and list.
+Prod is never promoted automatically, and the team can only look (`view`) in the prod namespace by default. So a prod change arrives as a **`Release`**: a small file that says "move this Freight into this environment", which people can review and list.
 
 ```diagram
 nga-release-flow
 ```
 
-The Release's composition runs a one-off Job, as the ServiceAccount `adhar-release` in the project namespace. The Job creates a Kargo `Promotion` against the project's Stage named after the environment, here `prod`. Kargo fills in the steps from the Stage, so a Release cannot carry a pipeline that drifts from it.
+Behind the scenes, the Release runs a one-off Job as the ServiceAccount `adhar-release` in the project namespace. The Job creates a Kargo `Promotion` for the project's Stage named after the environment, here `prod`. Kargo takes the steps from the Stage, so a Release cannot bring its own, different steps.
 
 1. Find the Freight that test is running:
 
@@ -222,7 +228,7 @@ The Release's composition runs a one-off Job, as the ServiceAccount `adhar-relea
    kargo get freight --project payments
    ```
 
-   Use the Freight **name** (the 40-character content hash), not its alias. An alias looks like a name but resolves to nothing.
+   Use the Freight **name** (the 40-character hash), not its alias. An alias looks like a name but finds nothing.
 
 2. Write the Release:
 
@@ -231,33 +237,29 @@ The Release's composition runs a one-off Job, as the ServiceAccount `adhar-relea
    apiVersion: platform.adhar.io/v1alpha1
    kind: Release
    metadata:
-     name: checkout-prod-2026-10-15   # a new Release per promotion; Promotions are immutable
-     namespace: adhar-system           # alongside the Project and Application
+     name: checkout-prod-2026-10-15   # a new Release for every promotion; they cannot be changed later
+     namespace: adhar-system           # next to the Project and Application
    spec:
      crossplane:
        compositionSelector:
          matchLabels:
            provider: kargo
      parameters:
-       project: payments               # the Kargo project namespace the Stage lives in
-       application: checkout           # whose Warehouse produced the Freight
+       project: payments               # the Kargo project the Stage lives in
+       application: checkout           # whose Warehouse made the Freight
        environment: prod               # dev | test | prod → the project's Stage `prod`
-       freight: f7c9e2a1b4d8365f0a9c1e7b2d4f6a8c3e5b7d91
-       reason: "CHANGE-1234 — approved by @release-owner"   # recorded on the Promotion
+       freight: f7c9e2a1b4d8365f0a9c1e7b2d4f6a8c3e5b7d91   # the Freight name from step 1
+       reason: "CHANGE-1234 — approved by the release owner"   # saved on the Promotion
    ```
 
-3. Commit it to the repository your platform team syncs for these objects. Or apply it directly, if your role allows:
+3. Commit it to the repository your platform team syncs for these objects, and Argo CD applies it. Or, if your role allows it, apply it yourself:
 
    ```bash
    kubectl auth can-i create releases.platform.adhar.io -n adhar-system
    kubectl apply -f release-checkout-prod.yaml
    ```
 
-The Kargo CLI does the same in one line, but leaves no object to review:
-
-```bash
-kargo promote --project payments --stage prod --freight <freight-name>
-```
+The shortcut `kargo promote --project payments --stage prod --freight <freight-name>` does the same, but leaves no object to review.
 
 **Check:**
 
@@ -267,11 +269,11 @@ kubectl -n adhar-system get releases.platform.adhar.io checkout-prod-2026-10-15 
 kubectl -n payments get promotions -l adhar.io/release=checkout-prod-2026-10-15
 ```
 
-- The Release's phase moves from `Pending` to `Submitted`, with stage `prod`. `Submitted` means the Promotion was handed to Kargo; it does not yet mean prod runs the new image.
-- The Promotion carries the labels `adhar.io/project`, `adhar.io/application`, `adhar.io/environment` and `adhar.io/release`, and the annotations `adhar.io/reason` and `adhar.io/released-by`.
-- The Promotion's phase reaches `Succeeded`. Because of the `argocd-update` step, that happens only after ArgoCD has applied the commit and the prod Rollout is Healthy.
+- The Release goes from `Pending` to `Submitted`, with stage `prod`. `Submitted` means Kargo has the Promotion. It does not yet mean prod runs the new image.
+- The Promotion has the labels `adhar.io/project`, `adhar.io/application`, `adhar.io/environment` and `adhar.io/release`, and the annotations `adhar.io/reason` and `adhar.io/released-by`.
+- The Promotion reaches `Succeeded`. That happens only after Argo CD has applied the commit and the prod Rollout is Healthy.
 
-If the Release shows `Failed`, read the logs of its Job, `release-<release-name>`, in the project namespace:
+If the Release says `Failed`, read the logs of its Job, `release-<release-name>`, in the project namespace:
 
 ```bash
 kubectl -n payments logs job/release-checkout-prod-2026-10-15
@@ -279,15 +281,15 @@ kubectl -n payments logs job/release-checkout-prod-2026-10-15
 
 ## Step 5 — Roll back
 
-A rollback is a promotion of **older** Freight. Nothing is rebuilt, and nothing is edited by hand.
+To undo a bad release, promote the **older** Freight again. Nothing is rebuilt and nothing is edited by hand.
 
-1. Pick the Freight prod ran before:
+1. Find the Freight prod ran before:
 
    ```bash
    kargo get freight --project payments
    ```
 
-2. Create a new Release that names it. It must be a new object, because Promotions are immutable:
+2. Write a new Release that names it. It must be a new object, because Promotions cannot be changed:
 
    ```yaml
    apiVersion: platform.adhar.io/v1alpha1
@@ -304,41 +306,43 @@ A rollback is a promotion of **older** Freight. Nothing is rebuilt, and nothing 
        project: payments
        application: checkout
        environment: prod
-       freight: <previous-freight-name>
+       freight: <previous-freight-name>   # the older Freight
        reason: "INC-88 — roll back checkout to the previous release"
    ```
 
-**Check:** as in Step 4. The Release reaches `Submitted`, its Promotion reaches `Succeeded`, and the prod Rollout's image digest is the previous one.
+3. Commit or apply it, as in Step 4.
 
-**If Kargo itself is unavailable,** the fallback is still a Git change. Run `git revert` on the latest `promote(prod): …` commit on `stage/prod` and push. ArgoCD syncs the previous rendered manifests. Kargo's view of what prod holds then disagrees with Git until the next promotion, so treat this as break-glass and follow it with a proper Release.
+**Check:** as in Step 4. The Release reaches `Submitted`, its Promotion reaches `Succeeded`, and the prod Rollout runs the previous digest.
 
-> **Warning:** Do not roll back with `kubectl`. Every environment's ArgoCD Application runs with self-heal, so ArgoCD reverts a `kubectl set image` or `kubectl edit`, and the record of what happened is lost with it.
+**If Kargo itself is down,** you can still roll back in Git. Run `git revert` on the latest `promote(prod): …` commit on `stage/prod` and push. Argo CD applies the previous files. Kargo then shows the wrong Freight for prod until the next promotion, so use this only in an emergency and follow it with a proper Release.
+
+> **Warning:** Do not roll back with `kubectl`. Argo CD puts back anything that differs from Git, so it undoes a `kubectl set image` or `kubectl edit`, and the record of what happened is lost.
 
 ## The platform's own promotion
 
-The Kargo UI shows a second project, `adhar-environments`. The `kargo` package creates it over the platform's environments repository to promote the platform's *own* configuration, with the same three stages and the same policy: dev and test automatic, prod manual. That configuration lives in `platform/stack/environments/<env>/config.yaml` (`dev`, `test`, `prod`, plus `local`). You do not need it for application promotion.
+The Kargo UI shows a second project, `adhar-environments`. The `kargo` package creates it to promote the platform's *own* settings, with the same three stages and the same rules: dev and test automatic, prod manual. Those settings live in `platform/stack/environments/<env>/config.yaml` (`dev`, `test`, `prod`, plus `local`). You don't need it to promote apps.
 
 ## Troubleshooting
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `Application` stuck `Pending`: `waiting for project "…" to publish its environments` | The Project is missing, in a different namespace, or not yet reconciled | Create the Project in the same namespace as the Application; `kubectl -n adhar-system get projects.platform.adhar.io` |
-| `app-env-scaffold` fails: `Project … has not published its environments yet` | Same cause, seen from the pipeline | Wait for the Project's `READY=True`, then re-run |
-| Schema error on `staging` or `production` | Only `dev`, `test` and `prod` are valid | Rename the environment |
-| No Freight ever appears | Kargo is off, CI has not published an image, or the Warehouse watches a different repository | `adhar stack status kargo`; check Harbor for `library/<app>`; set `parameters.image.repository` if you publish elsewhere |
-| Warehouse finds no Freight although images exist in Harbor | It accepts only full 40-character commit-SHA tags | Publish through `app-ci`; `latest` and other tags are ignored by design |
-| Freight in dev never reaches test | dev's Rollout is not Healthy, so the upstream Stage has not verified it | `kubectl -n payments-dev get rollout checkout`; fix dev first |
-| prod never moves on its own | By design: `autoPromote` is false for prod | Create a Release |
-| Release `Failed` | The Release Job could not create the Promotion: an alias was used, or the Freight is not available to the prod Stage | `kubectl -n payments logs job/release-<name>`; use the 40-hex Freight name that test has verified |
+| `Application` stuck `Pending`: `waiting for project "…" to publish its environments` | The Project is missing, in another namespace, or not ready yet | Create the Project in the same namespace as the Application; `kubectl -n adhar-system get projects.platform.adhar.io` |
+| `app-env-scaffold` fails: `Project … has not published its environments yet` | Same cause, seen from the pipeline | Wait for the Project's `READY=True`, then run it again |
+| Schema error on `staging` or `production` | Only `dev`, `test` and `prod` are allowed | Rename the environment |
+| No Freight ever appears | Kargo is off, CI has not published an image, or the Warehouse watches another repository | `adhar stack status kargo`; look in Harbor for `library/<app>`; set `parameters.image.repository` if you publish elsewhere |
+| Warehouse finds no Freight, but images are in Harbor | It accepts only full 40-character commit-SHA tags | Publish through `app-ci`; `latest` and other tags are ignored on purpose |
+| Freight in dev never reaches test | dev's Rollout is not Healthy, so dev has not passed it on | `kubectl -n payments-dev get rollout checkout`; fix dev first |
+| prod never moves by itself | On purpose: `autoPromote` is false for prod | Create a Release |
+| Release `Failed` | The Job could not create the Promotion: an alias was used, or prod cannot take that Freight yet | `kubectl -n payments logs job/release-<name>`; use the 40-character Freight name that test has passed |
 | Release `Submitted` but prod has not changed | The Promotion is still running, or failed inside Kargo | `kubectl -n payments get promotions -l adhar.io/release=<name>`; open the Stage in the Kargo UI |
-| ArgoCD rejects the sync: destination not permitted | The overlay's namespace is not one of the Project's environments, or the repository is outside the organisation | Do not hand-edit `namespace:`; add extra repositories through `allowedSourceRepos` |
-| A config patch on `main` has not reached prod | ArgoCD syncs `stage/prod`, which only a promotion into prod rewrites | Create a new Release; it may name the Freight prod already runs |
-| `argocd-update` fails with "not authorized" | The ArgoCD Application lacks the `kargo.akuity.io/authorized-stage` annotation, usually after a hand edit | Let the `Application` re-compose it; do not edit the ArgoCD Application directly |
-| Promotion commit fails to push | Kargo's Git credential cannot reach the repository | The Project's `kargo-git` ExternalSecret must be Ready: `kubectl -n payments get externalsecret kargo-git` |
+| Argo CD refuses the sync: destination not permitted | The overlay's namespace is not one of the Project's environments, or the repository is outside the organisation | Do not edit `namespace:` by hand; add other repositories with `allowedSourceRepos` |
+| A config patch on `main` has not reached prod | Argo CD syncs `stage/prod`, and only a promotion into prod rewrites it | Create a new Release; it may name the Freight prod already runs |
+| `argocd-update` fails with "not authorized" | The Argo CD Application lost its `kargo.akuity.io/authorized-stage` annotation, usually after a hand edit | Let the `Application` recreate it; do not edit the Argo CD Application directly |
+| Promotion commit fails to push | Kargo's Git login cannot reach the repository | The Project's `kargo-git` ExternalSecret must be Ready: `kubectl -n payments get externalsecret kargo-git` |
 
 ## Next steps
 
-- **[Onboard a Team](/docs/guides/onboard-a-team)** — the Project this guide assumes, and the RBAC behind "view in prod"
-- **[Preview Environments per Pull Request](/docs/guides/preview-environments)** — a deployment per PR, before anything reaches dev
-- **[The Paved Road to Production](/docs/platform-engineering/paved-road)** — why scanning, signing and promotion are ordered this way
-- **[Upgrade the Platform](/docs/guides/upgrade-the-platform)** — the same Git-first discipline, applied to the platform itself
+- **[Onboard a Team](/docs/guides/onboard-a-team)** — the Project this guide uses, and why the team can only view prod
+- **[Preview Environments per Pull Request](/docs/guides/preview-environments)** — a deployment for each pull request, before anything reaches dev
+- **[The Paved Road to Production](/docs/platform-engineering/paved-road)** — why scanning, signing and promotion come in this order
+- **[Upgrade the Platform](/docs/guides/upgrade-the-platform)** — the same Git-first habit, for the platform itself

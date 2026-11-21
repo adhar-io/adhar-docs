@@ -190,7 +190,7 @@ adhar project create --name payments --org acme --team payments --tier dev
 | `ResourceQuota` | One namespace | Kubernetes, from the Project's `cpuQuota`, `memoryQuota` and `podQuota` |
 | Tenant quota | A whole team, across all its projects | The `adhar-tenant-quotas` admission webhook, on Project create and update |
 
-The namespace quota stops one namespace from exhausting the cluster. It does not stop a team from creating many projects that are each reasonable on their own. The tenant quota adds that ceiling. It sums CPU, memory and pods across the team's projects, counts the projects, and refuses one that would take the team over its allowance. The allowances live in a ConfigMap that ArgoCD manages, so changing one is a commit.
+The namespace quota stops one namespace from exhausting the cluster. It does not stop a team from creating many projects that are each reasonable on their own. The tenant quota adds that ceiling. It sums CPU, memory and pods across the team's projects, counts the projects, and refuses one that would take the team over its allowance. The allowances live in a ConfigMap that Argo CD manages, so changing one is a commit.
 
 The tenant quota is on in the production profile and off locally. It also fails open: if its controller is down, projects are admitted. It is a governance control, not a security boundary.
 
@@ -223,4 +223,4 @@ When the platform team needs a new API, they add an XRD and one Composition per 
 - Set up a team with [Onboard a Team](/docs/guides/onboard-a-team), including the tenant quota.
 - See where Design fits in [The 6 D's Framework](/docs/core-concepts/ds-framework).
 - Write your own XRDs and Compositions with [Customization](/docs/operations/customization).
-- New to Adhar? One `adhar up` gives you a local platform in about ten minutes. Start with the [Quick Start](/docs/getting-started/quick-start).
+- New to Adhar? One `adhar up` gives you a local platform on your laptop. Start with the [Quick Start](/docs/getting-started/quick-start).

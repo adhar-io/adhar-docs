@@ -7,33 +7,20 @@ path: "/adhar-kit"
 
 # Overview
 
-**Adhar Kit** is a set of Java libraries for the cross-cutting parts of a service: logging, metrics, tracing, resilience, caching, security, persistence, messaging and more. Each concern is a separate Maven module with one `*Facade` class, and one object, `AdharFacade`, gives you all of them. This page explains what the kit is and where to start.
+**Adhar Kit** is a set of Java libraries for the jobs every service needs besides its business logic: logging, metrics, tracing, retries, caching, security, database access, messaging and more. You add one dependency and inject one object, `AdharFacade`. Then you call `adhar.count(...)` or `adhar.cached(...)` instead of wiring six different libraries yourself.
 
 ## At a glance
 
 | | |
 |---|---|
-| What it is | A Maven reactor of 29 artifacts: 27 library modules, `adhar-kit-bom` and `adhar-kit-parent` |
+| What it is | 29 Maven artifacts: 27 library modules, plus `adhar-kit-bom` and `adhar-kit-parent` |
 | Coordinates | `com.adhar.kit:<artifactId>:0.1.0` |
-| Entry point | `com.adhar.kit.starter.AdharFacade`, from `adhar-kit-starter` |
-| Java | 25 or later — the artifacts are Java 25 bytecode |
-| Spring Boot | 4.x, `status:complete` — the starter auto-configures everything |
-| Quarkus, Micronaut, Helidon, Vert.x | `status:in-progress` — adapters hand out the facade; see [Framework Support](/adhar-kit/frameworks) |
+| Entry point | `com.adhar.kit.starter.AdharFacade`, in `adhar-kit-starter` |
+| Java | 25 or later. The jars are built for Java 25 |
+| Spring Boot | 4.x, `status:complete`. The starter sets everything up for you |
+| Quarkus, Micronaut, Helidon, Vert.x | `status:in-progress`. You get the facade object; see [Framework Support](/adhar-kit/frameworks) |
 | License | Apache 2.0 |
 | Source | [github.com/adhar-io/adhar-kit](https://github.com/adhar-io/adhar-kit) |
-
-## How it works
-
-```diagram
-kit-facade-layers
-```
-
-- **One facade per module.** `MetricsFacade`, `CacheFacade`, `SecurityFacade`, `CircuitBreakerFacade` and the rest are each a module's public API. You can use a module on its own, without the starter.
-- **One facade over all of them.** `AdharFacade` has an accessor per module (`getMetrics()`, `getCache()`, `getAi()`, …) and shortcuts that combine several, such as `safe(...)` (traced, timed, circuit breaker and fallback) and `cached(...)` (cache-aside).
-- **Gated and lazy.** On Spring Boot, `adhar.kit.modules.<id>` decides which accessors work. A sub-facade is built on first use, and a disabled one throws instead of starting.
-- **Framework-neutral.** `AdharFacade` is a plain class with no DI annotations. A thin adapter per framework hands it to the container.
-
-[Concepts](/adhar-kit/concepts) explains each idea in detail.
 
 ## A taste
 
@@ -64,7 +51,20 @@ public class OrderService {
 }
 ```
 
-`Order`, `OrderRequest` and `queueForLater` are your own code. One constructor parameter replaces a metrics registry, a tracer, a circuit-breaker registry, a repository, a message template and a security accessor. `save` and `transactional` need a configured database.
+`Order`, `OrderRequest` and `queueForLater` are your own code. That one constructor parameter replaces six: a metrics registry, a tracer, a circuit-breaker registry, a repository, a message template and a security helper. `save` and `transactional` need a configured database.
+
+## How it works
+
+```diagram
+kit-facade-layers
+```
+
+- **A facade is a simple front door to a library.** Each module has one: `MetricsFacade`, `CacheFacade`, `SecurityFacade`, `CircuitBreakerFacade` and so on. You can use any module on its own, without the starter.
+- **`AdharFacade` is one front door to all of them.** It has a getter per module (`getMetrics()`, `getCache()`, `getAi()`, …). It also has shortcuts that combine modules, such as `safe(...)` (traced, timed, circuit breaker and fallback) and `cached(...)` (read from the cache, or compute and store).
+- **Modules switch on and off.** On Spring Boot, `adhar.kit.modules.<id>` in `application.yaml` decides which getters work. A module is built the first time you use it. A switched-off module throws an error instead.
+- **It works with any framework.** `AdharFacade` is a plain class with no framework annotations. A small adapter per framework hands it to your container.
+
+[Concepts](/adhar-kit/concepts) explains each idea in more detail.
 
 ## What is in the box
 
@@ -76,27 +76,27 @@ public class OrderService {
 | Tooling | starter, maven-plugin, test-commons, rewrite |
 | Build | bom, parent |
 
-The [Modules Overview](/adhar-kit/modules/overview) describes each module, its toggle and its dependencies.
+The [Modules Overview](/adhar-kit/modules/overview) describes each module, its switch and what it depends on.
 
 ## Three ways to add it
 
 | You want | Add | Read |
 |---|---|---|
-| Everything behind `AdharFacade` | `adhar-kit-starter` | [Quick Start](/adhar-kit/quickstart) |
-| Only some modules | `adhar-kit-bom` import, then each module | [Modules Overview](/adhar-kit/modules/overview#picking-only-what-you-need) |
-| The kit's build defaults for a new service | `adhar-kit-parent` as your parent | [Quick Start](/adhar-kit/quickstart#choose-how-to-depend-on-the-kit) |
+| Everything, behind `AdharFacade` | `adhar-kit-starter` | [Quick Start](/adhar-kit/quickstart) |
+| Only some modules | the `adhar-kit-bom` import, then each module | [Modules Overview](/adhar-kit/modules/overview#picking-only-what-you-need) |
+| The kit's build settings for a new service | `adhar-kit-parent` as your parent POM | [Quick Start](/adhar-kit/quickstart#choose-how-to-depend-on-the-kit) |
 
-## Relationship to the Adhar Platform
+## How it relates to the Adhar Platform
 
-Adhar Kit is the application-side library; the [Adhar Platform](/docs) is the infrastructure it can run on. Neither requires the other: the kit runs on a laptop or any Kubernetes cluster, and the platform runs services that never use the kit. The platform's Spring Boot templates inherit `adhar-kit-parent` and depend on `adhar-kit-starter`, so a scaffolded service starts with the kit wired in.
+Adhar Kit is a library inside your application. The [Adhar Platform](/docs) is the infrastructure your application can run on. You can use either one without the other. The kit runs on a laptop or on any Kubernetes cluster. The platform's Spring Boot templates already use `adhar-kit-parent` and `adhar-kit-starter`, so a new service from a template starts with the kit set up.
 
 ## Where to go next
 
 Read the Get Started pages in order:
 
-1. [Quick Start](/adhar-kit/quickstart) — a running Spring Boot service that uses `AdharFacade`.
-2. [Concepts](/adhar-kit/concepts) — facades, gates, auto-configuration and configuration precedence.
-3. [Framework Support](/adhar-kit/frameworks) — what each non-Spring runtime gets today.
-4. [Building & Contributing](/adhar-kit/build) — build the kit from source and add a module.
+1. [Quick Start](/adhar-kit/quickstart): a running Spring Boot service that uses `AdharFacade`.
+2. [Concepts](/adhar-kit/concepts): facades, switches, auto-configuration and which setting wins.
+3. [Framework Support](/adhar-kit/frameworks): what you get today on runtimes other than Spring Boot.
+4. [Building & Contributing](/adhar-kit/build): build the kit from source and add a module.
 
 Then use the [Modules Overview](/adhar-kit/modules/overview) and the [FAQ](/adhar-kit/faq) as reference.

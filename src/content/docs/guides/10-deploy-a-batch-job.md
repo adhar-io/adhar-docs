@@ -7,13 +7,13 @@ path: "/docs/guides/deploy-a-batch-job"
 
 # Deploy a Batch Job
 
-This guide takes a Spring Batch job from the template to a scheduled run in prod. You create the job, run it by hand in dev, give it a business deadline and a smoke run, promote it, and backfill a week of dates. It takes the default project `adhar` and a local platform; on a cloud platform only the host name changes.
+A **batch job** is a program that runs, does a fixed piece of work, and stops: for example, importing yesterday's records every night. In this guide you take a Spring Batch job from the template to a scheduled run in prod. You create the job, run it by hand in dev, give it a deadline and a test run, promote it, and re-run a week of past dates.
 
-For the model behind each step, see [Batch Jobs](/docs/core-concepts/batch). For every field and command, see the [BatchJob API reference](/docs/reference/batch-job-api).
+The guide uses the default project `adhar` on a local platform. On a cloud platform only the host name changes. For the model behind each step, see [Batch Jobs](/docs/core-concepts/batch). For every field and command, see the [BatchJob API reference](/docs/reference/batch-job-api).
 
 ## What you'll build
 
-A job called `importer` that reads input in chunks, transforms each item and writes it out, with its JobRepository in its own PostgreSQL database:
+A job called `importer` that reads input in *chunks* (small groups of items), transforms each item and writes it out. It keeps its progress records (Spring Batch's *JobRepository*) in its own PostgreSQL database, so a failed run can resume where it stopped:
 
 ```diagram
 nsv-batch-guide
@@ -28,24 +28,24 @@ nsv-batch-guide
 
 ## Step 1 — Create the job
 
-**In the Console**, open **Create**, pick **Spring Batch Job (Adhar Kit)** and fill in:
+The template makes the repository, the build and the delivery setup in one go. **In the Console**, open **Create**, pick **Spring Batch Job (Adhar Kit)** and fill in:
 
 | Field | Value |
 |---|---|
 | Name | `importer` |
 | Execution model | `cron` |
-| Cron schedule | `30 1 * * *` |
+| Cron schedule | `30 1 * * *` (01:30 every day) |
 | Time zone | `Asia/Singapore` |
 | Maximum run duration | `180` minutes |
 
-**Or from the CLI:**
+**Or from the CLI**, with the same values:
 
 ```bash
 adhar application deploy importer --template springboot-batch-service \
   --param batchMode=cron --param schedule="30 1 * * *" --param timeZone=Asia/Singapore --wait
 ```
 
-The template creates the repository `adhar/importer` in Gitea, registers an `Application` of type `batch` and triggers the first build.
+The template creates the repository `adhar/importer` in Gitea, registers an `Application` of type `batch`, and starts the first build.
 
 **Check:**
 
@@ -55,13 +55,15 @@ kubectl -n adhar-system get applications.platform.adhar.io importer    # READY T
 
 ## Step 2 — Look at what you got
 
+The repository holds the Java job, its tests, and the files that describe how it runs:
+
 ```text
 importer/
 ├── src/main/java/io/adhar/service/
 │   └── BatchConfiguration.java       # the job: a partitioned, chunk-oriented step
 ├── src/test/java/io/adhar/service/
-│   ├── BatchJobContractTest.java     # the code and batchjob.yaml declare the same parameters
-│   └── EnterpriseJobIT.java          # the whole job against a Testcontainers PostgreSQL
+│   ├── BatchJobContractTest.java     # checks the code and batchjob.yaml declare the same parameters
+│   └── EnterpriseJobIT.java          # runs the whole job against a test PostgreSQL
 └── deploy/
     ├── base/
     │   ├── batchjob.yaml             # the BatchJob: job, image, schedule, parameters, SLA
@@ -73,18 +75,51 @@ importer/
         └── prod/                     # adds priority: critical
 ```
 
-The BatchJob declares two parameters, and they are the run's identity:
+`deploy/base/batchjob.yaml` is the heart of it. Here it is, with short comments:
 
-| Parameter | Type | Where it comes from |
-|---|---|---|
-| `businessDate` | `date` | The scheduled time, in `Asia/Singapore` (`source: schedule`). Give it yourself on a manual run |
-| `source` | `string` | `file` (the default), `database` or `list`: where the run reads from |
+```yaml
+apiVersion: platform.adhar.io/v1alpha1
+kind: BatchJob
+metadata:
+  name: importer
+  labels:
+    app.kubernetes.io/name: importer
+    adhar.io/application: importer
+    adhar.io/workload: batch
+spec:
+  parameters:
+    displayName: importer
+    application: importer
+    job: enterpriseJob                # the Spring Batch job's bean name in BatchConfiguration
+    image: harbor-core.adhar-system.svc.cluster.local/library/importer:latest   # Kargo swaps in a signed digest
+    schedule:
+      cron: "30 1 * * *"              # when it runs by itself
+      timeZone: Asia/Singapore        # the zone of the cron and of the business date
+    parameters:                       # the run's inputs; together they are its identity
+      - name: businessDate
+        type: date
+        source: schedule              # taken from the scheduled time; give it yourself on a manual run
+        description: The day this run processes.
+      - name: source
+        type: string
+        default: file
+        allowed: [file, database, list]
+        description: Where this run reads from.
+    resources:
+      cpu: "1"
+      memory: 1536Mi                  # request and limit; a Spring Batch JVM needs at least 1Gi
+    sla:
+      maxDuration: 180m               # a longer run raises the BatchRunTooLong alert
+    database:
+      secretRef: importer-db-app      # the connection Secret of database.yaml
+      schema: batch
+```
 
-`BatchConfiguration.java` declares the same two on `@AdharBatchJob`. `BatchJobContractTest` fails the build if they ever disagree. See [the kit's Batch module](/adhar-kit/modules/batch).
+The two parameters are the run's identity. A run for `businessDate=2026-11-03` with `source=file` is one specific run, and it never runs twice. `BatchConfiguration.java` declares the same two on `@AdharBatchJob`, and `BatchJobContractTest` fails the build if they ever disagree. See [the kit's Batch module](/adhar-kit/modules/batch).
 
 ## Step 3 — Watch the first build reach dev
 
-Every push runs `app-ci`: it builds the image, runs the tests (the contract test among them), scans and signs it. Kargo then promotes the signed digest into `dev`, and Argo CD syncs `deploy/envs/dev`.
+Every push runs `app-ci`. It builds the image, runs the tests (the contract test among them), scans and signs it. Kargo, the promotion tool, then moves the signed image into `dev`, and Argo CD syncs `deploy/envs/dev`.
 
 ```bash
 tkn -n adhar-system pipelinerun list | grep importer           # the build, with the Tekton CLI
@@ -92,17 +127,17 @@ kubectl -n dev get batchjobs.platform.adhar.io importer         # READY True
 adhar batch describe importer                                   # dev is the default namespace
 ```
 
-**Check:** `describe` shows the schedule `30 1 * * *` in `Asia/Singapore`, the two parameters, and the conditions `TemplateReady=True` and `ScheduleReady=True` with reason `SuspendedInGit`: dev never runs on its own.
+**Check:** `describe` shows the schedule `30 1 * * *` in `Asia/Singapore`, the two parameters, and the conditions `TemplateReady=True` and `ScheduleReady=True` with reason `SuspendedInGit`. Dev never runs on its own.
 
 ## Step 4 — Run it in dev
 
-Start a run for one business date and follow it:
+Dev has no schedule, so start a run by hand for one business date and follow it:
 
 ```bash
 adhar batch run importer -p businessDate=2026-11-03 --wait --follow
 ```
 
-The run is named `importer-<hash8>` after its identifying parameters. `--wait` exits with the run's exit code.
+The run is named `importer-<hash8>`, built from its identifying parameters. `--wait` exits with the run's exit code.
 
 **Check:**
 
@@ -116,7 +151,7 @@ Now ask for the same date again:
 adhar batch run importer -p businessDate=2026-11-03 --wait
 ```
 
-**Check:** the CLI finds the existing run instead of starting a second one. The name is the identity: the same parameters never run twice. A different `businessDate`, or `-p source=list`, is a different run.
+**Check:** the CLI finds the existing run instead of starting a second one. Same parameters, same run. A different `businessDate`, or `-p source=list`, is a different run.
 
 ## Step 5 — Operate it
 
@@ -124,12 +159,14 @@ Try each operation once. The Console's **Develop → Batch** page has the same a
 
 ```bash
 adhar batch logs importer-<hash8>                       # the run's pod logs
-adhar batch hold importer --reason "trying holds"       # suspend the schedule without a commit
+adhar batch hold importer --reason "trying holds"       # pause the schedule, no commit needed
 adhar batch describe importer                           # Held=True, with the reason
-adhar batch release importer
+adhar batch release importer                            # un-pause it
 ```
 
-When a run fails, fix the cause and restart it. The restart is `<run>-r1`, with the same identity, and Spring Batch re-runs only the steps that did not complete:
+`hold` is for operators who need to pause a job right now; it is recorded. To pause a job for good, set `schedule.suspend: true` in Git instead, as the dev overlay does.
+
+When a run fails, fix the cause and restart it. The restart is `<run>-r1`, with the same identity. Spring Batch re-runs only the steps that did not finish:
 
 ```bash
 adhar batch runs importer --status failed
@@ -140,22 +177,22 @@ adhar batch restart importer-<hash8> --wait
 
 ## Step 6 — Add a deadline and a smoke run
 
-Clone the repository and edit `deploy/base/batchjob.yaml`. Add a business deadline, and the parameters of the run that must pass in test before a build can reach prod:
+A deadline tells the platform when the business needs the result. A *smoke run* is a small test run that must pass in test before a build may reach prod. Add both to `deploy/base/batchjob.yaml`:
 
 ```yaml
 spec:
   parameters:
-    # …
+    # …everything from Step 2…
     sla:
       maxDuration: 180m
       finishBy: "06:00"             # the business deadline, in the schedule's time zone
     smoke:
-      parameters:
+      parameters:                   # the inputs of the test run; the rest take their defaults
         businessDate: "2026-01-02"
         source: list                # a small, fixed input
 ```
 
-Commit and push:
+Clone, edit, commit and push:
 
 ```bash
 git clone https://gitea.adhar.localtest.me:8443/adhar/importer.git && cd importer   # https://gitea.<host> on a cloud
@@ -167,16 +204,33 @@ git commit -am "Add a deadline and a smoke run" && git push
 
 ## Step 7 — Promote to test and prod
 
-**Test** takes the new digest automatically once dev is verified. Because the BatchJob sets `smoke`, test's verification runs `importer-smoke-<sha7>` and waits for it:
+**Test** takes the new build automatically once dev is checked. Because the BatchJob sets `smoke`, test's check runs `importer-smoke-<sha7>` and waits for it:
 
 ```bash
 adhar batch runs importer --env test     # importer-smoke-<sha7>, trigger smoke, exit 0
 adhar batch list --env test              # the real schedule, not suspended
 ```
 
-**Check:** the smoke run succeeded, and the build is verified in test. A build whose smoke run fails stops here and never reaches prod.
+**Check:** the smoke run succeeded, and the build is marked verified in test. A build whose smoke run fails stops here and never reaches prod.
 
-**Prod** takes a build only through a `Release` naming the verified Freight. Find the Freight and create the Release as [Promote Across Environments](/docs/guides/promote-across-environments) shows, with `application: importer` and `environment: prod`.
+**Prod** takes a build only through a `Release`: a recorded, manual approval naming one verified build (Kargo calls it *Freight*). Find its name with `kargo get freight --project adhar` (the long hash, not the alias), then write:
+
+```yaml
+apiVersion: platform.adhar.io/v1alpha1
+kind: Release
+metadata:
+  name: importer-prod-1             # a new Release for every promotion
+  namespace: adhar-system
+spec:
+  parameters:
+    project: adhar                  # the project that owns the environments
+    application: importer
+    environment: prod               # dev | test | prod
+    freight: <freight name>         # the 40-character hash test verified
+    reason: "Deadline and smoke run" # recorded on the promotion
+```
+
+Commit it to the repository your platform team syncs for these objects, or `kubectl apply -f` it if your role allows. [Promote Across Environments](/docs/guides/promote-across-environments) covers Releases in depth.
 
 **Check:**
 
@@ -184,38 +238,40 @@ adhar batch list --env test              # the real schedule, not suspended
 adhar batch describe importer --env prod     # scheduled, priority critical
 ```
 
-From now on the job runs every night at 01:30 Singapore time. The batch observer warns before 06:00 if a run is forecast to miss its deadline (`BatchDeadlineEndangered`), and alerts if it does (`BatchDeadlineMissed`).
+From now on the job runs every night at 01:30 Singapore time. If a run looks likely to miss 06:00, the batch observer warns early (`BatchDeadlineEndangered`). If it does miss it, you get an alert (`BatchDeadlineMissed`).
 
 ## Step 8 — Backfill a week
 
-The feed for the first week of November arrived late. Run one job per date, two at a time:
+A *backfill* re-runs the job for past dates. Say the files for the first week of November arrived late. Run one job per date, two at a time:
 
 ```bash
 adhar batch backfill importer --env test --from 2026-11-01 --to 2026-11-07 --parallel 2 --wait
 ```
 
-**Check:** `adhar batch runs importer --env test` lists seven runs, trigger `backfill`, one per date. Running the same backfill again starts nothing for a date that succeeded or is still running, and restarts a date that failed as its next `-r<n>`.
+**Check:** `adhar batch runs importer --env test` lists seven runs, trigger `backfill`, one per date. Running the same backfill again starts nothing for a date that succeeded or is still running. A date that failed is restarted as its next `-r<n>`.
 
 ## Troubleshooting
 
 | Symptom | Cause | Fix |
 |---|---|---|
 | The build fails in `BatchJobContractTest` | `@AdharBatchJob` and `deploy/base/batchjob.yaml` declare different parameters | Change both together; the failure lists every difference |
-| `kubectl get batchjobs` shows `SYNCED False` | The composition refused the definition | Read the message: `kubectl -n dev describe batchjobs.platform.adhar.io importer`. The [reference](/docs/reference/batch-job-api#validation) lists every refusal |
+| `kubectl get batchjobs` shows `SYNCED False` | The platform refused the definition | Read the message: `kubectl -n dev describe batchjobs.platform.adhar.io importer`. The [reference](/docs/reference/batch-job-api#validation) lists every refusal |
 | `PrerequisitesReady=False`, `PriorityClassMissing` | `adhar-batch` is not installed | `adhar stack status adhar-batch` |
-| A run exits `2` | Invalid request: a parameter failed validation, or the job name is unknown | `adhar batch logs <run>` names the parameter. A scheduled run needs its `businessDate` to resolve from the schedule |
-| A manual run is refused at admission | The run differs from the run template | Start runs with `adhar batch run` or the Console, never by editing a Job |
+| A run exits `2` | Bad request: a parameter failed validation, or the job name is unknown | `adhar batch logs <run>` names the parameter. A scheduled run needs its `businessDate` to come from the schedule |
+| A manual run is refused when it starts | The run differs from the run template | Start runs with `adhar batch run` or the Console, never by editing a Job |
 | A run stays `pending` | The environment's quota or the cluster has no room | `kubectl -n dev describe resourcequota`; `BatchRunStuckPending` fires after 15 minutes |
-| The smoke run never appears in test | `smoke` is not set on the BatchJob, or the new image has not reached the run template yet | `adhar batch describe importer --env test`; verification waits until the template carries the new image |
-| `adhar batch history` shows only archived runs, or says the archive was not consulted | Locally there is no event bus, so history is the run-summary archive alone; reading the archive needs read access to `adhar-system/root-creds` | Use `adhar batch runs` for recent runs, or ask a platform admin for archive access |
+| The smoke run never appears in test | `smoke` is not set on the BatchJob, or the new image has not reached the run template yet | `adhar batch describe importer --env test`; the check waits until the template has the new image |
+| `adhar batch history` shows only archived runs, or says the archive was not read | Locally there is no event bus, so history is the run-summary archive alone. Reading the archive needs read access to `adhar-system/root-creds` | Use `adhar batch runs` for recent runs, or ask a platform admin for archive access |
 
 ## Clean up
+
+Delete the Application. Crossplane and Argo CD then remove everything it made in every environment, BatchJobs included.
 
 ```bash
 adhar application delete importer
 ```
 
-This deletes the Application claim; Crossplane and Argo CD then remove what it composed in every environment, BatchJobs included.
+**Check:** `kubectl get batchjobs.platform.adhar.io -A | grep importer` prints nothing.
 
 ## Next steps
 

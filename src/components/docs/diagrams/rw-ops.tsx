@@ -26,11 +26,11 @@ const ChangeRoutes = () => (
 /* Customization: what adhar stack enable does, and when the cluster changes. */
 const StackEnable = () => (
   <Flow
-    label="Enabling a package: adhar stack enable checks conflicts and dependencies, then edits the profile's ApplicationSet and its mirrored environment config in your checkout. You review the diff. adhar upgrade applies the ApplicationSet and pushes the stack to the in-cluster Gitea. The ApplicationSet generator selects entries labelled enabled true and creates one ArgoCD Application per package, which syncs the workload into adhar-system."
+    label="Enabling a package: adhar stack enable checks conflicts and dependencies, then edits the profile's ApplicationSet and its mirrored environment config in your stack copy. You review the diff. adhar upgrade applies the ApplicationSet and pushes the stack to the in-cluster Gitea. The ApplicationSet generator selects entries labelled enabled true and creates one ArgoCD Application per package, which syncs the workload into adhar-system."
     caption="Nothing reaches the cluster until adhar upgrade. Disabling runs the same path and prunes the workload."
     nodes={[
       { title: "adhar stack enable", lines: ["checks conflicts", "and dependencies"], tone: "primary" },
-      { title: "your checkout", lines: ["ApplicationSet +", "environment config"] },
+      { title: "your stack copy", lines: ["ApplicationSet +", "environment config"] },
       { title: "adhar upgrade", lines: ["applies the appset,", "pushes the stack"] },
       { title: "ApplicationSet", lines: ["selects", 'enabled: "true"'] },
       { title: "Application", lines: ["one per package,", "synced to adhar-system"], tone: "accent" },

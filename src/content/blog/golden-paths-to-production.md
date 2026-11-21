@@ -1,11 +1,11 @@
 ---
 title: "From template to production on a golden path"
-excerpt: "Follow one service from a golden-path template through Buildpacks, Trivy, Cosign, Harbor, Kyverno admission and ArgoCD, with a preview environment on the way."
+excerpt: "Follow one service from a golden-path template through Buildpacks, Trivy, Cosign, Harbor, Kyverno admission and Argo CD, with a preview environment on the way."
 category: "DevOps"
 author: "Adhar Team"
 date: "2026-09-11"
 featured: false
-tags: ["Golden Paths", "Supply Chain", "Tekton", "Kyverno", "ArgoCD", "GitOps"]
+tags: ["Golden Paths", "Supply Chain", "Tekton", "Kyverno", "Argo CD", "GitOps"]
 ---
 
 A golden path is easy to describe and hard to judge from the outside. "Scaffold a service and ship it" sounds like every template generator ever written. The difference shows up after the scaffold: what builds the image, what checks it, what signs it, what refuses to run it if something is wrong, and what keeps the cluster matching Git.
@@ -23,7 +23,7 @@ This post follows one service, `orders-api`, from a template to a running worklo
 | Sign | Cosign | The image provably came out of this pipeline |
 | Store | Harbor | One registry, with every build tagged by commit |
 | Admit | Kyverno | The cluster refuses images that fail policy |
-| Deliver | ArgoCD, reconciling from Gitea | The cluster is a copy of Git |
+| Deliver | Argo CD, reconciling from Gitea | The cluster is a copy of Git |
 
 The order matters. Each stage adds a guarantee the next one relies on. By the time a Pod is admitted, the platform can say where its image came from and that nothing has changed it since.
 
@@ -48,13 +48,13 @@ adhar application deploy orders-api --template microservice -n orders \
   --path manifests --project default --wait
 ```
 
-`--path manifests` tells ArgoCD which directory of the new repository to deploy; the shipped skeletons keep their manifests there. `--project default` uses ArgoCD's unrestricted `default` project, because the CLI's own default (`--project adhar`) only admits the platform Project's namespaces. In a team Project, pass the team's project instead.
+`--path manifests` tells Argo CD which directory of the new repository to deploy; the shipped skeletons keep their manifests there. `--project default` uses Argo CD's unrestricted `default` project, because the CLI's own default (`--project adhar`) only admits the platform Project's namespaces. In a team Project, pass the team's project instead.
 
 Three things happen, in order:
 
 1. **Scaffold.** The CLI fills in the template and commits the result to a new Gitea repository, `adhar/orders-api`, as a single commit on `main`.
 2. **Declare.** It creates an `Application` named `orders-api` that points at that repository.
-3. **Reconcile.** Crossplane selects a composition and produces an ArgoCD Application. ArgoCD syncs the manifests.
+3. **Reconcile.** Crossplane selects a composition and produces an Argo CD Application. Argo CD syncs the manifests.
 
 The resource it creates is exactly what you would write by hand:
 
@@ -160,9 +160,9 @@ adhar compliance --failures-only     # what enforce would block
 
 **Why audit first.** If you enforce a new policy on an existing estate, it blocks a deploy nobody expected, usually during an incident. Running audit first gives you the violation list before it becomes an outage.
 
-## Step 5: ArgoCD delivers the commit
+## Step 5: Argo CD delivers the commit
 
-CI does not deploy. The write-back step stamps the built commit into the application's manifests and pushes that change to Git, marked so it does not trigger another build. ArgoCD sees the commit and rolls the workload to the new, signed image.
+CI does not deploy. The write-back step stamps the built commit into the application's manifests and pushes that change to Git, marked so it does not trigger another build. Argo CD sees the commit and rolls the workload to the new, signed image.
 
 ```bash
 adhar application status orders-api --detailed -n orders
@@ -171,13 +171,13 @@ adhar gitops status -a orders-api
 
 Learn three states. `OutOfSync` means Git and the cluster differ, which is expected right after a commit. `Progressing` means applied and waiting for pods. `Healthy` plus `Synced` means done.
 
-ArgoCD runs with self-heal on. If someone runs `kubectl edit` against a managed object, ArgoCD reverts it within about a minute. That surprises people once. After that, it is the reason the cluster matches the repository. Your deployment history is your Git history, and a rollback is a revert.
+Argo CD runs with self-heal on. If someone runs `kubectl edit` against a managed object, Argo CD reverts it within about a minute. That surprises people once. After that, it is the reason the cluster matches the repository. Your deployment history is your Git history, and a rollback is a revert.
 
 ## Step 6: A preview environment per pull request
 
-Before a change reaches `main`, reviewers often want to see it running. Adhar's preview environments give a pull request its own deployment, without a preview operator. One ArgoCD ApplicationSet watches the `adhar` organisation in Gitea.
+Before a change reaches `main`, reviewers often want to see it running. Adhar's preview environments give a pull request its own deployment, without a preview operator. One Argo CD ApplicationSet watches the `adhar` organisation in Gitea.
 
-The `microservice`, `frontend`, `data-pipeline` and `ml` skeletons already ship the opt-in file, `preview/kustomization.yaml`. With that file on the default branch, label a pull request `preview`. The pipeline builds the PR head, tags the image with the head commit, scans and signs it, and skips the write-back so the PR cannot move `main`. Within about a minute of that build finishing, ArgoCD deploys it:
+The `microservice`, `frontend`, `data-pipeline` and `ml` skeletons already ship the opt-in file, `preview/kustomization.yaml`. With that file on the default branch, label a pull request `preview`. The pipeline builds the PR head, tags the image with the head commit, scans and signs it, and skips the write-back so the PR cannot move `main`. Within about a minute of that build finishing, Argo CD deploys it:
 
 | Item | Value |
 |---|---|
@@ -208,7 +208,7 @@ So for a new service, the golden path above is the route that works end to end: 
 | Vulnerability scanning | Whatever the team set up | Trivy and a scan gate on every build |
 | Provenance | Trust the tag | Cosign signature on the digest |
 | Enforcement | Review checklist | Kyverno admission, audit then enforce |
-| Deployment | A CI job with cluster credentials | A Git commit that ArgoCD applies |
+| Deployment | A CI job with cluster credentials | A Git commit that Argo CD applies |
 | Review | Screenshots | A preview URL per pull request |
 
 The escape hatch stays open. Everything the template generates is ordinary Kubernetes and ordinary Git. A team can stop using the template and own its manifests. What it cannot do is skip admission, because that is a property of the cluster, not of the path.

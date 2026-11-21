@@ -50,7 +50,7 @@ The provider key lives in one place. It sits in OpenBao and External Secrets pro
 
 The `adhar-ai` package runs the agent runtime and the MCP servers. Its service account has a read-only ClusterRole: get, list and watch. With its own identity, the agent cannot change cluster state at all.
 
-When the agent decides a change is warranted, it uses a write tool. Write tools open Gitea pull requests, and nothing else. There is no `kubectl apply`, Argo CD sync or cloud-mutation tool anywhere. The pull request is authored by a commit-only bot identity, `adhar-ai-bot`, and then follows the normal path: review, CI, a human merge, and ArgoCD reconciliation.
+When the agent decides a change is warranted, it uses a write tool. Write tools open Gitea pull requests, and nothing else. There is no `kubectl apply`, Argo CD sync or cloud-mutation tool anywhere. The pull request is authored by a commit-only bot identity, `adhar-ai-bot`, and then follows the normal path: review, CI, a human merge, and Argo CD reconciliation.
 
 Two more controls sit behind that:
 
@@ -74,7 +74,7 @@ The global default is `suggest`.
 
 ### The ceiling lives in Git
 
-The ladder is configured in the `adhar-ai-config` ConfigMap in `adhar-system`. That ConfigMap ships with the package, so ArgoCD reconciles it from the platform's Git repository. Raising the ceiling is a reviewed commit, not a runtime toggle.
+The ladder is configured in the `adhar-ai-config` ConfigMap in `adhar-system`. That ConfigMap ships with the package, so Argo CD reconciles it from the platform's Git repository. Raising the ceiling is a reviewed commit, not a runtime toggle.
 
 ```yaml
 autonomy:
@@ -157,7 +157,7 @@ adhar stack enable adhar-ai agentgateway
 
 The platform also degrades gracefully. If `adhar-ai` is installed but has no key, the agent stays read-only and nothing else is affected. No other package depends on it.
 
-Be clear-eyed about maturity. Adhar is v0.1.x and in active development, and the AI packages carry their own stability labels:
+Be clear-eyed about maturity. Adhar is in active development, and the AI packages carry their own stability labels:
 
 | Package | Stability |
 |---|---|

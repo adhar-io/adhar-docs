@@ -7,9 +7,11 @@ path: "/docs/platform-engineering/golden-paths"
 
 # Golden Paths
 
-A *golden path* is **the supported, opinionated, fastest route through a task your organisation does over and over**: standing up a service, attaching a database, getting a change to production. It is a route, not a rule. Other routes stay allowed; this is the one the platform team has built, instrumented and promised to keep working.
+A *golden path* is **the supported, fastest way to do a task your teams do again and again**: start a new service, add a database, get a change to production. It is a recommended route, not a rule. Other routes stay allowed. This is the one the platform team built, watches and promises to keep working.
 
-This page explains what separates a golden path from an unused template, and shows the paths Adhar ships.
+Think of a marked trail in a park. You can walk anywhere you like. But the marked trail is cleared, signposted and looked after, so most people take it.
+
+This page explains what makes a golden path more than a template, and shows the paths Adhar ships.
 
 ## How it works
 
@@ -17,90 +19,90 @@ This page explains what separates a golden path from an unused template, and sho
 gd-golden-path-escape-hatch
 ```
 
-Three words carry the definition:
+Three words define it:
 
 | Word | What it means | What goes wrong without it |
 |---|---|---|
-| **Supported** | Someone owns the path, answers questions, fixes it and upgrades it | You have a template that rots after day 0 |
-| **Opinionated** | It picks one database, one build system, one deployment shape. The value is in the choices it removes | You have a framework with a setting for every decision |
-| **Fastest** | It reaches the same result quicker than doing it yourself | Teams go around it, and they are right to |
+| **Supported** | Someone owns the path, answers questions, fixes it and upgrades it | A template that goes stale after the first day |
+| **Opinionated** | It picks one database, one build system, one way to deploy. Its value is the choices it removes | A framework with a setting for every decision |
+| **Fastest** | It gets the same result quicker than doing it yourself | Teams go around it, and they are right to |
 
-The trade is fewer choices in exchange for someone else handling the wiring. Ten teams no longer solve auth, ingress, CI, secrets and dashboards in ten slightly different ways.
+The deal: you get fewer choices, and someone else handles the wiring. Ten teams stop solving login, ingress, CI, secrets and dashboards in ten slightly different ways.
 
-The golden path is the route a team chooses. The [paved road](/docs/platform-engineering/paved-road) is the pipeline every route runs on, with its guardrails.
+The golden path is the route a team picks. The [paved road](/docs/platform-engineering/paved-road) is the pipeline every route runs on, with its safety checks.
 
 ## A path is more than a template
 
-A *scaffolder* generates a new project from a template. That is the cheapest part of a service's life. A path covers what comes after.
+A *scaffolder* creates a new project from a template. That is the cheapest part of a service's life. A path also covers everything that comes after.
 
 | | First deploy | First incident | Months later |
 |---|---|---|---|
-| **With a path** | A running service with a URL, a pipeline and a dashboard | Alerts already existed; rollback works | A dependency CVE is patched by the platform; the base image moved underneath |
-| **With only a template** | The same, plus the parts the template forgot | You find out what was forgotten | A fork of an old mistake that nobody is funded to fix |
+| **With a path** | A running service with a URL, a pipeline and a dashboard | Alerts already exist; rollback works | A security fix in a dependency arrives from the platform; the base image is updated underneath |
+| **With only a template** | The same, plus whatever the template forgot | You find out what was forgotten | A copy of an old mistake that nobody is paid to fix |
 
 Four properties make the difference:
 
-1. **It is faster than building your own**, measured against a competent engineer doing the job by hand.
-2. **It stays supported and upgraded.** Base images, library versions and policies change. Those changes reach existing services without each team copying them by hand.
-3. **It covers the whole lifecycle**: the second deploy, the first incident, the dependency upgrade, the compliance question.
-4. **It has an escape hatch.** A service with a real reason to differ can leave without asking permission. It accepts a smaller support promise.
+1. **It is faster than building your own**, compared with a skilled engineer doing it by hand.
+2. **It stays supported and upgraded.** When base images, libraries and policies change, existing services get the change without each team copying it by hand.
+3. **It covers the whole life of a service**: the second deploy, the first incident, the dependency upgrade, the compliance question.
+4. **It has an escape hatch.** A service with a real reason to be different can leave without asking permission. It just gets less support.
 
-## Golden path or gilded cage
+## Golden path or golden cage
 
-A path becomes a cage in three ways. Each is a failure of the platform team, not of the teams complaining.
+A path turns into a cage in three ways. Each one is the platform team's failure, not the fault of the teams complaining.
 
-| Failure | Symptom | Cause | Fix |
+| Failure | What you see | Cause | Fix |
 |---|---|---|---|
-| **Made mandatory** | Teams comply on paper, then build a shadow stack | The path was losing on merit, so adoption was ordered | Drop the mandate. Treat non-adoption as a product defect and find the part that is slower than doing it by hand |
-| **Not maintained** | Generated services pin versions nobody dares change | Funded as a project, not staffed as a product | Give it an owner and a published support commitment, or retire it |
-| **No way off** | A team needs one exception and the answer is no | Path and policy were mixed up | Separate them: policy belongs to the [paved road](/docs/platform-engineering/paved-road); the path is one supported way to meet it |
+| **Made mandatory** | Teams follow it on paper, then build their own stack on the side | The path was losing on its merits, so it was ordered | Drop the order. Treat low use as a product bug and find the part that is slower than doing it by hand |
+| **Not maintained** | Generated services are stuck on old versions nobody dares to change | Funded as a project, not staffed as a product | Give it an owner and a published support promise, or retire it |
+| **No way off** | A team needs one exception and the answer is no | The path and the policy were mixed up | Keep them apart: policy belongs to the [paved road](/docs/platform-engineering/paved-road); the path is one supported way to meet it |
 
-> **Note:** A mandate also destroys your feedback. When teams are free to leave, adoption measures quality. When they are not, it measures nothing. See [Platform as a Product](/docs/platform-engineering/platform-as-a-product).
+> **Note:** Ordering people to use a path also hides the truth. When teams are free to leave, how many stay tells you how good the path is. When they are not, it tells you nothing. See [Platform as a Product](/docs/platform-engineering/platform-as-a-product).
 
 ## Choose which paths to build
 
-Start from what teams already do repeatedly and badly. Signals, most reliable first:
+Start from what teams already do often and badly. Signs to look for, most reliable first:
 
-1. **Copy-paste.** The same `Dockerfile`, CI config and ingress block across many repositories, drifting apart.
-2. **The ticket queue.** Any request a person fulfils from a runbook is a path waiting to be written.
-3. **Repeated incidents with one root cause**, such as a timeout nothing set a default for.
+1. **Copy-paste.** The same `Dockerfile`, CI config and ingress block in many repositories, slowly drifting apart.
+2. **The ticket queue.** Any request a person handles by following a runbook is a path waiting to be built.
+3. **Repeated incidents with one cause**, such as a timeout that never had a default.
 4. **Questions in chat.** Asked once, it is support. Asked every week, it is a design gap.
 
 Build a few paths and make them good. Two that cover most new work beat nine that each cover a slice.
 
 ## Design one
 
-1. **Name the task, not the technology.** "Ship an HTTP service that talks to Postgres", not "a Spring Boot template".
-2. **Start from the best implementation already running** in your organisation. Teams trust a path built from production code.
+1. **Name the task, not the technology.** "Ship an HTTP service that uses Postgres", not "a Spring Boot template".
+2. **Start from the best version already running** in your organisation. Teams trust a path built from real production code.
 3. **Remove choices on purpose.** Write down what the path decides and what it leaves open. Keep both lists short.
-4. **Separate owned from managed.** Teams edit *owned* material freely: business logic, service config. Keep *managed* material — pipeline wiring, policy bindings, base images — behind a reference such as a shared pipeline or a chart version, so it upgrades without a merge conflict in every repository.
-5. **Write the escape hatch before you ship**, and track who started, who stayed and who left. The people who left are your roadmap.
+4. **Separate owned from managed.** Teams freely edit what they *own*: business logic, service settings. Keep what is *managed* (pipeline wiring, policies, base images) behind a reference, such as a shared pipeline or a chart version. Then it upgrades without a merge conflict in every repository.
+5. **Write the escape hatch before you ship.** Track who started, who stayed and who left. The people who left are your roadmap.
 
-## Version it without stranding anyone
+## Change it without stranding anyone
 
-- **Record which path version each service came from.** Without it you cannot reason about the fleet.
-- **Let additive changes flow automatically**: a new default alert, a patch release.
-- **Give breaking changes a new version and a migration note**: a new runtime major, a different deployment shape.
-- **Do the migration for people where you can.** A bot pull request against every service moves the fleet. A migration guide alone leaves a long tail.
-- **Deprecate with a date and a named successor.**
+- **Record which version of the path each service came from.** Without that, you cannot reason about all your services.
+- **Let small, safe changes flow out automatically**: a new default alert, a patch release.
+- **Give breaking changes a new version and a migration note**: a new major runtime, a different way to deploy.
+- **Do the migration for people where you can.** A bot that opens a pull request on every service moves everyone. A guide alone leaves many behind.
+- **Retire old versions with a date and a named replacement.**
 
 ## How Adhar does this
 
-Adhar keeps its golden paths in **one collection with two entry points**. The templates are Backstage scaffolder templates in the `adhar/adhar-templates` repository. The platform's Gitea mirrors that repository from GitHub, so the collection updates without a platform release.
+Adhar keeps its golden paths in **one collection with two ways in**: the CLI and the Console. The templates are Backstage scaffolder templates in the `adhar/adhar-templates` repository. The platform's Gitea keeps a mirror (a synced copy) of that repository from GitHub, so new templates arrive without a platform release.
 
 ```diagram
 npe-golden-path-flow
 ```
 
-**Start a service from the terminal:**
+**Start a service from the terminal.** Creating a project from a template has no YAML form, so this is a command:
 
 ```bash
 adhar application templates                             # list the paths your platform offers
-adhar application templates <name>                      # show the parameters one accepts
-adhar application deploy <app> --template <name>        # render into the app's Gitea repo, then deploy
+adhar application templates <name>                      # show the settings one accepts
+adhar application deploy <app> --template <name>        # create the app's Gitea repo from it, then deploy
 ```
 
-**Or from the Console:** the create flow reads the same collection and generates the same repository.
+**Or from the Console:** the create flow reads the same collection and creates the same repository.
 
 The collection includes these families. The live list comes from the mirror, so check `adhar application templates`.
 
@@ -111,29 +113,29 @@ The collection includes these families. The live list comes from the mirror, so 
 | Functions | `function-go-service`, `function-nodejs-service`, `function-python-service`, `function-java-service`, `function-deno-service` |
 | Batch | `springboot-batch-service`, `springboot-batch-partitioned` |
 
-**What the generated service lands on.** This is what makes the templates paths and not snippets:
+**What the new service gets.** This is what makes the templates paths, not just starter code:
 
-| The service is | Provided by |
+| The service is | Thanks to |
 |---|---|
-| Routable | The Cilium-backed Gateway API. The web-service and frontend templates ship an `HTTPRoute`, served at `<name>.<environment>.<host>` |
-| Monitored | The shared monitoring stack. The web-service templates export telemetry over OTLP and can ship a `PrometheusRule`; the platform composes a Grafana dashboard per application |
-| Built, scanned and signed | The `app-ci` Tekton pipeline on every push — see [The Paved Road](/docs/platform-engineering/paved-road) |
-| In scope for policy | The cluster's Kyverno policies, including signature checks on images from Harbor |
-| Kept in sync | Argo CD, from Git, with self-heal on. An out-of-band `kubectl edit` on a managed object is put back |
-| Previewable | A pull request labelled `preview` gets its own namespace, image and hostname — see [Preview Environments](/docs/guides/preview-environments) |
+| Reachable by URL | The Gateway API, run by Cilium. Web-service and frontend templates ship an `HTTPRoute`, served at `<name>.<environment>.<host>` |
+| Monitored | The shared monitoring stack. Web-service templates send telemetry over OTLP and can ship a `PrometheusRule`; the platform builds a Grafana dashboard per application |
+| Built, scanned and signed | The `app-ci` Tekton pipeline, on every push. See [The Paved Road](/docs/platform-engineering/paved-road) |
+| Checked by policy | The cluster's Kyverno policies, including signature checks on images from Harbor |
+| Kept in sync | Argo CD, from Git, with self-heal on. A `kubectl edit` on a managed object is put back |
+| Previewable | A pull request labelled `preview` gets its own namespace, image and hostname. See [Preview Environments](/docs/guides/preview-environments) |
 
-**Infrastructure follows the same model.** Crossplane exposes `Database`, `Cache`, `Bucket`, `Cluster` and more as namespaced Kubernetes resources. A team requests a bucket in the same place, and the same way, as a Deployment. See [Control Plane](/docs/core-concepts/control-plane).
+**Infrastructure works the same way.** Crossplane offers `Database`, `Cache`, `Bucket`, `Cluster` and more as Kubernetes resources. A team asks for a bucket in the same place, and in the same YAML style, as a Deployment. See [Control Plane](/docs/core-concepts/control-plane).
 
 **What the path does not do:**
 
-- The templates do not register an OIDC client in Keycloak for the service. Identity is not wired in per service.
-- The generated repository belongs to the team. Template improvements do not flow into it automatically. Platform capabilities do: they are upgraded as packages in `platform/stack/packages`, not as pull requests against every repository.
+- The templates do not register a Keycloak (OIDC) login client for each service. Per-service identity is not wired in.
+- The generated repository belongs to the team. Later template improvements do not flow into it automatically. Platform features do: they are upgraded as packages of the platform stack, not as pull requests on every repository.
 
-**The escape hatch** is the foundation itself. Everything a template generates is ordinary Kubernetes and ordinary Git. A team can stop using the template, own the manifests, and keep everything the platform provides underneath.
+**The escape hatch** is the platform itself. Everything a template creates is plain Kubernetes and plain Git. A team can stop using the template, own the manifests, and keep everything the platform provides underneath.
 
 ## Next steps
 
-- [Your First Service](/docs/getting-started/first-service) — walk an Adhar golden path end to end.
-- [The Paved Road to Production](/docs/platform-engineering/paved-road) — the pipeline and guardrails a path runs on.
-- [Platform as a Product](/docs/platform-engineering/platform-as-a-product) — why adoption beats mandate.
-- [Measuring Platform Success](/docs/platform-engineering/measuring-success) — adoption funnels and service scorecards.
+- [Your First Service](/docs/getting-started/first-service): walk an Adhar golden path from start to finish.
+- [The Paved Road to Production](/docs/platform-engineering/paved-road): the pipeline and safety checks a path runs on.
+- [Platform as a Product](/docs/platform-engineering/platform-as-a-product): why earning use beats ordering it.
+- [Measuring Platform Success](/docs/platform-engineering/measuring-success): adoption funnels and service scorecards.

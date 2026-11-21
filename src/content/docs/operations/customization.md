@@ -7,9 +7,25 @@ path: "/docs/operations/customization"
 
 # Customization
 
-This page is for platform engineers who want Adhar to fit their organisation: switching packages on and off, retuning one, adding their own, and extending the self-service APIs. Each kind of change has the commands to make it and the commands to confirm it landed.
+This page shows how to make Adhar fit your organisation. You can turn packages on and off, change a package's settings, add your own package, and add new self-service APIs. Every change is a change to a file in the platform's **stack**: the set of package files, environments and ApplicationSets the platform installs.
 
-One rule covers all of it: **a customization is a declarative change to the platform stack, applied with `adhar upgrade`.** Never `kubectl apply` or `kubectl edit` a managed object, because ArgoCD reverts it. If a routine customization seems to need a Go change, report it as an architecture gap.
+One rule covers all of it: **you change a stack file, then `adhar upgrade` applies it.** Never `kubectl apply` or `kubectl edit` an object the platform manages, because Argo CD puts it back. If a routine change seems to need Go code, report it as a gap in the design.
+
+## Get an editable copy of the stack
+
+The stack built into the CLI is read-only. Write a copy into a new, empty directory once, and point the CLI at it:
+
+```bash
+adhar stack export ./stack             # the stack this binary was built with
+export ADHAR_STACK_DIR=$PWD/stack      # every adhar command in this shell now uses it
+```
+
+- Keep the copy in your own Git repository, so every change is reviewed.
+- After you upgrade the CLI, export again and carry your changes across before `adhar upgrade`. Otherwise you push the older stack.
+- In the Adhar repository itself, name its tree instead: `--stack-dir platform/stack`.
+- To only toggle a package, the Console's Marketplace works too, with no copy.
+
+The paths on this page start with `stack/`, your copy.
 
 ## Pick the mechanism
 
@@ -19,58 +35,58 @@ nop-change-routes
 
 | Task | How |
 |---|---|
-| Enable or disable a package | `adhar stack enable <pkg>` → `adhar upgrade` |
-| Change a package's config | Edit `values.yaml` → `generate-manifests.sh` → `adhar upgrade` |
-| Add your own package | New directory + `adhar-package.yaml` + ApplicationSet and environment-config entries |
-| Deploy team apps | `CustomPackage` CRD |
-| Add a golden path | Backstage scaffolder template (shared by the CLI and the Console) |
-| Add a self-service API | XRD + Composition (Crossplane) |
+| Turn a package on or off | Set `enabled` in its stack entry (`adhar stack enable <pkg>` does it) → `adhar upgrade` |
+| Change a package's settings | Edit `values.yaml` → `generate-manifests.sh` → `adhar upgrade` |
+| Add your own package | A new directory + `adhar-package.yaml` + an entry in the ApplicationSet and the environment config |
+| Deploy team apps | A `CustomPackage` |
+| Add a golden path | A Backstage scaffolder template (the CLI and the Console share it) |
+| Add a self-service API | An XRD + a Composition (Crossplane) |
 | Add a cloud provider | Implement the provider interface |
 | Preview any change | `adhar upgrade --diff-only` |
 
 ## Why hand-edits do not stick
 
-ArgoCD is a reconciliation loop. Every platform package is an `Application` whose desired state is a path in the in-cluster Gitea `adhar/packages` repository. ArgoCD compares live state against that path continuously, and with self-heal on it overwrites anything that differs. A `kubectl edit` is a difference, so it is reverted, with no error message.
+Argo CD keeps the cluster matching Git. Each platform package is an Argo CD `Application`. Its wanted state is a folder in the in-cluster Gitea repository `adhar/packages`. Argo CD compares the cluster with that folder all the time. With self-heal on, it overwrites anything that differs. A `kubectl edit` is a difference, so Argo CD undoes it, with no error message.
 
-The source of truth is therefore your checkout:
+So the real source is your stack copy:
 
 ```diagram
 gd-source-of-truth
 ```
 
-> **Note:** The ApplicationSet itself is not read from Gitea. The controller applies it from the platform stack, so editing it inside Gitea has no effect. Edit it in your checkout.
+> **Note:** The ApplicationSet is not read from Gitea. The controller applies it from the stack, so editing it inside Gitea does nothing. Edit it in your stack copy.
 
 ## Enable or disable a package
 
-Each entry in the stack has an `enabled` gate:
+Each package has an entry in the stack with an `enabled` switch:
 
 ```yaml
 - name: "velero"
-  enabled: "false"        # flip to "true"
-  namespace: "adhar-system"
-  category: "core"
+  enabled: "true"                    # "true" turns it on, "false" turns it off
+  namespace: "adhar-system"          # where it installs
+  category: "core"                   # the top-level folder it lives in
   manifestPath: "core/velero/manifests"
 ```
 
-The value is a quoted string, because the ApplicationSet generator selects on the label `enabled: "true"`.
+The value is a quoted string, because the ApplicationSet picks entries by the label `enabled: "true"`.
 
 ```diagram
 nop-stack-enable
 ```
 
-Let the CLI make the edit. `adhar stack enable` and `adhar stack disable`:
+The easy way is to let the CLI edit the entry. `adhar stack enable` and `adhar stack disable`:
 
-- edit the profile's ApplicationSet and its mirrored environment config together
-- check conflicts and dependencies before writing
-- leave the diff in your checkout for review, without committing or pushing
-- ask for confirmation (pass `--yes` in scripts and CI)
+- edit the profile's ApplicationSet and its matching environment config together
+- check conflicts and dependencies first
+- leave the change in your stack copy for review, without committing or pushing
+- ask before writing (pass `--yes` in scripts and CI)
 
-The local profile must stay a subset of production. Enabling a package locally also enables it in production, and disabling one in production also disables it locally.
+The local profile must stay a subset of production. So enabling a package locally also enables it in production, and disabling one in production also disables it locally.
 
 1. Make the change.
 
    ```bash
-   adhar stack list                     # the catalogue: declared vs live state
+   adhar stack list                     # every package: declared vs live state
    adhar stack enable velero
    adhar stack disable posthog
    ```
@@ -78,18 +94,18 @@ The local profile must stay a subset of production. Enabling a package locally a
 2. Review it before it reaches the cluster.
 
    ```bash
-   git diff platform/stack/             # the appset and its environment config (×2 if production changed too)
-   adhar stack conflicts                # no violations
-   adhar upgrade --diff-only            # the stack diff ArgoCD will see
+   git -C stack diff                    # the appset and its environment config (×2 if production changed too)
+   adhar stack conflicts                # no rule broken
+   adhar upgrade --diff-only            # the change ArgoCD will see
    ```
 
 3. Apply it.
 
    ```bash
-   adhar upgrade                        # converge, re-apply the ApplicationSet, re-push the stack
+   adhar upgrade                        # re-apply the ApplicationSet, push the stack
    ```
 
-**Check:** the package is declared on and live.
+**Check:** the package is declared on and running.
 
 ```bash
 adhar stack status velero            # declared on, live Synced + Healthy
@@ -100,93 +116,89 @@ Other `adhar stack` commands you will use:
 
 ```bash
 adhar stack describe keycloak        # contract, live state, dependencies
-adhar stack status                   # how converged the platform is
-adhar stack sync velero              # ask ArgoCD to re-compare a package now
+adhar stack status                   # how much of the platform has caught up
+adhar stack sync velero              # ask ArgoCD to compare a package now
 ```
 
-> **Warning:** Disabling is destructive. With prune on (the platform default), ArgoCD uninstalls the workload. PersistentVolumes follow their reclaim policy, so data can go with them.
+> **Warning:** Disabling deletes things. With prune on (the platform default), Argo CD uninstalls the package. Its PersistentVolumes follow their reclaim policy, so data can go with them.
 
 ### Editing by hand
 
-Hand-editing works too. Keep the ApplicationSet and its mirrored environment config in step; a parity test enforces the match.
+You can edit the entries yourself. Keep each ApplicationSet and its matching environment config the same; a test checks they match.
 
-| Profile | ApplicationSet | Mirrored environment config |
+| Profile | ApplicationSet | Matching environment config |
 |---|---|---|
-| Local (Kind) | `platform/stack/adhar-appset-local.yaml` | `platform/stack/environments/local/config.yaml` |
-| Production | `platform/stack/adhar-appset-production.yaml` | `platform/stack/environments/prod/config.yaml` |
+| Local (Kind) | `stack/adhar-appset-local.yaml` | `stack/environments/local/config.yaml` |
+| Production | `stack/adhar-appset-production.yaml` | `stack/environments/prod/config.yaml` |
 
-Two more ApplicationSets sit beside them: `adhar-appset-gitops.yaml`, and `adhar-appset-workload.yaml`, the thin agent profile deployed onto registered workload clusters.
+Two more ApplicationSets sit beside them: `adhar-appset-gitops.yaml`, and `adhar-appset-workload.yaml`, the small profile installed on registered workload clusters.
 
-The catalogue holds 100+ entries. The local profile enables a small curated core and production enables most of them. `adhar stack list` is the live answer for the profile you are on.
+The catalogue holds 100+ packages. The local profile turns on a small core, and production turns on most of them. `adhar stack list` gives the live answer for your profile.
 
 ## Conflicts, advisories and dependencies
 
-Every package installs into the shared `adhar-system` namespace, so some pairs claim the same cluster-scoped object. Two Applications that own one object flap between `OutOfSync` and `Synced`, both report `Degraded`, and neither says why. The CLI refuses such an edit up front.
+Every package installs into the shared `adhar-system` namespace. A **namespace** is like a folder in the cluster. Some pairs of packages create the same object. Two Applications that own one object flip between `OutOfSync` and `Synced`, both show `Degraded`, and neither says why. So the CLI refuses such a change up front.
 
-| Kind | Rule | Behaviour |
+| Kind | Rule | What happens |
 |---|---|---|
-| **Hard exclusion** | `vault` / `openbao` — both claim `ClusterSecretStore/vault` and `Service/vault` | `adhar stack enable` refuses until you disable the other |
-| **Hard exclusion** | `vllm-cpu` / `vllm-gpu` — both Deployments are named `vllm` and share one Service | `adhar stack enable` refuses until you disable the other |
-| **Advisory** | `minio` / `rustfs` — both are S3 endpoints, but every consumer reads RustFS's root credentials | Warns, proceeds |
-| **Dependency** | `agentgateway` ↔ `adhar-ai`; `vllm-cpu`/`vllm-gpu` → `vllm` | Warns about the missing partner |
+| **Hard exclusion** | `vault` / `openbao`: both create `ClusterSecretStore/vault` and `Service/vault` | `adhar stack enable` refuses until you disable the other |
+| **Hard exclusion** | `vllm-cpu` / `vllm-gpu`: both Deployments are named `vllm` and share one Service | `adhar stack enable` refuses until you disable the other |
+| **Advisory** | `minio` / `rustfs`: both are S3 endpoints, but every consumer reads RustFS's root credentials | Warns, then goes ahead |
+| **Dependency** | `agentgateway` ↔ `adhar-ai`; `vllm-cpu`/`vllm-gpu` → `vllm` | Warns that the partner is missing |
 
 ```bash
-adhar stack conflicts     # the rules, plus whether the current profile violates any
+adhar stack conflicts     # the rules, and whether your profile breaks any
 ```
 
-The rules live in `cmd/stack/profile.go`. `platform/stack/packages/CONFLICTS.md` explains the object-level collisions behind them, including the service-link collisions described under [Add your own package](#add-your-own-package).
+The rules live in `cmd/stack/profile.go` in the Adhar repository. `packages/CONFLICTS.md` in the stack explains the object clashes behind them, including the service-link clashes in [Add your own package](#add-your-own-package).
 
-> **Note:** A single Kind node cannot run the whole catalogue. Check `kubectl top nodes` before you enable anything heavy. An over-enabled profile is the usual cause of a local cluster that never converges.
+> **Note:** A single Kind node cannot run the whole catalogue. Check `kubectl top nodes` before you enable anything heavy. Too many packages is the usual reason a local cluster never settles.
 
 ## Anatomy of a package directory
 
-Most packages are **pre-rendered Helm charts**: the chart is rendered to plain YAML in your checkout, so the Git diff is the cluster diff.
+Most packages are **pre-rendered Helm charts**. The chart is turned into plain YAML inside the stack. So the Git diff is exactly what changes in the cluster.
 
 ```text
-platform/stack/packages/security/cert-manager/
-├── adhar-package.yaml        # marketplace contract (category, version,
+stack/packages/security/cert-manager/
+├── adhar-package.yaml        # the package contract (category, version,
 │                             #   maintainer, provenance, stability, verification)
-├── values.yaml               # your configuration surface
+├── values.yaml               # the settings you change
 ├── generate-manifests.sh     # helm template … -f values.yaml > manifests/
 └── manifests/
-    ├── install.yaml          # what ArgoCD syncs (generated)
-    ├── cluster-issuers.yaml.tmpl  # rendered from the platform spec
+    ├── install.yaml          # what ArgoCD applies (generated)
+    ├── cluster-issuers.yaml.tmpl  # filled in from the platform settings
     ├── civo-dns-webhook.yaml.tmpl
-    └── servicemonitor.yaml   # hand-written additions live here too
+    └── servicemonitor.yaml   # hand-written extras live here too
 ```
 
 | File | What to know |
 |---|---|
-| `manifests/install.yaml` | Generated. Hand-edits are lost on the next render |
-| `*.yaml.tmpl` | Rendered against the `AdharPlatform` spec when the controller seeds the stack into Gitea; the `.tmpl` suffix is dropped. This is how host and email reach the stack without being hardcoded |
-| `adhar-package.yaml` | The marketplace contract. CI fails a package without one (`hack/validate-packages.sh` validates it against `marketplace.schema.json`) |
+| `manifests/install.yaml` | Generated. Hand-edits are lost the next time you render |
+| `*.yaml.tmpl` | Filled in from the `AdharPlatform` settings when the controller copies the stack into Gitea; the `.tmpl` ending is dropped. This is how your host and email reach the stack without being written in |
+| `adhar-package.yaml` | The package contract. CI fails a package without one (`hack/validate-packages.sh` in the Adhar repository checks it against `marketplace.schema.json`) |
 
 ## Retune a package
 
-Every package change moves through the same stages. Everything before `adhar upgrade` happens in your checkout and can be thrown away.
+Every package change goes through the same steps. Everything before `adhar upgrade` happens in your stack copy and can be thrown away.
 
 ```diagram
 do-package-change
 ```
 
-This example runs cert-manager with two replicas and a stricter DNS-01 resolver. cert-manager is on in both profiles.
+This example runs cert-manager with two replicas and a stricter DNS-01 lookup. cert-manager is on in both profiles.
 
-1. Edit the values.
-
-   ```bash
-   cd platform/stack/packages/security/cert-manager
-   vi values.yaml
-   ```
+1. Change the settings in `stack/packages/security/cert-manager/values.yaml`.
 
    ```yaml
-   replicaCount: 2
+   replicaCount: 2                              # run two copies instead of one
    extraArgs:
-     - --dns01-recursive-nameservers-only
+     - --dns01-recursive-nameservers-only       # check DNS-01 records only through recursive nameservers
    ```
 
-2. Re-render. To change the chart version as well, bump `CHART_VERSION` at the top of the script.
+2. Render again. To change the chart version too, change `CHART_VERSION` at the top of the script.
 
    ```bash
+   cd stack/packages/security/cert-manager
    ./generate-manifests.sh
    git diff manifests/install.yaml
    ```
@@ -205,8 +217,8 @@ This example runs cert-manager with two replicas and a stricter DNS-01 resolver.
 3. Preview and apply.
 
    ```bash
-   adhar upgrade --diff-only     # stack diff, no changes
-   adhar upgrade                 # converge foundation, push the stack, refresh ArgoCD
+   adhar upgrade --diff-only     # show the change, touch nothing
+   adhar upgrade                 # update the foundation, push the stack, refresh ArgoCD
    ```
 
 **Check:** `adhar get apps` shows cert-manager back at `Synced` and `Healthy`.
@@ -214,26 +226,26 @@ This example runs cert-manager with two replicas and a stricter DNS-01 resolver.
 > **Warning:** Two rules apply to every `generate-manifests.sh`:
 >
 > - Render the chart's CRDs: pass `--include-crds`, or the chart's own switch (cert-manager uses `--set crds.enabled=true`). Without them the controller crash-loops on an unknown kind.
-> - Render with `--namespace adhar-system`. Otherwise a chart bakes a different namespace into CA-injection annotations and APIService SANs.
+> - Render with `--namespace adhar-system`. Otherwise a chart writes a different namespace into its CA-injection annotations and APIService names.
 
 ## Add your own package
 
 1. Create the directory.
 
    ```bash
-   mkdir -p platform/stack/packages/application/my-tool/manifests
+   mkdir -p stack/packages/application/my-tool/manifests
    ```
 
-   For a Helm chart, copy a neighbour's `generate-manifests.sh`. Otherwise drop raw manifests into `manifests/`.
+   For a Helm chart, copy a neighbour's `generate-manifests.sh`. Otherwise put plain manifests in `manifests/`.
 
-2. Write the contract, `adhar-package.yaml`. `marketplace.schema.json` requires every field below except `dependencies`. `category` must match the top-level directory the package sits in. `security/cert-manager/adhar-package.yaml` is a complete example.
+2. Write the contract, `adhar-package.yaml`. Every field below is required except `dependencies`. `category` must match the top-level folder the package sits in. `security/cert-manager/adhar-package.yaml` is a complete example.
 
    ```yaml
    apiVersion: marketplace.adhar.io/v1alpha1
    kind: AdharPackage
    name: my-tool
-   category: application
-   version: "1.4.0"
+   category: application            # must match the folder: packages/application/
+   version: "1.4.0"                 # your package's own version
    description: Internal tool for X.
    maintainer:
      name: Platform Team
@@ -251,7 +263,7 @@ This example runs cert-manager with two replicas and a stricter DNS-01 resolver.
    dependencies: []
    ```
 
-3. Add the entry to **both** the ApplicationSet and the mirrored environment config.
+3. Add the entry to **both** the ApplicationSet and the matching environment config.
 
    ```yaml
    - name: "my-tool"
@@ -261,7 +273,7 @@ This example runs cert-manager with two replicas and a stricter DNS-01 resolver.
      manifestPath: "application/my-tool/manifests"
    ```
 
-4. If the package has a UI, ship an `HTTPRoute` so it gets `my-tool.<domain>` like every other package.
+4. If the package has a web UI, ship an `HTTPRoute` so it gets `my-tool.<domain>` like every other package.
 
    ```yaml
    apiVersion: gateway.networking.k8s.io/v1
@@ -271,34 +283,33 @@ This example runs cert-manager with two replicas and a stricter DNS-01 resolver.
      namespace: adhar-system
    spec:
      parentRefs:
-       - name: adhar-gateway
+       - name: adhar-gateway                    # the platform's front door
          namespace: adhar-system
-     hostnames: ["my-tool.adhar.localtest.me"]
+     hostnames: ["my-tool.adhar.localtest.me"]  # write the local domain; see below
      rules:
        - backendRefs:
-           - name: my-tool
+           - name: my-tool                      # your Service
              port: 80
    ```
 
-   Write the literal local domain. At seed time the controller rewrites `adhar.localtest.me` (with or without `:8443`) to your host in every stack file, so one manifest serves every platform.
+   Write the local domain as is. When the controller copies the stack into Gitea, it swaps `adhar.localtest.me` (with or without `:8443`) for your host in every file. So one manifest works on every platform.
 
-5. Validate and apply.
+5. Check and apply.
 
    ```bash
-   hack/validate-packages.sh
    adhar stack list | grep my-tool
    adhar upgrade
    ```
 
-Three conventions keep a custom package upgrade-safe:
+Three habits keep your package safe across upgrades:
 
 - Keep it in its **own directory**, never inside a shipped package.
-- Target `adhar-system`.
-- Set `enableServiceLinks: false` on any pod that decodes environment variables strictly. In the shared namespace, Kubernetes injects a `<NAME>_PORT` variable per Service.
+- Install it into `adhar-system`.
+- Set `enableServiceLinks: false` on any pod that reads environment variables strictly. In the shared namespace, Kubernetes adds a `<NAME>_PORT` variable for every Service.
 
 ## Deploy team applications
 
-Platform packages are for platform capabilities. Team workloads use the `CustomPackage` CRD. It delivers an ArgoCD `Application` or `ApplicationSet` through the platform's own Gitea, so the cluster never depends on your laptop or an external forge. With `replicate: true`, the package's contents are copied into the in-cluster Gitea.
+Platform packages are for platform features. Team apps use a `CustomPackage`. It delivers an Argo CD `Application` or `ApplicationSet` through the platform's own Gitea, so the cluster never depends on your laptop or an outside Git server.
 
 ```yaml
 apiVersion: platform.adhar.io/v1alpha1
@@ -308,15 +319,15 @@ metadata:
   namespace: adhar-system
 spec:
   argoCD:
-    applicationFile: ./my-app/app.yaml
-  replicate: true
+    applicationFile: ./my-app/app.yaml   # the ArgoCD Application to deliver
+  replicate: true                        # copy the package's files into the in-cluster Gitea
 ```
 
 ## Add a golden path
 
-A *golden path* is a supported starting point for a new service, implemented as a Backstage scaffolder template. The CLI and the Console read the same collection: the `adhar/adhar-templates` repository in the platform's Gitea. The controller creates that repository at bootstrap, in every profile, as a pull mirror of `github.com/adhar-io/adhar-templates`.
+A **golden path** is a ready-made, supported starting point for a new service. It is a Backstage scaffolder template. The CLI and the Console read the same set: the `adhar/adhar-templates` repository in the platform's Gitea. The controller creates that repository at bootstrap, in every profile, as a pull mirror of `github.com/adhar-io/adhar-templates`.
 
-Each template is a directory under `templates/` holding a `template.yaml` and the `skeleton/` it renders. Because the repository is a mirror, the templates stay current without a platform release. Contribute a new template upstream, or to a fork you point the mirror at. Do not edit it in Gitea: the next pull overwrites it.
+Each template is a folder under `templates/` with a `template.yaml` and the `skeleton/` it fills in. Because the repository is a mirror, templates stay current without a platform release. Add a new template upstream, or to a fork you point the mirror at. Do not edit it in Gitea: the next pull overwrites it.
 
 ```bash
 adhar application templates                 # what this platform offers
@@ -324,52 +335,53 @@ adhar application templates <template>      # one template's parameters
 adhar application deploy my-app --template <template> --param key=value --wait   # --param repeats
 ```
 
-With a template, leave `--path` off: the template declares where its manifests live, and the CLI refuses a path with no `envs/` directory. See [Your First Service](/docs/getting-started/first-service).
+With a template, leave `--path` off. The template says where its manifests live, and the CLI refuses a path with no `envs/` directory. See [Your First Service](/docs/getting-started/first-service).
 
-The stack directory `platform/stack/packages/application/adhar-templates/` holds a separate set of Backstage catalog templates, registered through the `targets` list in its `catalog-info.yaml`: `basic`, `app-with-bucket`, `microservice`, `frontend`, `data-pipeline` and `ml`. They are not part of the mirrored collection, so `adhar application deploy --template` does not accept them.
+The stack folder `packages/application/adhar-templates/` holds a different set of Backstage catalog templates. They are registered through the `targets` list in its `catalog-info.yaml`: `basic`, `app-with-bucket`, `microservice`, `frontend`, `data-pipeline` and `ml`. They are not in the mirrored set, so `adhar application deploy --template` does not accept them.
 
-> **Note:** If your skeleton ships `.adhar/app.yaml`, omit the `adhar:create-argocd-app` step. The `adhar-services` ApplicationSet already adopts such repositories, and two Applications managing one set of resources drift against each other.
+> **Note:** If your skeleton ships `.adhar/app.yaml`, leave out the `adhar:create-argocd-app` step. The `adhar-services` ApplicationSet already picks up such repositories, and two Applications managing the same resources fight each other.
 
 ## Environments and config layers
 
-Environments live in `platform/stack/environments/` (`local`, `dev`, `test`, `prod`). Each has a `config.yaml` that declares that environment's package set. Promotion is Git promotion, orchestrated by Kargo. See [Promote Across Environments](/docs/guides/promote-across-environments).
+Environments live in `stack/environments/` (`local`, `dev`, `test`, `prod`). Each has a `config.yaml` that lists that environment's packages. Moving a change from one environment to the next is a Git change, run by Kargo. See [Promote Across Environments](/docs/guides/promote-across-environments).
 
-The root `config.yaml` has four layers, each overriding the previous: `globalSettings → providers → environmentTemplates → environments`. Keep each environment block to the minimal delta, and never put secrets in it. See [Configuration](/docs/getting-started/configuration).
+Your own `config.yaml` has four layers. Each one overrides the one before: `globalSettings → providers → environmentTemplates → environments`. Keep each environment block to what differs, and never put secrets in it. See [Configuration](/docs/getting-started/configuration).
 
 ## Extend the infrastructure APIs
 
-The control plane (`platform/controlplane/`) ships composite APIs (XRDs) and their compositions on Crossplane.
+The control plane (`platform/controlplane/` in the Adhar repository) ships self-service APIs built on Crossplane. Each API is an XRD (it defines the new resource kind) plus Compositions (each one says how to build it).
 
 | To add | Write |
 |---|---|
-| A new implementation of an existing API | A Composition that selects on your label |
-| A new API | An XRD (`apiextensions.crossplane.io/v2`, `scope: Namespaced`, no claims) plus one Composition per implementation |
+| A new way to build an existing API | A Composition that selects on your label |
+| A new API | An XRD (`apiextensions.crossplane.io/v2`, `scope: Namespaced`, no claims) plus one Composition per way to build it |
 
-Namespaced managed resources have no `spec.deletionPolicy`. Express retention with `managementPolicies` instead. See [Control Plane](/docs/core-concepts/control-plane).
+Namespaced managed resources have no `spec.deletionPolicy`. Use `managementPolicies` to say what to keep. See [Control Plane](/docs/core-concepts/control-plane).
 
 ## Add a provider
 
-Implement the `Provider` interface (`platform/providers/interface.go`) and register it in `platform/providers/factory.go`. `platform/providers/civo/` is a compact reference.
+Implement the `Provider` interface (`platform/providers/interface.go`) and register it in `platform/providers/factory.go`. `platform/providers/civo/` is a small example.
 
-Before you write one, check whether the **`custom` provider** is enough: it points Adhar at any conformant cluster, with no provisioning.
+Before you write one, check whether the **`custom` provider** is enough. It points Adhar at any standard cluster and creates nothing.
 
 ## Troubleshooting
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| Your `kubectl edit` disappears | ArgoCD self-heal reconciles managed objects | Change `values.yaml`, re-render, `adhar upgrade` |
-| Editing the ApplicationSet in Gitea does nothing | The controller applies it; it is not read from Gitea | Edit it in your checkout |
-| A parity test fails in CI | The appset and environment config drifted, or a package is on locally but off in production | Use `adhar stack enable/disable`, which keeps both files and both profiles in step |
-| Two packages both `Degraded`, no reason given | A hard exclusion is violated | `adhar stack conflicts` |
-| Controller crash-loops on an unknown kind | Rendered without `--include-crds` | Add the flag and re-render |
-| A pod panics parsing `<NAME>_PORT` | Service-link injection in the shared namespace | `enableServiceLinks: false` |
+| `the stack built into adhar is read-only` | `adhar stack enable` needs an editable copy | `adhar stack export ./stack` and set `ADHAR_STACK_DIR` |
+| Your `kubectl edit` disappears | Argo CD self-heal puts managed objects back | Change `values.yaml`, render again, `adhar upgrade` |
+| Editing the ApplicationSet in Gitea does nothing | The controller applies it; it is not read from Gitea | Edit it in your stack copy |
+| A matching test fails in CI | The appset and environment config differ, or a package is on locally but off in production | Use `adhar stack enable/disable`, which keeps both files and both profiles in step |
+| Two packages both `Degraded`, no reason given | A hard exclusion is broken | `adhar stack conflicts` |
+| Controller crash-loops on an unknown kind | Rendered without `--include-crds` | Add the flag and render again |
+| A pod crashes reading `<NAME>_PORT` | Service-link variables in the shared namespace | `enableServiceLinks: false` |
 | CI rejects a new package | Missing or incomplete `adhar-package.yaml` | Add every required field, run `hack/validate-packages.sh` |
-| A new template never appears | You pushed it to the Gitea mirror, which the next pull overwrites | Contribute it to the mirrored source repository |
-| A package edit vanished after re-render | You edited the generated `install.yaml` | Change `values.yaml` and re-run `generate-manifests.sh` |
+| A new template never appears | You pushed it to the Gitea mirror, which the next pull overwrites | Add it to the mirrored source repository |
+| A package edit vanished after rendering | You edited the generated `install.yaml` | Change `values.yaml` and run `generate-manifests.sh` again |
 
 ## Next steps
 
-- [CLI Reference](/docs/reference/cli) — `adhar stack` and `adhar upgrade` in full.
-- [Configuration](/docs/getting-started/configuration) — the four config layers.
-- [Control Plane](/docs/core-concepts/control-plane) — XRDs and compositions.
-- [Troubleshooting](/docs/reference/troubleshooting) — when a change does not converge.
+- [CLI Reference](/docs/reference/cli): `adhar stack` and `adhar upgrade` in full.
+- [Configuration](/docs/getting-started/configuration): the four config layers.
+- [Control Plane](/docs/core-concepts/control-plane): XRDs and Compositions.
+- [Troubleshooting](/docs/reference/troubleshooting): when a change does not settle.

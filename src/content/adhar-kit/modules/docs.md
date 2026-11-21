@@ -7,7 +7,7 @@ path: "/adhar-kit/modules/docs"
 
 # API Docs
 
-`adhar-kit-docs` builds on springdoc-openapi. It serves `/v3/api-docs` and Swagger UI with the kit's defaults — the service name as the title, the build version, a bearer-JWT security scheme — and, for spec-first services, makes Swagger UI show the OpenAPI files you ship instead of the document springdoc derives from code. It also gives you a breaking-change diff and an AsyncAPI generator.
+`adhar-kit-docs` gives your service API documentation with almost no setup. It builds on springdoc-openapi, which serves your API description at `/v3/api-docs` and a browsable Swagger UI page. The kit fills in good defaults: your service name as the title, the build version, and a bearer-JWT login scheme. It also adds a breaking-change checker and an AsyncAPI generator for event channels.
 
 ## At a glance
 
@@ -21,25 +21,9 @@ path: "/adhar-kit/modules/docs"
 | Optional dependencies | `adhar-kit-commons` (shipped specs), `spring-boot-starter-webmvc` |
 | Frameworks | Spring Boot (Spring MVC) `status:complete`. Quarkus and Micronaut: `QuarkusOpenApiIntegration` and `MicronautOpenApiIntegration` only build an `OpenAPI` object, `status:in-progress` |
 
-## How it works
-
-A **spec-first** service writes its contract and generates code from it. The kit's Maven plugin, `adhar-kit-commons` and this module form the chain:
-
-```diagram
-nka-docs-spec-first
-```
-
-A **code-first** service needs nothing extra: springdoc scans the controllers, and `DocsAutoConfiguration` supplies the base `OpenAPI` document it builds on.
-
-| Endpoint | Served by | Content |
-|---|---|---|
-| `/v3/api-docs`, `/v3/api-docs.yaml` | springdoc | The document derived from your code |
-| `/swagger-ui.html` | springdoc | Swagger UI — showing the shipped specs when there are any |
-| `/api/v<major>/openapi.yaml` | `adhar-kit-commons` | The spec the build copied into the jar |
-
 ## Add it
 
-The starter already contains it. Without the starter, with the BOM imported:
+The starter already includes it. Without the starter, with the BOM imported, add:
 
 ```xml
 <dependency>
@@ -48,13 +32,13 @@ The starter already contains it. Without the starter, with the BOM imported:
 </dependency>
 ```
 
-`adhar-kit-security` protects these paths like any other. To open them, permit them explicitly:
+`adhar-kit-security` protects the docs paths like any other path. To make them public, list them in `application.yaml`:
 
 ```yaml
 adhar:
   security:
     authorization:
-      permit-all:
+      permit-all:            # paths anyone can open without logging in
         - /v3/api-docs/**
         - /swagger-ui/**
         - /swagger-ui.html
@@ -62,20 +46,37 @@ adhar:
 
 **Check:** `curl -s localhost:8080/v3/api-docs | jq .info` shows your `spring.application.name` as `title`.
 
+## How it works
+
+There are two ways to write an API:
+
+- **Code-first:** you write controllers, and springdoc reads them to build the API description. You need nothing extra. `DocsAutoConfiguration` supplies the base `OpenAPI` document that springdoc builds on.
+- **Spec-first:** you write the API description (the OpenAPI "spec") first and generate code from it. The kit's Maven plugin, `adhar-kit-commons` and this module work together:
+
+```diagram
+nka-docs-spec-first
+```
+
+| Endpoint | Served by | Content |
+|---|---|---|
+| `/v3/api-docs`, `/v3/api-docs.yaml` | springdoc | The description built from your code |
+| `/swagger-ui.html` | springdoc | Swagger UI, showing the shipped specs when there are any |
+| `/api/v<major>/openapi.yaml` | `adhar-kit-commons` | The spec the build copied into the jar |
+
 ## Use it
 
-### Set the document metadata
+### Set the title, version and contact
 
-`DocsAutoConfiguration` registers an `OpenAPI` bean unless you define one:
+`DocsAutoConfiguration` registers an `OpenAPI` bean, unless you define your own:
 
 - `title` is `adhar.docs.title` when set, otherwise `spring.application.name`.
 - `version` is `adhar.docs.version` when set, otherwise the version from Spring Boot build info (`META-INF/build-info.properties`), otherwise `1.0.0`.
-- With `adhar.docs.security.enabled` (default `true`), it adds an HTTP bearer scheme named `bearer-jwt` and a global requirement for it.
+- With `adhar.docs.security.enabled` (default `true`), it adds an HTTP bearer scheme named `bearer-jwt`, and requires it on every operation.
 
 ```yaml
 adhar:
   docs:
-    title: Orders API
+    title: Orders API                       # instead of spring.application.name
     description: Order intake and tracking
     contact:
       name: Orders team
@@ -84,15 +85,15 @@ adhar:
 
 ### Show shipped specs in Swagger UI
 
-When the service ships `api/v<major>/openapi.yaml` — `adhar:openapi` copies it into the jar — `ShippedSpecSwaggerUi` replaces Swagger UI's URL list with one entry per major version, such as `v1 (1.2.0)`, pointing at `/api/v1/openapi.yaml`. It applies only when all of these hold:
+A service can ship its spec as `api/v<major>/openapi.yaml`; `adhar:openapi` copies it into the jar. Then `ShippedSpecSwaggerUi` makes Swagger UI list one entry per major version, such as `v1 (1.2.0)`, pointing at `/api/v1/openapi.yaml`. This only happens when all of these are true:
 
-- `adhar-kit-commons` is on the classpath, with `adhar.commons.api-versioning.endpoints.enabled` not `false`;
+- `adhar-kit-commons` is on the classpath, and `adhar.commons.api-versioning.endpoints.enabled` is not `false`;
 - `adhar.docs.shipped-specs` is `true` (the default);
 - you have not set `springdoc.swagger-ui.url` or `springdoc.swagger-ui.urls`.
 
-Generating the code is the [Maven plugin's](/adhar-kit/modules/maven-plugin) job: `adhar-kit-parent` binds `adhar:openapi-lint` to `validate` and `adhar:openapi` to `generate-sources` once you declare the plugin.
+The [Maven plugin](/adhar-kit/modules/maven-plugin) generates the code. Once you declare the plugin, `adhar-kit-parent` runs `adhar:openapi-lint` in the `validate` phase and `adhar:openapi` in `generate-sources`.
 
-### Document controllers with composed annotations
+### Document controllers with ready-made annotations
 
 ```java
 import com.adhar.kit.docs.annotation.PageableParameters;
@@ -111,13 +112,15 @@ public class OrderController {
 }
 ```
 
-`@StandardApiResponses`, `@PageableParameters`, `@PageableDocumentation` and `@SecuredEndpoint` are meta-annotated with Swagger annotations, so springdoc reads them directly. `@SecuredEndpoint` names the scheme `bearerAuth`, while the default scheme is `bearer-jwt`: set `adhar.docs.security.scheme-name: bearerAuth` so the two match.
+`@StandardApiResponses`, `@PageableParameters`, `@PageableDocumentation` and `@SecuredEndpoint` are built from Swagger annotations, so springdoc reads them directly.
 
-`@ApiGroup`, `@DeprecatedApi` and `@EnableOpenApiDocs` are plain metadata that no auto-configuration reads. Use them through `ApiGroupProcessor.processMultiple(classes)` (tags from `@ApiGroup`) or `SpringBootOpenApiIntegration.createFromAnnotation(App.class)` (an `OpenAPI` from `@EnableOpenApiDocs`), and register the result yourself.
+> **Warning:** `@SecuredEndpoint` uses the scheme name `bearerAuth`, but the default scheme is `bearer-jwt`. Set `adhar.docs.security.scheme-name: bearerAuth` so the two match.
+
+`@ApiGroup`, `@DeprecatedApi` and `@EnableOpenApiDocs` are only labels; no auto-configuration reads them. To use them, call `ApiGroupProcessor.processMultiple(classes)` (tags from `@ApiGroup`) or `SpringBootOpenApiIntegration.createFromAnnotation(App.class)` (an `OpenAPI` from `@EnableOpenApiDocs`), and register the result yourself.
 
 ### Add customizers
 
-The customizers are not registered automatically. Each has a `customize(OpenAPI)` method, so it fits springdoc's `OpenApiCustomizer`:
+The kit's customizers are not registered for you. Each has a `customize(OpenAPI)` method, so it fits springdoc's `OpenApiCustomizer`. Register the ones you want as beans:
 
 ```java
 import com.adhar.kit.docs.ApiDocsFacade;
@@ -150,7 +153,7 @@ class ApiDocsConfig {
 
 ### Fail the build on breaking API changes
 
-`OpenApiDiffService` compares two specs (JSON or YAML) and classifies each change as breaking or not:
+A **breaking change** is one that can break existing clients, such as removing an endpoint. `OpenApiDiffService` compares two specs (JSON or YAML) and marks each change as breaking or not:
 
 ```java
 SpecDiffReport report = new OpenApiDiffService().diff(baselineYaml, candidateYaml);
@@ -159,11 +162,11 @@ if (report.hasBreakingChanges()) {
 }
 ```
 
-`OpenApiDiffService` also has a `main(old, new)` that exits `1` on breaking changes, and `adhar.docs.diff.enabled=true` registers it as a bean. In a Maven build, prefer the plugin's `adhar:openapi-diff` goal.
+`OpenApiDiffService` also has a `main(old, new)` that exits with `1` on breaking changes. `adhar.docs.diff.enabled: true` registers it as a bean. In a Maven build, use the plugin's `adhar:openapi-diff` goal instead.
 
 ### Generate an AsyncAPI document
 
-With `adhar.docs.async-api.enabled=true`, the module builds an AsyncAPI 3.0.0 `AsyncApiDocument` bean from configured channels. It is not served over HTTP; export it:
+AsyncAPI is like OpenAPI, but for messages and events instead of HTTP calls. With `adhar.docs.async-api.enabled: true`, the module builds an AsyncAPI 3.0.0 `AsyncApiDocument` bean from the channels you list:
 
 ```yaml
 adhar:
@@ -173,10 +176,12 @@ adhar:
       title: Order events
       channels:
         - name: orderCreated
-          address: order-events
-          action: SEND          # SEND, RECEIVE or SEND_AND_RECEIVE
+          address: order-events      # the topic or queue
+          action: SEND               # SEND, RECEIVE or SEND_AND_RECEIVE
           message-name: OrderCreated
 ```
+
+The document is not served over HTTP. Export it to files:
 
 ```java
 new AsyncApiSpecExporter().exportAll(asyncApiDocument, Path.of("target"));
@@ -185,7 +190,7 @@ new AsyncApiSpecExporter().exportAll(asyncApiDocument, Path.of("target"));
 
 ### Read the spec at runtime
 
-`adhar.getApiDocs()` returns `ApiDocsFacade`. `getOpenApiSpec()` fetches `http://localhost:8080/v3/api-docs` (change it with `withBaseUrl(...)`); when the fetch fails — including a `403` from `adhar-kit-security` — it returns a minimal spec built from the facade's own settings. `getEndpoints()` lists the paths and methods, and `getSwaggerUiUrl()` the UI address.
+`adhar.getApiDocs()` returns `ApiDocsFacade`. `getOpenApiSpec()` fetches `http://localhost:8080/v3/api-docs` (change the address with `withBaseUrl(...)`). If the fetch fails, including a `403` from `adhar-kit-security`, it returns a small spec built from the facade's own settings. `getEndpoints()` lists the paths and methods, and `getSwaggerUiUrl()` returns the UI address.
 
 ## Configuration
 
@@ -200,7 +205,7 @@ All keys are under `adhar.docs` (`DocsProperties`). Swagger UI and the springdoc
 | `terms-of-service-url` | — | `info.termsOfService` |
 | `contact.name` / `.email` / `.url` | `Adhar Platform Team` / — / — | `info.contact` |
 | `license.name` / `.url` | `Apache 2.0` / Apache License URL | `info.license` |
-| `security.enabled` | `true` | Add the bearer scheme and a global requirement |
+| `security.enabled` | `true` | Add the bearer scheme and require it everywhere |
 | `security.scheme-name` | `bearer-jwt` | Scheme name; `bearerAuth` matches `@SecuredEndpoint` |
 | `security.scheme` / `.bearer-format` / `.description` | `bearer` / `JWT` / `JWT authentication` | Scheme details |
 | `groups[n].name` / `.display-name` / `.packages-to-scan` / `.paths-to-match` | — | One springdoc `GroupedOpenApi` per entry |
@@ -212,13 +217,13 @@ All keys are under `adhar.docs` (`DocsProperties`). Swagger UI and the springdoc
 
 ## Limits
 
-- **Spring MVC only.** The module depends on springdoc's WebMVC starter; there is no WebFlux variant.
-- **The global security requirement covers every operation**, including public ones, while `adhar.docs.security.enabled` is `true`.
-- **Keys with no effect in 0.1.0:** `adhar.docs.base-path`, `adhar.docs.show-actuator` and `adhar.docs.diff.fail-on-breaking` are declared but not read. The module's `adhar-kit-docs.reference.yml` uses older key names (`info.title`, `swagger-ui.*`) that do not bind; use the keys above and `springdoc.*`.
+- **Spring MVC only.** The module depends on springdoc's WebMVC starter. There is no WebFlux version.
+- **The security requirement covers every operation**, public ones included, while `adhar.docs.security.enabled` is `true`.
+- **Keys that do nothing in 0.1.0:** `adhar.docs.base-path`, `adhar.docs.show-actuator` and `adhar.docs.diff.fail-on-breaking` exist but are never read. The module's `adhar-kit-docs.reference.yml` uses older key names (`info.title`, `swagger-ui.*`) that do not bind. Use the keys above and `springdoc.*`.
 
 ## Next steps
 
-- [Maven Plugin](/adhar-kit/modules/maven-plugin) — `adhar:openapi`, `adhar:openapi-lint` and `adhar:openapi-diff`.
-- [Commons](/adhar-kit/modules/commons) — API versioning and the shipped-spec endpoint.
-- [Security](/adhar-kit/modules/security) — permitting the documentation paths.
-- [Modules Overview](/adhar-kit/modules/overview) — the other modules.
+- [Maven Plugin](/adhar-kit/modules/maven-plugin): `adhar:openapi`, `adhar:openapi-lint` and `adhar:openapi-diff`.
+- [Commons](/adhar-kit/modules/commons): API versioning and the shipped-spec endpoint.
+- [Security](/adhar-kit/modules/security): making the documentation paths public.
+- [Modules Overview](/adhar-kit/modules/overview): the other modules.

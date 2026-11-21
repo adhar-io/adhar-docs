@@ -7,15 +7,15 @@ path: "/adhar-kit/frameworks"
 
 # Framework Support
 
-`AdharFacade` is one plain class with no DI annotations, and `adhar-kit-starter` ships a thin adapter that hands it to Spring Boot, Quarkus, Micronaut, Helidon or Vert.x. Spring Boot gets the full kit. On the other runtimes you get the facade object and the framework-independent modules; several module facades do not work there yet. This page shows what each runtime gets today.
+`AdharFacade` is a plain Java class, so any framework can hand it to your code. `adhar-kit-starter` ships a small adapter for Spring Boot, Quarkus, Micronaut, Helidon and Vert.x. Spring Boot gets the whole kit. The other runtimes get the facade object, but several modules do not work there yet. This page shows what works on each one today.
 
 ## At a glance
 
 | Runtime | Status | How you get `AdharFacade` |
 |---|---|---|
-| Spring Boot 4 | `status:complete` | Constructor injection; auto-configured |
+| Spring Boot 4 | `status:complete` | Constructor injection; set up for you |
 | Quarkus | `status:in-progress` | `@Inject`, from a CDI producer |
-| Micronaut | `status:in-progress` | `@Inject`, from a factory you declare |
+| Micronaut | `status:in-progress` | `@Inject`, from a factory you write |
 | Helidon MP / SE | `status:in-progress` | `@Inject` (MP) or `HelidonSeBootstrap.adhar()` (SE) |
 | Vert.x | `status:in-progress` | `VertxAdharFacadeBootstrap.adhar()` |
 | No container | `status:in-progress` | `AdharFacade.getInstance()` |
@@ -28,62 +28,62 @@ The kit's own tests cover the Spring Boot wiring. The other adapters have no tes
 nka-framework-adapters
 ```
 
-The adapters live in `adhar-kit-starter` under `starter.spring`, `starter.quarkus`, `starter.micronaut`, `starter.helidon` and `starter.vertx`, and the starter declares each framework `<optional>true</optional>`. Every adapter returns the same process-wide singleton, so a `static` helper or `main` method that calls `AdharFacade.getInstance()` gets the instance the container injected.
+The adapters live in `adhar-kit-starter`, in the packages `starter.spring`, `starter.quarkus`, `starter.micronaut`, `starter.helidon` and `starter.vertx`. Each framework is an `<optional>true</optional>` dependency. Every adapter returns the same single instance for the whole process. So a `static` helper or a `main` method that calls `AdharFacade.getInstance()` gets the same object the container injected.
 
 ## What works outside Spring Boot
 
-> **Warning:** The starter puts Spring Boot on every classpath. Modules it requires — `adhar-kit-core`, `adhar-kit-persistence`, `adhar-kit-security` and others — depend on Spring Boot starters. `FrameworkDetector` checks for Spring Boot first, so in a Quarkus, Micronaut, Helidon or Vert.x application that uses the starter, `adhar.currentFramework()` reports `SPRING_BOOT`, and module facades take their Spring code path without the Spring beans it expects.
+> **Warning:** The starter always puts Spring Boot on the classpath. Modules it needs, such as `adhar-kit-core`, `adhar-kit-persistence` and `adhar-kit-security`, depend on Spring Boot starters. `FrameworkDetector` looks for Spring Boot first. So in a Quarkus, Micronaut, Helidon or Vert.x application that uses the starter, `adhar.currentFramework()` reports `SPRING_BOOT`. Module facades then take their Spring code path, without the Spring beans that path expects.
 
 With the starter in a non-Spring application:
 
-| Capability | Behaviour |
+| Feature | What happens |
 |---|---|
-| `adhar.kit.modules.*` gates | Not read. Every module is enabled unless you [create the singleton yourself](#gating-modules-outside-spring-boot). |
-| Module auto-configuration, banner, `/actuator/adhar` | None. They are Spring Boot auto-configurations. |
+| `adhar.kit.modules.*` switches | Not read. Every module is on, unless you [create the instance yourself](#gating-modules-outside-spring-boot). |
+| Module auto-configuration, banner, `/actuator/adhar` | None. These are Spring Boot features. |
 | `getMetrics()`, `count(...)` | Records to Micrometer's global registry, `Metrics.globalRegistry`. |
-| `getTracing()`, `traced(...)` | Runs the operation without a span (no-op tracing); `traced` still records the timer. |
+| `getTracing()`, `traced(...)` | Runs the code without a span (tracing does nothing). `traced` still records the timer. |
 | `getResilience()`, `resilient(...)`, `safe(...)` | Throws `UnsupportedOperationException`. |
-| Persistence, messaging and security shortcuts (`save`, `publish`, `hasPermission`, …) | Throw `No … configured` until you set a delegate, for example `PersistenceFacade.getInstance().setDelegate(...)`. On Spring Boot, each module's auto-configuration sets it. |
-| `getHealth()`, `isHealthy()` | Registry-backed default service. |
-| Logging, cache, config, `getUtils()` | Work as on Spring Boot. |
+| Persistence, messaging and security shortcuts (`save`, `publish`, `hasPermission`, …) | Throw `No … configured` until you set a delegate, for example `PersistenceFacade.getInstance().setDelegate(...)`. On Spring Boot, each module's auto-configuration sets it for you. |
+| `getHealth()`, `isHealthy()` | A default service backed by a simple registry. |
+| Logging, cache, config, `getUtils()` | Work the same as on Spring Boot. |
 
-On Spring Boot, tracing and resilience work because `SpringAdharFacadeConfiguration` installs adapters built from the `Tracer` and `CircuitBreakerRegistry` beans that `adhar-kit-tracing` and `adhar-kit-resilience` register.
+Tracing and resilience work on Spring Boot because `SpringAdharFacadeConfiguration` builds adapters from the `Tracer` and `CircuitBreakerRegistry` beans. `adhar-kit-tracing` and `adhar-kit-resilience` register those beans.
 
 ### Modules without the starter
 
-If you depend on individual modules instead, Spring Boot stays off the classpath unless a module brings it, and `MetricsFacade`, `TracingFacade`, `CircuitBreakerFacade` and `HealthFacade` pick an adapter for the detected runtime. Several of those adapters exist in the source but are excluded from compilation in the 0.1.0 jars:
+If you add single modules instead of the starter, Spring Boot is not on the classpath unless a module brings it. Then `MetricsFacade`, `TracingFacade`, `CircuitBreakerFacade` and `HealthFacade` pick an adapter for the detected runtime. Several of those adapters exist in the source but are left out of the 0.1.0 jars:
 
 | Facade | Quarkus | Micronaut | Helidon | Vert.x |
 |---|---|---|---|---|
 | `MetricsFacade` | Adapter included | Adapter included | Not in jar: throws | Not in jar: throws |
 | `TracingFacade` | Throws `UnsupportedOperationException` | Throws `UnsupportedOperationException` | Not in jar: throws | Not in jar: throws |
 | `CircuitBreakerFacade` | Not in jar: throws | Not in jar: throws | Not in jar: throws | Not in jar: throws |
-| `HealthFacade` | Registry-backed default | Registry-backed default | Falls back to the default | Falls back to the default |
+| `HealthFacade` | Default, registry-backed | Default, registry-backed | Falls back to the default | Falls back to the default |
 
-"Not in jar" means the module's `pom.xml` excludes that adapter package from compilation, so the facade fails with `IllegalStateException` (`Failed to create adapter …` or `… adapter not available`).
+"Not in jar" means the module's `pom.xml` leaves that adapter package out of compilation. The facade then fails with `IllegalStateException` (`Failed to create adapter …` or `… adapter not available`).
 
 ## How the runtime is detected
 
-`FrameworkDetector` checks for marker classes in a fixed order and caches the first match:
+`FrameworkDetector` looks for one known class per framework, in a fixed order. It remembers the first match:
 
-| Order | `Framework` | Marker class |
+| Order | `Framework` | Class it looks for |
 |---|---|---|
 | 1 | `SPRING_BOOT` | `org.springframework.boot.SpringApplication` |
 | 2 | `QUARKUS` | `io.quarkus.runtime.Quarkus` |
 | 3 | `MICRONAUT` | `io.micronaut.context.ApplicationContext` |
 | 4 | `HELIDON` | `io.helidon.webserver.WebServer` or `io.helidon.microprofile.cdi.Main` |
 | 5 | `VERTX` | `io.vertx.core.Vertx` |
-| — | `OTHER` | none matched |
+| — | `OTHER` | none found |
 
-Read the result with `adhar.currentFramework()`. The first match wins, so a Spring Boot application that embeds Vert.x reports `SPRING_BOOT`. Module facades such as `MetricsFacade` use the same result to pick their implementation.
+Read the result with `adhar.currentFramework()`. The first match wins, so a Spring Boot application that also contains Vert.x reports `SPRING_BOOT`. Module facades such as `MetricsFacade` use the same result to pick their implementation.
 
-Detection is separate from bean production: each container only activates its own adapter. `SpringAdharFacadeConfiguration` is `@ConditionalOnClass(name = "org.springframework.boot.SpringApplication")`, and the CDI producers only resolve inside a CDI container.
+Detection does not create beans. Each container only turns on its own adapter. `SpringAdharFacadeConfiguration` has `@ConditionalOnClass(name = "org.springframework.boot.SpringApplication")`, and the CDI producers only work inside a CDI container.
 
 ## Per-framework setup
 
 ### Spring Boot
 
-Auto-configuration registers the bean. See the [Quick Start](/adhar-kit/quickstart) for a complete service.
+Auto-configuration registers the bean. Inject it in the constructor. See the [Quick Start](/adhar-kit/quickstart) for a full service.
 
 ```java
 @Service
@@ -95,7 +95,7 @@ public class OrderService {
 
 ### Quarkus
 
-`QuarkusAdharFacadeProducer` is a `@Singleton` class with an `@ApplicationScoped` `@Produces` method; ArC finds it through the `META-INF/beans.xml` in the starter jar.
+`QuarkusAdharFacadeProducer` is a `@Singleton` class with an `@ApplicationScoped` `@Produces` method. Quarkus's CDI container (ArC) finds it through the `META-INF/beans.xml` in the starter jar.
 
 ```java
 @ApplicationScoped
@@ -104,11 +104,11 @@ public class OrderService {
 }
 ```
 
-> **Note:** The same jar also carries `HelidonAdharFacadeProducer`, which produces the same unqualified type. If ArC reports an ambiguous `AdharFacade` dependency, exclude the Helidon one with `quarkus.arc.exclude-types=com.adhar.kit.starter.helidon.HelidonAdharFacadeProducer`.
+> **Note:** The same jar also has `HelidonAdharFacadeProducer`, which produces the same type. If ArC reports an ambiguous `AdharFacade` dependency, exclude the Helidon one with `quarkus.arc.exclude-types=com.adhar.kit.starter.helidon.HelidonAdharFacadeProducer`.
 
 ### Micronaut
 
-The starter contains `MicronautAdharFacadeFactory`, but it is not compiled with Micronaut's annotation processor, so the jar has no bean definitions for Micronaut to find. Declare the factory in your own code, where your build runs the processor:
+The starter has `MicronautAdharFacadeFactory`, but it is not compiled with Micronaut's annotation processor. So the jar has no bean definitions for Micronaut to find. Write the factory in your own code, where your build runs the processor:
 
 ```java
 import com.adhar.kit.starter.AdharFacade;
@@ -141,7 +141,7 @@ If CDI reports an unsatisfied `AdharFacade`, add your own `@ApplicationScoped` c
 
 ### Helidon SE
 
-There is no container, so call the bootstrap once and pass the result around:
+There is no container. Call the bootstrap once and pass the result around:
 
 ```java
 public static void main(String[] args) {
@@ -152,11 +152,11 @@ public static void main(String[] args) {
 
 ### Vert.x
 
-`VertxAdharFacadeBootstrap` has three entry points:
+`VertxAdharFacadeBootstrap` has three methods:
 
-- `adhar()` returns the singleton.
+- `adhar()` returns the single instance.
 - `installInto(vertx)` stores it in `vertx.sharedData()`, in the local map `com.adhar.kit.starter.AdharFacade`.
-- `from(vertx)` reads it back, installing it first if needed.
+- `from(vertx)` reads it back, and stores it first if needed.
 
 ```java
 public class OrderVerticle extends AbstractVerticle {
@@ -170,11 +170,11 @@ public class OrderVerticle extends AbstractVerticle {
 AdharFacade adhar = AdharFacade.getInstance();
 ```
 
-`getInstance()` creates the singleton with every module enabled and applies each `AdharFacadeCustomizer` registered under `META-INF/services/com.adhar.kit.starter.AdharFacadeCustomizer`.
+`getInstance()` creates the instance with every module on. It also applies each `AdharFacadeCustomizer` registered under `META-INF/services/com.adhar.kit.starter.AdharFacadeCustomizer`.
 
 ## Gating modules outside Spring Boot
 
-Only the Spring adapter reads `adhar.kit.*`. Everywhere else, the first call to `getInstance` decides the gates. Create the singleton yourself, before the container asks for it — for example at the top of `main`:
+Only the Spring adapter reads `adhar.kit.*` from `application.yaml`. Everywhere else, the first call to `getInstance` decides which modules are on. Create the instance yourself before the container asks for it, for example at the top of `main`:
 
 ```java
 AdharFacade.getInstance(AdharModuleAccess.of(Map.of(
@@ -186,13 +186,13 @@ Later `getInstance()` calls, including the adapters', return this instance.
 
 ## Migrating between frameworks
 
-Calls on `AdharFacade` do not name framework types, so a migration touches the bootstrap, the build and the framework's own annotations — and any kit module that is not yet supported on the target runtime (see the table above). Framework-native code such as Spring Data repositories or Panache entities still has to be ported.
+Calls on `AdharFacade` do not use framework types. So a move to another framework changes the startup code, the build and the framework's own annotations. It also hits any kit module that does not work yet on the new runtime (see the table above). Framework-specific code, such as Spring Data repositories or Panache entities, still has to be rewritten by hand.
 
-`adhar-kit-rewrite` has OpenRewrite recipes for the mechanical annotation changes, such as `SpringToQuarkus` and `SpringToMicronaut`. See [Rewrite](/adhar-kit/modules/rewrite).
+`adhar-kit-rewrite` has OpenRewrite recipes for the simple annotation changes, such as `SpringToQuarkus` and `SpringToMicronaut`. See [Rewrite](/adhar-kit/modules/rewrite).
 
 ## Next steps
 
-- [Concepts](/adhar-kit/concepts) — gates, module switches and configuration precedence.
-- [Quick Start](/adhar-kit/quickstart) — a complete service on Spring Boot.
-- [Modules Overview](/adhar-kit/modules/overview) — what each module contributes.
-- [FAQ](/adhar-kit/faq) — Gradle, native image and other questions.
+- [Concepts](/adhar-kit/concepts): switches and which setting wins.
+- [Quick Start](/adhar-kit/quickstart): a complete service on Spring Boot.
+- [Modules Overview](/adhar-kit/modules/overview): what each module adds.
+- [FAQ](/adhar-kit/faq): Gradle, native image and other questions.

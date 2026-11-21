@@ -7,7 +7,9 @@ path: "/adhar-kit/modules/maven-plugin"
 
 # Maven Plugin
 
-`adhar-kit-maven-plugin` is build-time tooling: it generates code from your OpenAPI specs and checks them against the API contract, enforces code and layering conventions, reports on dependency hygiene and CVEs, computes versions from Conventional Commits, and scaffolds services, components and ADRs. Use it when you want the kit's conventions to fail a build instead of living in a wiki. Nothing here ships in your application — no beans, no auto-configuration, no runtime cost.
+`adhar-kit-maven-plugin` runs checks and code generators while Maven builds your project. It turns your OpenAPI files into Java code and checks them against the API rules. It also checks code layout, reports risky dependencies, works out the next version number from your commit messages, and creates new services, classes and decision records.
+
+Use it when you want the kit's rules to fail a build, instead of living in a wiki. Nothing from it ends up in your running application: no beans, no auto-configuration, no runtime cost.
 
 ## At a glance
 
@@ -16,24 +18,15 @@ path: "/adhar-kit/modules/maven-plugin"
 | Artifact | `com.adhar.kit:adhar-kit-maven-plugin` (packaging `maven-plugin`), goal prefix `adhar` |
 | Goals | `openapi`, `openapi-lint`, `openapi-diff`, `catalog`, `validate`, `deps`, `bom`, `cve`, `version`, `release`, `generate`, `scaffold`, `adr` |
 | Default phases | `validate`, `generate-sources`, `verify`, `deploy`; `scaffold`, `adr` and `catalog` have none |
-| Requirements | Maven 3.9.9+ (the plugin API it is built against) on JDK 25+; every goal needs a project (`pom.xml`); `version`, `release` and `openapi-diff -Dadhar.openapi.diff.against` need a git work tree |
+| Requirements | Maven 3.9.9+ on JDK 25+. Every goal needs a project (`pom.xml`). `version`, `release` and `openapi-diff -Dadhar.openapi.diff.against` need a git checkout |
 | Dependencies | openapi-generator, openapi-diff, JGit, semver4j, JavaPoet, Jackson, `adhar-kit-commons` |
 | Network | `cve` (Sonatype OSS Index), `openapi-diff` with a `baseline` artifact, `version -Dversion.push=true` |
 
-## How it works
+## Use it
 
-Each goal is a Mojo with a default lifecycle phase. List a goal in `<executions>` and it runs in that phase; run the rest from the command line.
+A **goal** is one task the plugin can do, such as `openapi` or `cve`. A **phase** is a step of the Maven build, such as `validate` or `verify`. Listing a goal in `<executions>` makes it run during its phase on every build.
 
-```diagram
-nkc-maven-plugin-phases
-```
-
-- **Spec-first API goals** — `openapi-lint`, `openapi`, `openapi-diff`, `catalog`. They find one spec per major version at `api/v<major>/openapi.yaml`. `adhar-kit-parent` binds `openapi-lint` (validate) and `openapi` (generate-sources) in its `pluginManagement`, so a service with that parent only declares the plugin.
-- **Reporters** — `validate`, `deps`, `bom`, `cve`. They read sources or the dependency tree and write a report under `target/`. They fail the build only when their `fail` flag is on (default `false`).
-- **Git-aware mutators** — `version`, `release`. They rewrite `pom.xml` and create tags.
-- **Generators** — `generate`, `scaffold`, `adr`. `generate` and `scaffold` write under `target/` by default; `adr` writes to `docs/adr` in your tree.
-
-## Add it
+Add this to your `pom.xml`. It generates code from your API files, checks code rules, and fails the build on serious security problems:
 
 ```xml
 <build>
@@ -43,20 +36,20 @@ nkc-maven-plugin-phases
       <artifactId>adhar-kit-maven-plugin</artifactId>
       <version>0.1.0</version>
       <configuration>
-        <basePackage>com.example.orders</basePackage>
+        <basePackage>com.example.orders</basePackage>   <!-- generated code goes under this package -->
       </configuration>
       <executions>
         <execution>
           <id>adhar-openapi</id>
           <goals>
-            <goal>openapi-lint</goal>
-            <goal>openapi</goal>
+            <goal>openapi-lint</goal>   <!-- check api/v*/openapi.yaml -->
+            <goal>openapi</goal>        <!-- generate Java from it -->
           </goals>
         </execution>
         <execution>
           <id>adhar-standards</id>
           <goals>
-            <goal>validate</goal>
+            <goal>validate</goal>       <!-- package layout, naming, layering -->
           </goals>
           <configuration>
             <failOnError>true</failOnError>
@@ -65,7 +58,7 @@ nkc-maven-plugin-phases
         <execution>
           <id>adhar-cve</id>
           <goals>
-            <goal>cve</goal>
+            <goal>cve</goal>            <!-- known security holes in dependencies -->
           </goals>
           <configuration>
             <failOnError>true</failOnError>
@@ -77,9 +70,11 @@ nkc-maven-plugin-phases
 </build>
 ```
 
-If your project's parent is `adhar-kit-parent`, drop the `adhar-openapi` execution: the parent already binds it.
+If your project's parent is `adhar-kit-parent`, leave out the `adhar-openapi` execution. The parent already adds it.
 
-To use the short `adhar:` prefix outside a project that declares the plugin, register the group in `~/.m2/settings.xml`:
+> **Check:** after `mvn verify`, the generated code is in `target/generated-sources/openapi` and the code-rules report is `target/adhar-validation-report.txt`.
+
+To run a goal by hand, use `mvn adhar:<goal>`. To use the short `adhar:` prefix in a project that does not declare the plugin, add the group to `~/.m2/settings.xml`:
 
 ```xml
 <settings>
@@ -89,19 +84,36 @@ To use the short `adhar:` prefix outside a project that declares the plugin, reg
 </settings>
 ```
 
-## Use it
+## How it works
+
+Each goal has a default phase. List it in `<executions>` and it runs in that phase. Run the others from the command line. Any setting can go in `<configuration>` in the POM, or on the command line as `-D<user property>` for a one-off run.
+
+```diagram
+nkc-maven-plugin-phases
+```
+
+- **API goals:** `openapi-lint`, `openapi`, `openapi-diff`, `catalog`. They look for one spec per major version at `api/v<major>/openapi.yaml`. `adhar-kit-parent` already binds `openapi-lint` (validate) and `openapi` (generate-sources), so a service with that parent only declares the plugin.
+- **Reports:** `validate`, `deps`, `bom`, `cve`. They read sources or the dependency tree and write a report under `target/`. They fail the build only when their `fail` flag is on (default `false`).
+- **Git goals:** `version`, `release`. They change `pom.xml` and create tags.
+- **Generators:** `generate`, `scaffold`, `adr`. `generate` and `scaffold` write under `target/` by default. `adr` writes to `docs/adr` in your source tree.
+
+## Goals
 
 ### `adhar:openapi` — generate code from specs
 
-Each `api/v<major>/openapi.yaml` generates into `<basePackage>.api.v<major>` (models in `.model`) and becomes a compile source root. Server specs are also copied into the artifact as `api/v<major>/openapi.yaml`, where `adhar-kit-commons` serves them at `GET /api/v<major>/openapi.yaml`. Generation is skipped when the spec bytes, presets, packages, options and plugin version are unchanged.
+- Each `api/v<major>/openapi.yaml` becomes Java code in `<basePackage>.api.v<major>` (models in `.model`), compiled with your sources.
+- Server specs are also packed into the jar as `api/v<major>/openapi.yaml`. `adhar-kit-commons` serves them at `GET /api/v<major>/openapi.yaml`.
+- Generation is skipped when nothing changed: same spec bytes, presets, packages, options and plugin version.
 
-| Preset | Generates | Linted and shipped |
+A **preset** picks what kind of code is generated:
+
+| Preset | Generates | Checked and shipped |
 |---|---|---|
-| `spring` (default) | Spring MVC interfaces for Spring Boot 4 (Jackson 3, JSpecify, Bean Validation); `skipDefaultInterface`, so a missing operation is a compile error | Yes |
+| `spring` (default) | Spring MVC interfaces for Spring Boot 4 (Jackson 3, JSpecify, Bean Validation). Uses `skipDefaultInterface`, so a missing operation is a compile error | Yes |
 | `jaxrs` | `jakarta.ws.rs` interfaces for Quarkus REST | Yes |
-| `spring-client` | Spring `@HttpExchange` clients for another service's API, into `<basePackage>.client.v<major>` | No |
+| `spring-client` | Spring `@HttpExchange` clients for another service's API, in `<basePackage>.client.v<major>` | No |
 
-Add other services' specs with `<specs>`:
+To generate a client for another service's API, add its spec with `<specs>`:
 
 ```xml
 <configuration>
@@ -115,23 +127,25 @@ Add other services' specs with `<specs>`:
 </configuration>
 ```
 
-A `<spec>` takes `file` (required), `preset`, `packageName` and `major` (defaults to the `v<major>` directory, else the major of `info.version`). Two specs that generate into one package, or two server specs for the same major, fail the build.
+A `<spec>` takes `file` (required), `preset`, `packageName` and `major`. `major` defaults to the `v<major>` folder name, else the major of `info.version`. The build fails if two specs generate into one package, or two server specs share a major.
 
-### `adhar:openapi-lint` — check the API contract
+### `adhar:openapi-lint` — check the API rules
 
-Every rule below is an error unless marked as a warning:
+Every rule is an error unless marked as a warning:
 
-| Rule | Requirement |
+| Rule | What it needs |
 |---|---|
 | `openapi-version` | `openapi: 3.0.x` (Swagger 2.0 and 3.1 are rejected) |
-| `info-version` | A quoted semantic version whose major matches the `v<major>` directory |
+| `info-version` | A quoted version number (like `"1.2.0"`) whose major matches the `v<major>` folder |
 | `servers` | Host only; no base path |
 | `path-prefix` | Every path starts with `/api/v<major>` |
 | `operation-id` | Every operation has a unique `operationId` |
-| `operation-tags` | Every operation has a tag (the first names the generated `<Tag>Api`) |
-| `responses`, `problem-json` | Every operation declares responses; every 4xx, 5xx and `default` response uses `application/problem+json` |
-| `external-ref`, `unresolved-ref` | No `$ref` outside the document; every `$ref` resolves |
+| `operation-tags` | Every operation has a tag (the first one names the generated `<Tag>Api`) |
+| `responses`, `problem-json` | Every operation lists its responses. Every 4xx, 5xx and `default` response uses `application/problem+json` |
+| `external-ref`, `unresolved-ref` | No `$ref` outside the file; every `$ref` points to something real |
 | `inline-schema` (warning) | Request and response bodies use named schemas |
+
+To treat warnings as errors, set `<failOnWarnings>true</failOnWarnings>`, or for one run:
 
 ```bash
 mvn adhar:openapi-lint -Dadhar.openapi.lint.failOnWarnings=true
@@ -139,39 +153,46 @@ mvn adhar:openapi-lint -Dadhar.openapi.lint.failOnWarnings=true
 
 ### `adhar:openapi-diff` — block breaking changes
 
-Compares each server spec with a baseline and fails on a change that breaks clients of that major (a removed operation, a new required request field, a changed type). A breaking change belongs in a new `api/v<major+1>/openapi.yaml`. Every change is written to `target/openapi-diff.md`. With no baseline set, the goal logs and does nothing.
+This goal compares each server spec with an older copy (the **baseline**). It fails on a change that would break existing callers of that major version: a removed operation, a new required request field, a changed type. Put a breaking change in a new `api/v<major+1>/openapi.yaml` instead.
+
+- Every change is listed in `target/openapi-diff.md`.
+- With no baseline set, the goal logs a message and does nothing.
+
+Set the baseline in `<configuration>` (`against` or `baseline`), or on the command line:
 
 ```bash
-mvn adhar:openapi-diff -Dadhar.openapi.diff.against=origin/main                    # git revision
-mvn adhar:openapi-diff -Dadhar.openapi.diff.baseline=1.4.0                         # released version of this project
+mvn adhar:openapi-diff -Dadhar.openapi.diff.against=origin/main                    # a git branch, tag or commit
+mvn adhar:openapi-diff -Dadhar.openapi.diff.baseline=1.4.0                         # a released version of this project
 mvn adhar:openapi-diff -Dadhar.openapi.diff.baseline=com.example:orders:1.4.0      # any artifact
 ```
 
 In a shallow CI clone, fetch the revision first (`git fetch origin main`).
 
-### `adhar:catalog` — declare APIs in `catalog-info.yaml`
+### `adhar:catalog` — list your APIs in `catalog-info.yaml`
 
-Writes one `kind: API` entity per server spec (annotated `adhar.io/generated-by: adhar-kit-maven-plugin`) and the Component's `spec.providesApis`. Other lines and documents are left as written. Run it when you add or remove a major; use `check` in CI to fail when the catalog lags behind the specs.
+`catalog-info.yaml` describes your service for the developer portal. This goal writes one `kind: API` entry per server spec (marked `adhar.io/generated-by: adhar-kit-maven-plugin`) and fills the Component's `spec.providesApis`. Everything else in the file is left as you wrote it.
+
+Run it when you add or remove a major version. In CI, use `check` to fail when the file is out of date:
 
 ```bash
 mvn adhar:catalog
 mvn adhar:catalog -Dadhar.catalog.check=true
 ```
 
-### `adhar:validate` — code standards and layering
+### `adhar:validate` — code rules and layering
 
-| Check | Flag | Finding |
+| Check | Flag | Result |
 |---|---|---|
-| Packages `controller`, `service`, `repository`, `model`, `dto`, `config` all exist somewhere under the source root | `validatePackageStructure` | Error per missing package |
+| Packages `controller`, `service`, `repository`, `model`, `dto`, `config` all exist somewhere under the source folder | `validatePackageStructure` | Error per missing package |
 | Files under `controller`/`service`/`repository` have `Controller`/`Service`/`Repository` in their name | `validateNaming` | Error |
-| Controllers carry `@RestController`/`@Controller`; classes under `service/impl` carry `@Service` | `validateAnnotations` | Error |
-| Repositories carry `@Repository` or extend `JpaRepository`/`CrudRepository` | `validateAnnotations` | Warning |
+| Controllers have `@RestController`/`@Controller`; classes under `service/impl` have `@Service` | `validateAnnotations` | Error |
+| Repositories have `@Repository` or extend `JpaRepository`/`CrudRepository` | `validateAnnotations` | Warning |
 | Public types have Javadoc | `validateDocumentation` | Warning |
 | Controllers contain `@ExceptionHandler`/`@ControllerAdvice` | `validateExceptions` | Warning |
 | Services have a logger; no `System.out.println` | `validateLogging` | Warning |
-| Imports flow `controller → service → repository`, never backwards | `validateArchitecture` | Error |
+| Imports go `controller → service → repository`, never backwards | `validateArchitecture` | Error |
 
-Only errors fail the build (with `failOnError`). The layering check is a text scan of `package` and `import` lines: a package's layer is its first segment equal to `controller`, `service` or `repository`; packages without one (`dto`, `model`, `config`, …) are exempt.
+Only errors fail the build, and only with `failOnError`. The layering check reads the text of `package` and `import` lines. A package's layer is its first segment named `controller`, `service` or `repository`. Packages without one (`dto`, `model`, `config`, …) are not checked.
 
 ```bash
 mvn adhar:validate -Dvalidate.fail=true -Dvalidate.packageStructure=false
@@ -179,11 +200,13 @@ mvn adhar:validate -Dvalidate.fail=true -Dvalidate.packageStructure=false
 
 ### `adhar:deps`, `adhar:bom`, `adhar:cve` — dependency reports
 
+A **BOM** (bill of materials) is a list of agreed dependency versions. A **CVE** is a publicly known security hole; its **CVSS** score (0–10) says how serious it is.
+
 | Goal | Reports | Fails on (with `fail=true`) |
 |---|---|---|
-| `deps` | Duplicate declarations, versions that diverge from `<dependencyManagement>`, unmanaged hard-coded versions. Reads the model only; no resolution, no network | Duplicates and convergence conflicts (unmanaged versions are informational) |
-| `bom` | Resolved versions that differ from the managed (BOM) version | Any misalignment |
-| `cve` | Resolved dependencies with a CVSS score at or above `cve.threshold`, from Sonatype OSS Index | Any violation |
+| `deps` | Dependencies declared twice, versions that differ from `<dependencyManagement>`, hard-coded versions. Reads the POM only; no download, no network | Duplicates and version conflicts (hard-coded versions are only reported) |
+| `bom` | Resolved versions that differ from the BOM version | Any mismatch |
+| `cve` | Dependencies with a CVSS score at or above `cve.threshold`, from Sonatype OSS Index | Any match |
 
 `bom` and `cve` resolve the full test-scope dependency tree.
 
@@ -195,16 +218,29 @@ mvn adhar:cve -Dcve.threshold=8.0 -Dcve.fail=true
 
 ### `adhar:version` — next version from commits
 
-`version.type=auto` classifies commits by their full message: `BREAKING CHANGE` / `BREAKING-CHANGE` anywhere → major; `feat:` or `feat(scope):` at the start → minor; `fix:` at the start → patch. The highest wins; no match keeps the current version. `-SNAPSHOT` is dropped from the result.
+**Conventional Commits** are commit messages that start with a type, like `feat: add search` or `fix: null check`. With `version.type=auto`, the goal reads each full commit message:
+
+- `BREAKING CHANGE` / `BREAKING-CHANGE` anywhere → major bump.
+- `feat:` or `feat(scope):` at the start → minor bump.
+- `fix:` at the start → patch bump.
+
+The biggest bump wins. No match keeps the current version. `-SNAPSHOT` is removed from the result.
 
 ```bash
-mvn adhar:version -Dversion.type=minor -Dversion.updatePom=false   # log the next version only
+mvn adhar:version -Dversion.type=minor -Dversion.updatePom=false   # only print the next version
 mvn adhar:version -Dversion.type=minor -Dversion.tag=true -Dversion.push=true
 ```
 
-### `adhar:release` — cut a release
+### `adhar:release` — make a release
 
-In order: check the branch (`release.branch`, `main`, `master` or `develop`), check the tree is clean, run `mvn test -q`. With `dryRun` it stops there. Otherwise it sets the version in `pom.xml`, runs `mvn test` again (unless `skipTests`), writes `CHANGELOG.md` and `RELEASE_NOTES.md`, creates the annotated tag `v<version>`, and runs `mvn deploy -DskipTests` if `deploy` is set. `release.type=auto` removes `-SNAPSHOT`; `major`/`minor`/`patch` bump.
+The steps, in order:
+
+1. Check the branch (`release.branch`, `main`, `master` or `develop`) and that there are no uncommitted changes.
+2. Run `mvn test -q`. With `dryRun`, it stops here.
+3. Set the version in `pom.xml`. `release.type=auto` removes `-SNAPSHOT`; `major`/`minor`/`patch` bump it.
+4. Run `mvn test` again (unless `skipTests`).
+5. Write `CHANGELOG.md` and `RELEASE_NOTES.md`, and create the annotated tag `v<version>`.
+6. Run `mvn deploy -DskipTests` if `deploy` is set.
 
 ```bash
 mvn adhar:release -Drelease.type=minor -Drelease.dryRun=true
@@ -212,6 +248,8 @@ mvn adhar:release -Drelease.type=minor -Drelease.deploy=true
 ```
 
 ### `adhar:generate`, `adhar:scaffold`, `adhar:adr` — generators
+
+An **ADR** (architecture decision record) is a short note explaining one design decision.
 
 ```bash
 # Entity, repository, service, controller and DTO (plus an integration test) for User
@@ -224,11 +262,11 @@ mvn adhar:scaffold -Dscaffold.name=BillingService -Dscaffold.package=com.acme.bi
 mvn adhar:adr -Dadr.title="Adopt Dapr for pub/sub" -Dadr.status=Accepted
 ```
 
-`generate` adds its output directory to the compile source roots (and the test directory to the test roots when it writes tests), so binding it to `generate-sources` compiles the result in the same build. Generated repositories extend `JpaRepository` and `JpaSpecificationExecutor`; entities use `AuditingEntityListener`.
+`generate` adds its output folder to the compile sources (and its test folder to the test sources when it writes tests). So binding it to `generate-sources` compiles the result in the same build. Generated repositories extend `JpaRepository` and `JpaSpecificationExecutor`. Entities use `AuditingEntityListener`.
 
 ## Configuration
 
-Set a parameter in `<configuration>` by name, or on the command line with `-D<user property>`.
+Set a parameter in `<configuration>` by its name, or for one run on the command line with `-D<user property>`.
 
 ### OpenAPI goals (shared by `openapi`, `openapi-lint`, `openapi-diff`, `catalog`)
 
@@ -366,17 +404,17 @@ Set a parameter in `<configuration>` by name, or on the command line with `-D<us
 
 ## Limits
 
-- **`version.type=auto` reads the whole history.** The walk does not stop at the last tag, so every reachable commit is classified: once any `feat:` exists, `auto` always proposes at least a minor bump. Pass an explicit `-Dversion.type=major|minor|patch` in CI and use `auto` only as a hint.
-- **Commit patterns are anchored to the start of the full message.** A `feat:` that is not the first text of the subject is ignored; `feat():` (empty scope) does not match.
-- **`version` rewrites the first `<version>` element.** In a module whose `<parent>` comes first, that is the parent's version. The POM is reserialised, so formatting can change. Run with `-Dversion.updatePom=false` first and review the diff.
-- **`release` neither commits nor pushes.** It edits `pom.xml`, `CHANGELOG.md` and `RELEASE_NOTES.md` in the work tree and tags `HEAD`, so the tag points at the commit before those edits. Commit, move the tag (`git tag -f -a v<version>`), and push yourself. The tag prefix is always `v`.
-- **`release` runs Maven as a subprocess** (`mvn test -q` as a precondition, even with `dryRun` or `skipTests`; `mvn deploy` with `deploy`). `mvn` must be on `PATH`, and each subprocess is killed after 10 minutes.
-- **The changelog range uses the last tag by name, not by version.** With `v1.9.0` and `v1.10.0`, it may start from the wrong tag. Check the generated entry.
-- **`cve` passes when OSS Index is unreachable.** It logs `OSS Index unreachable, skipping CVE check` and returns success. Cached responses never expire: delete `cacheDir` to pick up newly published CVEs. To make the scan mandatory, check `target/adhar-cve-report.txt` in a separate CI step.
-- **`validate` fails on a module without sources.** With `validatePackageStructure` on, a POM-packaging aggregator has no `src/main/java` and the goal errors. Bind it only in modules with sources.
-- **`validate` counts are approximate.** The logged error and warning totals can exceed the distinct findings; architecture violations appear in the log but not in the report file. Read both.
-- **Only the OpenAPI goals are marked thread-safe.** Maven warns about the others in a parallel build (`-T`).
-- **`release.sign` and `release.createRelease` do not sign or publish.** Configure `maven-gpg-plugin` and use `gh release create` instead.
+- **`version.type=auto` reads the whole history.** It does not stop at the last tag, so every commit counts. Once any `feat:` commit exists, `auto` always proposes at least a minor bump. In CI, pass `-Dversion.type=major|minor|patch` and use `auto` only as a hint.
+- **Commit types must be at the very start of the message.** A `feat:` anywhere else is ignored. `feat():` (empty scope) does not match.
+- **`version` changes the first `<version>` element.** In a module whose `<parent>` comes first, that is the parent's version. The POM is rewritten, so formatting can change. Run with `-Dversion.updatePom=false` first and review the change.
+- **`release` does not commit or push.** It edits `pom.xml`, `CHANGELOG.md` and `RELEASE_NOTES.md` and tags `HEAD`, so the tag points at the commit *before* those edits. Commit, move the tag (`git tag -f -a v<version>`), and push yourself. The tag prefix is always `v`.
+- **`release` starts Maven again inside the build.** It runs `mvn test -q` as a first check, even with `dryRun` or `skipTests`, and `mvn deploy` with `deploy`. `mvn` must be on `PATH`. Each run is stopped after 10 minutes.
+- **The changelog starts from the last tag by name, not by version.** With `v1.9.0` and `v1.10.0`, it may pick the wrong tag. Check the new entry.
+- **`cve` passes when OSS Index cannot be reached.** It logs `OSS Index unreachable, skipping CVE check` and succeeds. Saved responses never expire: delete `cacheDir` to see newly published CVEs. To make the scan required, check `target/adhar-cve-report.txt` in a separate CI step.
+- **`validate` fails in a module without sources.** With `validatePackageStructure` on, a parent (POM-packaging) module has no `src/main/java`, so the goal errors. Bind it only in modules with sources.
+- **`validate` totals are rough.** The logged error and warning counts can be higher than the real number of findings. Layering problems appear in the log but not in the report file. Read both.
+- **Only the OpenAPI goals are marked safe for parallel builds.** Maven warns about the others with `-T`.
+- **`release.sign` and `release.createRelease` do not sign or publish.** They only log instructions. Configure `maven-gpg-plugin` and use `gh release create` instead.
 
 ## Next steps
 

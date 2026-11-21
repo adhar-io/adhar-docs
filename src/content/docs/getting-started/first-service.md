@@ -7,31 +7,31 @@ path: "/docs/getting-started/first-service"
 
 # Your First Service
 
-This page puts an application on your platform and follows it the whole way: from a *golden-path template* (a supported starting point for a service), through a Git repository, a signed image build and a GitOps sync, to a URL in `dev`, and then on to `test` and `prod`. It is for developers shipping their first service on Adhar.
+This page puts your first application on the platform and follows it all the way. You start from a template, the platform builds and signs it, and it goes live in `dev`. Then you move the same build to `test` and `prod`.
 
 ```diagram
 nst-first-service
 ```
 
-**You never hand-edit a running workload.** Each command on this page *declares* what you want, and the platform builds and reconciles the rest. To change what is running, you change what is committed.
+**You never change a running app by hand.** You describe what you want in a file, and the platform makes it happen. To change what runs, you change what is committed.
 
 ## At a glance
 
 | | |
 |---|---|
-| **Command** | `adhar application deploy <name> --template <id>` |
-| **What it creates** | A Gitea repository `adhar/<name>` and an `Application` (`platform.adhar.io`) in `adhar-system` |
-| **What builds it** | The `app-ci` Tekton pipeline, on every push to `main` |
-| **What deploys it** | Kargo promotes each signed image; ArgoCD syncs it, with self-heal on |
-| **Where it lands** | `https://<name>.dev.<host>` first; `test` follows automatically; `prod` takes a Release |
+| **Start with** | `adhar application deploy <name> --template <id>` |
+| **What it creates** | A Git repository `adhar/<name>` in Gitea, and an `Application` object in `adhar-system` |
+| **What builds it** | The `app-ci` pipeline, on every push to `main` |
+| **What deploys it** | Kargo moves each signed image forward; Argo CD keeps the cluster matching Git |
+| **Where it lands** | `https://<name>.dev.<host>` first. `test` follows by itself. `prod` needs a `Release` |
 | **Watch it with** | `adhar application status <name> --detailed` |
 
 ## Prerequisites
 
-- A running platform. The commands assume the local platform from [Quick Start](/docs/getting-started/quick-start); on a cloud platform only the host name changes (`<name>.dev.<your-domain>`, no port).
-- `kubectl` on your `PATH`, for the checks. `git`, to change the service.
+- A running platform. The commands assume the local one from [Quick Start](/docs/getting-started/quick-start). On a cloud platform only the address changes (`<name>.dev.<your-domain>`, no port).
+- `kubectl` for the checks, and `git` to change the service.
 
-The local profile includes everything this page uses: Tekton and the supply chain, Harbor, Kargo, Argo Rollouts, cert-manager and CloudNativePG.
+The local profile has everything this page uses: the build pipeline, Harbor, Kargo, Argo Rollouts, cert-manager and CloudNativePG.
 
 **Check:** the delivery packages are healthy.
 
@@ -41,25 +41,25 @@ adhar stack status kargo                          # Synced, Healthy
 adhar stack status argo-rollout                   # Synced, Healthy
 ```
 
-## How an application is modelled
+## What an application is
 
-Your application is an **`Application`** in `platform.adhar.io/v1alpha1`: the platform's own application API, a namespaced Crossplane composite resource. It belongs to a **project**, and the project owns the environments and the promotion chain. The default project, `adhar`, has `dev`, `test` and `prod`, each a namespace of the same name. From that one object, the platform composes everything needed to deliver the application to each environment:
+Your application is one small Kubernetes object, an **`Application`** (`platform.adhar.io/v1alpha1`). It says two things: where your code is, and which **project** it belongs to. A project owns a list of environments and the order a build moves through them. The default project, `adhar`, has `dev`, `test` and `prod`. Each is a namespace (a folder in the cluster) with the same name.
+
+From that one object, the platform sets up everything needed to run your app in each environment:
 
 ```diagram
 nst-app-environments
 ```
 
-You declare *intent*: a repository and a project. The platform owns the machinery.
-
-> **Note:** ArgoCD also has a kind called `Application`. On the command line, refer to the platform's one by its full name, `applications.platform.adhar.io`. The old kind name `CompositeApplication` is rejected, not aliased.
+> **Note:** Argo CD also has a kind called `Application`. In commands, call the platform's one by its full name, `applications.platform.adhar.io`. The old name `CompositeApplication` is rejected.
 
 ## Step 1 — Pick a template
 
-Templates are the platform's golden paths. They live in the `adhar/adhar-templates` repository in the in-cluster Gitea, mirrored from upstream. The Adhar Console's create wizard offers the same collection, so a service scaffolded from the CLI and one scaffolded from the portal are the same service.
+A template (a *golden path*) is a ready-made starting point for a new service. Templates live in the `adhar/adhar-templates` repository in Gitea. The Adhar Console's create wizard offers the same ones, so a service made from the CLI and one made from the Console are the same.
 
 ```bash
 adhar application templates                    # list every template
-adhar application templates go-web-service     # show one template's parameters
+adhar application templates go-web-service     # show what one template accepts
 ```
 
 The collection includes:
@@ -72,23 +72,25 @@ The collection includes:
 | Batch | `springboot-batch-service`, `springboot-batch-partitioned` |
 | AI | `agent-service` |
 
-The collection changes between releases. Treat the output of `adhar application templates` as the truth for your platform.
+The list changes between releases. Trust `adhar application templates` on your own platform.
 
-**Check:** the second command prints the parameters the template accepts. These are the values `--param key=value` takes.
+**Check:** the second command prints the template's parameters. These are the values `--param key=value` takes.
 
-## Step 2 — Deploy it
+## Step 2 — Create the service
+
+Creating a service from a template makes a new Git repository, so it is a command, not a file. Run it once:
 
 ```bash
 adhar application deploy hello --template go-web-service
 ```
 
-The CLI does three things, and reports each one:
+The CLI does three things and reports each one:
 
-1. **Scaffold.** It renders the template with your values and commits the result to a **new Gitea repository, `adhar/hello`**, as one commit named `scaffold hello from go-web-service` on `main`. The repository holds the source and `deploy/base` plus `deploy/envs/{dev,test,prod}` overlays.
-2. **Declare.** It creates an `Application` named `hello` in `adhar-system`, pointing at that repository.
-3. **Reconcile.** Crossplane composes the Kargo Warehouse and the ArgoCD Applications shown above.
+1. **Scaffold.** It fills in the template and commits the result to a **new repository, `adhar/hello`**, as one commit on `main` named `scaffold hello from go-web-service`. The repository holds the source code and the deploy files: `deploy/base`, plus one folder per environment in `deploy/envs/{dev,test,prod}`.
+2. **Declare.** It creates an `Application` named `hello` in `adhar-system` that points at that repository.
+3. **Set up.** Crossplane creates the Kargo and Argo CD objects shown above.
 
-The resulting resource:
+This is the `Application` it creates. Once your repository exists, this object is all the platform needs:
 
 ```yaml
 apiVersion: platform.adhar.io/v1alpha1
@@ -103,116 +105,118 @@ metadata:
     adhar.io/scaffolded: "true"
 spec:
   parameters:
-    project: adhar                          # --project; the default
+    project: adhar                          # the project: environments dev → test → prod
     displayName: hello
     source:
-      repoURL: <platform Gitea URL>/adhar/hello.git   # the repo just scaffolded
-      path: deploy                                     # overlays live in deploy/envs/<environment>
-      targetRevision: main
+      repoURL: <platform Gitea URL>/adhar/hello.git   # the new repository
+      path: deploy                                     # the deploy files; one folder per environment in deploy/envs/
+      targetRevision: main                             # the branch to follow
 ```
 
-Flags that matter with `--template`:
+Useful flags with `--template`:
 
-| Flag | Effect |
+| Flag | What it does |
 |---|---|
-| `--param key=value` | Set a template parameter. Repeatable |
-| `--project <name>` | Put the application in another project. Default `adhar`. The project must exist |
-| `--env <name>` | The environment the scaffolded hostname is published in. Default `dev` |
-| `--path <dir>` | Leave it off. The template declares where its manifests live, and a path with no `envs/` directory is refused |
-| `--wait` | Wait until the application reports healthy. `--timeout` defaults to `10m` |
+| `--param key=value` | Set a template parameter. Repeat it for more |
+| `--project <name>` | Put the app in another project. Default `adhar`. The project must exist |
+| `--env <name>` | The environment whose address the template writes in. Default `dev` |
+| `--path <dir>` | Leave it off. The template knows where its files are, and a path with no `envs/` folder is refused |
+| `--wait` | Wait until the app is healthy. `--timeout` defaults to `10m` |
 
-`--namespace`, `--dest-namespace`, `--dest-server` and `--version` do not apply to a template deploy. The project's environments decide where the application runs, and the scaffold always tracks `main`. The CLI warns if you pass them.
+`--namespace`, `--dest-namespace`, `--dest-server` and `--version` do nothing with a template. The project decides where the app runs, and the app always follows `main`. The CLI warns you if you pass them.
 
-> **Note:** The repository must be new or empty. Scaffolding never overwrites a non-empty repository: delete it, or choose another name.
+> **Note:** The repository must be new or empty. The CLI never overwrites a repository that has files. Delete it, or pick another name.
 
-**Check:** the Application exists, and so do its three ArgoCD Applications.
+**Check:** the `Application` exists, and so do its three Argo CD Applications.
 
 ```bash
 kubectl get applications.platform.adhar.io hello -n adhar-system
 kubectl get applications.argoproj.io -n adhar-system | grep hello    # adhar-hello-dev, -test, -prod
 ```
 
-## Step 3 — Watch it build and land in dev
+## Step 3 — Watch it build and go live in dev
 
-The scaffold commit is a push, so the paved-road CI starts by itself. `app-ci` is a Tekton pipeline that runs on every push to the `main` branch of an application repository:
+The first commit counts as a push, so the build starts by itself. `app-ci` is a Tekton pipeline (a list of build steps) that runs on every push to `main`:
 
 ```diagram
 gd-ci-pipeline
 ```
 
-Two properties make it more than a build script:
+Two things make it safer than a plain build script:
 
-- **Scanning happens before signing**, so only a clean image gets a signature.
-- **Admission enforces the signature.** The Kyverno cluster policy `verify-supply-chain-images` runs in enforce mode: in workload namespaces, a Pod that references a Harbor `library/*` image without a valid Cosign signature is rejected. Two limits: the policy does not check `adhar-system`, and it *fails open* (if Kyverno's webhook is unavailable, the Pod is admitted).
+- **The image is scanned before it is signed**, so only a clean image gets a signature.
+- **Unsigned images are blocked.** The Kyverno policy `verify-supply-chain-images` rejects a Pod in a workload namespace that uses a Harbor `library/*` image without a valid Cosign signature. Two limits: it does not check `adhar-system`, and if Kyverno itself is down, Pods are let through.
 
-When the image reaches Harbor, the Warehouse turns it into *Freight* (Kargo's record of one build). The project's `dev` Stage promotes it: Kargo renders `deploy/envs/dev` with the image digest into the branch `stage/dev`, and ArgoCD syncs that branch into the `dev` namespace. Follow it:
+When the image reaches Harbor, Kargo records it as *Freight* (Kargo's name for one build). The `dev` stage takes it: Kargo writes `deploy/envs/dev` with the exact image into the branch `stage/dev`, and Argo CD syncs that branch into the `dev` namespace. Follow along:
 
 ```bash
 tkn -n adhar-system pipelinerun logs -f --last       # the build, if you have the Tekton CLI
-adhar application status hello --detailed            # sync, health, revision, per-environment status
+adhar application status hello --detailed            # sync, health, version, each environment
 ```
 
-`adhar application status` looks for the Application in `adhar-system` and then `dev` unless you pass `-n`. Add `-o json` for machine-readable output.
+`adhar application status` looks in `adhar-system` and then `dev`, unless you pass `-n`. Add `-o json` for scripts.
 
-**Check:** verify each layer, top to bottom.
+**Check:** each layer, top to bottom.
 
 ```bash
 kubectl -n adhar get freights.kargo.akuity.io                         # one Freight per build
-kubectl get rollout,pods,svc,httproute -n dev                         # the workload itself
+kubectl get rollout,pods,svc,httproute -n dev                         # the running app
 curl -sk -o /dev/null -w 'HTTP %{http_code}\n' https://hello.dev.adhar.localtest.me:8443   # HTTP 200
 ```
 
-The service's address is `<name>.<environment>.<host>`, so each environment has its own URL.
+The address is `<name>.<environment>.<host>`, so each environment has its own URL.
 
 ## Step 4 — Promote to test and prod
 
-Promotion follows the project's chain, **`dev` → `test` → `prod`**, and moves the same signed image digest from stage to stage:
+**Promotion** means moving a build to the next environment. It follows the project's order, **`dev` → `test` → `prod`**, and always moves the same signed image:
 
 ```diagram
 ha-promotion-chain
 ```
 
-**`test` follows by itself.** Once `dev` runs the build Healthy, Kargo verifies it and promotes the same Freight to `test`. Until that first promotion, `test` and `prod` deploy nothing.
+**`test` follows by itself.** Once the build runs Healthy in `dev`, Kargo checks it and moves the same Freight to `test`. Until then, `test` and `prod` run nothing.
 
 ```bash
 kubectl -n adhar get stages.kargo.akuity.io                          # dev, test, prod and their Freight
 curl -sk -o /dev/null -w 'HTTP %{http_code}\n' https://hello.test.adhar.localtest.me:8443  # HTTP 200
 ```
 
-**`prod` is never promoted automatically.** A production change arrives through a **Release**: an object that names one Freight and one environment, and records why. Copy the Freight name (the 40-character hash in the `NAME` column, not its alias) from `kubectl -n adhar get freights.kargo.akuity.io`, then:
+**`prod` never updates by itself.** You send a build to production with a **Release**: a file that names one Freight and one environment, and says why. Copy the Freight name (the 40-character hash in the `NAME` column, not its alias) from `kubectl -n adhar get freights.kargo.akuity.io`, then write:
 
 ```yaml
 # release-hello-prod.yaml
 apiVersion: platform.adhar.io/v1alpha1
 kind: Release
 metadata:
-  name: hello-prod-1                 # a new Release per promotion; Promotions are immutable
-  namespace: adhar-system            # alongside the Project and the Application
+  name: hello-prod-1                 # a new Release for every promotion; old ones cannot change
+  namespace: adhar-system            # next to the Project and the Application
 spec:
   crossplane:
     compositionSelector:
       matchLabels:
         provider: kargo
   parameters:
-    project: adhar                   # the Kargo project namespace the Stages live in
+    project: adhar                   # the Kargo project the stages live in
     application: hello
-    environment: prod
-    freight: <freight-name>
+    environment: prod                # where it goes
+    freight: <freight-name>          # which build
     reason: "first production release of hello"
 ```
+
+Apply it:
 
 ```bash
 kubectl apply -f release-hello-prod.yaml
 ```
 
-**Check:** the Promotion succeeds and `prod` answers.
+**Check:** the promotion succeeded and `prod` answers.
 
 ```bash
 kubectl -n adhar get promotions.kargo.akuity.io -l adhar.io/release=hello-prod-1   # Succeeded
 curl -sk -o /dev/null -w 'HTTP %{http_code}\n' https://hello.prod.adhar.localtest.me:8443  # HTTP 200
 ```
 
-You can watch the same chain in the Kargo UI at `https://kargo.adhar.localtest.me:8443`. [Promote Across Environments](/docs/guides/promote-across-environments) covers per-environment configuration, soak times and rollback.
+You can watch the same steps in the Kargo UI at `https://kargo.adhar.localtest.me:8443`. [Promote Across Environments](/docs/guides/promote-across-environments) covers settings per environment, waiting periods and rollback.
 
 ## Step 5 — Change it
 
@@ -222,63 +226,40 @@ Clone `adhar/hello` from Gitea, edit it, commit and push. Sign in as `gitea_admi
 kubectl -n default get secret adhar-cert -o jsonpath='{.data.ca\.crt}' | base64 -d > adhar-ca.crt
 git config --global http.https://gitea.adhar.localtest.me:8443/.sslCAInfo "$PWD/adhar-ca.crt"
 git clone https://gitea.adhar.localtest.me:8443/adhar/hello.git && cd hello
-# edit main.go, or a manifest under deploy/
+# edit main.go, or a file under deploy/
 git commit -am "Change the greeting" && git push
 ```
 
-The same loop runs again: `app-ci` builds and signs a new image, Kargo promotes it to `dev` and then `test`, and ArgoCD syncs each. `prod` keeps the release you gave it until the next Release.
+The same loop runs again: `app-ci` builds and signs a new image, Kargo moves it to `dev` and then `test`, and Argo CD syncs each. `prod` keeps its build until the next Release.
 
 ```diagram
 gd-sync-states
 ```
 
-Three ArgoCD states are worth recognising:
+Three Argo CD states are worth knowing:
 
-- **`OutOfSync`**: Git and the cluster differ. Expected right after a commit or a promotion.
-- **`Progressing`**: applied, and waiting for pods or images to be ready.
+- **`OutOfSync`**: Git and the cluster differ. Normal right after a commit or a promotion.
+- **`Progressing`**: applied, and waiting for pods or images.
 - **`Healthy` + `Synced`**: done. The URL serves the new version.
 
-**Check:** `kubectl -n adhar get freights.kargo.akuity.io` lists a new Freight, and `https://hello.dev.adhar.localtest.me:8443` serves your change.
+**Check:** `kubectl -n adhar get freights.kargo.akuity.io` lists a new Freight, and `https://hello.dev.adhar.localtest.me:8443` shows your change.
 
-> **Warning:** Do not fix a running app with `kubectl edit`. ArgoCD reconciles with self-heal enabled, so a hand edit to a managed object is reverted. Commit to the repository instead.
+> **Warning:** Do not fix a running app with `kubectl edit`. Argo CD puts managed objects back the way Git says. Commit to the repository instead.
 
 ## Give your app a backing service
 
-### With the template
+Most apps need a database, a cache or file storage. You ask for one with a small file, and the platform creates it.
 
-The web-service templates can provision a database with the service. Pass the parameter when you scaffold:
+### Ask for a database
 
-```bash
-adhar application deploy shop --template go-web-service --param withDatabase=true
-```
-
-The repository then carries `deploy/base/database.yaml`, a CloudNativePG PostgreSQL cluster named `shop-db`. The operator writes its connection details to the Secret `shop-db-app`, and the workload reads the connection string as `DATABASE_URL`. Because it is in Git, every environment gets its own database once a build is promoted there.
-
-**Check:** `kubectl get clusters.postgresql.cnpg.io shop-db -n dev` shows the cluster in a healthy state.
-
-### From the control plane
-
-You can also request infrastructure as Kubernetes resources, governed by normal RBAC and quotas:
-
-```bash
-adhar database create --name orders-db --engine postgresql --version 16 --size 20Gi --namespace dev
-adhar cache create sessions --engine valkey --replicas 2 --namespace dev
-adhar bucket create uploads --size 100Gi --namespace dev
-```
-
-Watch the namespace flags:
-
-- On `adhar database`, `-n` is short for `--name`, not namespace. Spell out `--namespace`; without it the database goes to `default`. `--version` is required.
-- `adhar cache` and `adhar bucket` default to the platform namespace (`adhar-system`), so pass `--namespace` to them too.
-
-The declarative equivalent, which is what you would commit:
+This file asks for a PostgreSQL database in the `dev` namespace:
 
 ```yaml
 apiVersion: platform.adhar.io/v1alpha1
 kind: Database
 metadata:
   name: orders-db
-  namespace: dev
+  namespace: dev                       # the database lives next to your app
 spec:
   crossplane:
     compositionSelector:
@@ -289,24 +270,53 @@ spec:
   parameters:
     engine: postgresql
     engineVersion: "16"
-    storageSize: 20Gi
+    storageSize: 20Gi                  # disk size
 ```
 
-Depending on the `provider` label, the same manifest becomes a managed cloud database or an in-cluster CloudNativePG cluster with scheduled backups. Your application does not change. Locally the connection Secret is `<name>-app`; the cloud database Compositions write `<name>-db` instead. [Control Plane](/docs/core-concepts/control-plane) lists every API you can request and where each puts its credentials.
+Save it as `orders-db.yaml` and apply it with `kubectl apply -f orders-db.yaml`, or commit it to a repository that Argo CD syncs.
 
-**Check:** follow the request down to what it produced.
+The `provider` label decides what you get. The same file becomes a managed cloud database, or a CloudNativePG cluster inside your cluster with scheduled backups. Your app does not change. Locally, the connection details go in the Secret `<name>-app`; the cloud versions write `<name>-db` instead. [Control Plane](/docs/core-concepts/control-plane) lists every kind of service you can ask for (caches, buckets and more) and where each puts its connection details.
+
+**Check:** follow the request down to what it made.
 
 ```bash
 kubectl get databases.platform.adhar.io orders-db -n dev      # the request: READY True
-kubectl get clusters.postgresql.cnpg.io orders-db -n dev      # what it composed locally
+kubectl get clusters.postgresql.cnpg.io orders-db -n dev      # what it created locally
 kubectl get secret orders-db-app -n dev                       # the connection details
 ```
 
-To use the Secret, reference it from your manifests in Git (`envFrom` or `secretKeyRef`) and push.
+To use the Secret, reference it from your deploy files in Git (`envFrom` or `secretKeyRef`) and push.
+
+### Shortcut commands
+
+The CLI can write these requests for you. `adhar cache create` makes a `Database` with a Valkey engine, and `adhar bucket create` makes a `Storage` object:
+
+```bash
+adhar database create --name orders-db --engine postgresql --version 16 --size 20Gi --namespace dev
+adhar cache create sessions --engine valkey --replicas 2 --namespace dev
+adhar bucket create uploads --size 100Gi --namespace dev
+```
+
+Watch the namespace flags:
+
+- On `adhar database`, `-n` means `--name`, not namespace. Write `--namespace` in full; without it the database goes to `default`. `--version` is required.
+- `adhar cache` and `adhar bucket` default to `adhar-system`, so pass `--namespace` to them too.
+
+### With the template
+
+The web-service templates can add a database for you when you create the service:
+
+```bash
+adhar application deploy shop --template go-web-service --param withDatabase=true
+```
+
+The repository then has `deploy/base/database.yaml`, a CloudNativePG PostgreSQL cluster named `shop-db`. Its connection details go in the Secret `shop-db-app`, and the app reads the connection string as `DATABASE_URL`. Because the file is in Git, each environment gets its own database once a build reaches it.
+
+**Check:** `kubectl get clusters.postgresql.cnpg.io shop-db -n dev` shows the cluster as healthy.
 
 ### `adhar application bind`
 
-`bind` is a shortcut for workloads that run as a **Deployment** named after the application, such as one deployed with `--repo`:
+`bind` connects a service to an app that runs as a **Deployment** named after the app, such as one deployed with `--repo`:
 
 ```bash
 adhar application bind my-app orders-db -n dev
@@ -316,23 +326,53 @@ adhar application bind my-app orders-db -n dev
 ds-bind-flow
 ```
 
-It finds the connection Secret (`<service>-app` by default; override with `--secret`), adds it as `envFrom` on the Deployment's first container, and lets the Deployment roll. A second run reports that the app is already bound and changes nothing. `bind` patches the live Deployment only, so Git does not record it. Template services run as Argo Rollouts and declare their Secrets in Git instead.
+It finds the connection Secret (`<service>-app` by default; change it with `--secret`), adds it as `envFrom` on the Deployment's first container, and lets the Deployment restart. Running it again changes nothing. `bind` changes the live Deployment only, so Git does not record it. Template services run as Argo Rollouts and list their Secrets in Git instead.
 
 **Check:** `kubectl get deploy my-app -n dev -o jsonpath='{.spec.template.spec.containers[0].envFrom}'` names the Secret.
 
 ## Other ways in
 
-| You have | Command |
-|---|---|
-| Manifests or a chart already in Git | `adhar application deploy my-app --repo https://github.com/org/repo --path manifests/ --dest-namespace my-team --wait` |
-| An `Application` manifest you wrote yourself | `adhar application deploy my-app --file my-app.yaml` |
-| A repository in the platform's Gitea | Add a `.adhar/app.yaml` (see below) |
+### Kubernetes files you already have
 
-A `--repo` deploy creates the `Application` in the namespace given by `-n` (default `dev`), and a single ArgoCD Application syncs the path you name. The ArgoCD project must allow the destination namespace: the default `--project adhar` admits only `adhar`, `dev`, `test` and `prod`, so for a namespace of your own pass your team's project, or ArgoCD's unrestricted `default`. The CLI checks this before it creates anything.
+If your Kubernetes files are already in Git, write an `Application` that points at them. One Argo CD Application then syncs that folder:
+
+```yaml
+apiVersion: platform.adhar.io/v1alpha1
+kind: Application
+metadata:
+  name: my-app
+  namespace: dev                       # where the Application object lives
+spec:
+  crossplane:
+    compositionSelector:
+      matchLabels:
+        provider: local                # the local platform
+        feature: application           # one ArgoCD Application for one folder
+  parameters:
+    project: adhar                     # must allow the namespace below
+    source:
+      repoURL: https://github.com/org/repo
+      path: manifests                  # the folder with your Kubernetes files
+      targetRevision: main
+    destination:
+      namespace: dev                   # where the app runs
+```
+
+Apply it with `kubectl apply -f my-app.yaml`, or with `adhar application deploy my-app --file my-app.yaml`.
+
+The project must allow the destination namespace. The default `adhar` project allows only `adhar`, `dev`, `test` and `prod`. For a namespace of your own, use your team's project, or Argo CD's unrestricted `default`.
+
+The command shortcut writes the same object, and checks the project first:
+
+```bash
+adhar application deploy my-app --repo https://github.com/org/repo --path manifests/ --dest-namespace my-team --project default --wait
+```
+
+It creates the `Application` in the namespace given by `-n` (default `dev`).
 
 ### Adopting an existing repo
 
-The `adhar-services` ApplicationSet scans the `adhar` organisation in the platform's Gitea and picks up any repository that contains **`.adhar/app.yaml`**. The repository then gets an ArgoCD Application named `<repo>-bootstrap`, synced from its `.adhar` directory with prune and self-heal on. There is no registration step.
+Add a file called **`.adhar/app.yaml`** to any repository in the `adhar` organisation in the platform's Gitea. The `adhar-services` ApplicationSet scans that organisation and picks it up. The repository then gets an Argo CD Application named `<repo>-bootstrap`, synced from its `.adhar` folder, with prune and self-heal on. There is no sign-up step.
 
 ### What `adhar push` does today
 
@@ -342,13 +382,13 @@ The `adhar-services` ApplicationSet scans the `adhar` organisation in the platfo
 adhar push api --git-url https://github.com/paketo-buildpacks/samples --subpath go/mod --wait
 ```
 
-That pipeline creates a Deployment and a Service named `api` in `adhar-system`, running `harbor-core.adhar-system.svc.cluster.local/library/api:latest`. It does **not** build the image. The image appears only once `app-ci` has built and pushed it, so until then the pod cannot pull its image. `--wait` waits for the `new-service` run only, not for a healthy pod.
+That pipeline creates a Deployment and a Service named `api` in `adhar-system`, running `harbor-core.adhar-system.svc.cluster.local/library/api:latest`. It does **not** build the image. The image appears only after `app-ci` has built and pushed it, so until then the pod cannot start. `--wait` waits for the `new-service` run only, not for a healthy pod.
 
 **Check:** `kubectl get deploy,pods -n adhar-system -l app=api`.
 
-## Secrets, observability and previews
+## Secrets, monitoring and previews
 
-**Secrets** never go in Git. Commit an `ExternalSecret`, which is a pointer. At runtime, External Secrets fetches the value from the platform's secrets backend and creates an ordinary Kubernetes Secret:
+**Secrets** never go in Git. Commit an `ExternalSecret` instead. It is a pointer: when the app runs, External Secrets fetches the real value from the platform's secret store and creates a normal Kubernetes Secret.
 
 ```yaml
 apiVersion: external-secrets.io/v1
@@ -361,57 +401,57 @@ spec:
     name: openbao
     kind: SecretStore              # your namespace's own store
   target:
-    name: myapp-config
+    name: myapp-config             # the Secret it creates
   data:
     - secretKey: password
       remoteRef:
-        key: tenants/my-team/myapp/config
+        key: tenants/my-team/myapp/config   # where the value lives in OpenBao
         property: password
 ```
 
-You create the `SecretStore` (here named `openbao`; the name is your choice) once in your namespace. It authenticates to OpenBao as the ServiceAccount `adhar-secrets` through OpenBao's `tenant` role, which can read only `secret/tenants/<your namespace>/`. The platform's `vault` `ClusterSecretStore` serves `adhar-system` only. OpenBao ships with the production profile, so enable it (`adhar stack enable openbao`) before you use this pattern on a laptop. [Manage Secrets End to End](/docs/guides/manage-secrets) has the full setup.
+You create the `SecretStore` (here named `openbao`; you choose the name) once in your namespace. It signs in to OpenBao as the ServiceAccount `adhar-secrets` through OpenBao's `tenant` role, which can read only `secret/tenants/<your namespace>/`. The platform's `vault` `ClusterSecretStore` serves `adhar-system` only. OpenBao is part of the production profile, so turn it on (`adhar stack enable openbao`) before you use this on a laptop. [Manage Secrets End to End](/docs/guides/manage-secrets) has the full setup.
 
-**Observability** needs no wiring for the basics. Prometheus and Grafana are on in both profiles, so cluster metrics for your pods (CPU, memory, restarts) are there as soon as they run. Loki, Tempo and Hubble belong to the production profile; enable them locally with `adhar stack enable`. See [Observability](/docs/operations/observability).
+**Monitoring** works for the basics with no setup. Prometheus and Grafana are on in both profiles, so CPU, memory and restarts for your pods show up as soon as they run. Loki, Tempo and Hubble are in the production profile; turn them on locally with `adhar stack enable`. See [Observability](/docs/operations/observability).
 
-**Preview environments** give every pull request its own deployment:
+**Preview environments** give every pull request its own copy of the app:
 
 1. Add a `preview/kustomization.yaml` overlay to your default branch, once.
 2. Label a pull request `preview`.
 
-ArgoCD's pull-request generator re-checks every 60 seconds and deploys to `https://<repo>-pr-<number>.<host>` in namespace `preview-<repo>-<number>`. Closing or merging the pull request, or removing the label, deletes the deployment. Previews are unauthenticated, so use synthetic data only. The package (`adhar-preview-environments`) is on in the production profile and off locally. See [Preview Environments per Pull Request](/docs/guides/preview-environments).
+Argo CD checks for labelled pull requests every 60 seconds and deploys each to `https://<repo>-pr-<number>.<host>` in namespace `preview-<repo>-<number>`. Closing or merging the pull request, or removing the label, deletes it. Previews have no login, so use fake data only. The package (`adhar-preview-environments`) is on in production and off locally. See [Preview Environments per Pull Request](/docs/guides/preview-environments).
 
 ## Manage a running application
 
 ```bash
-adhar application list -A                 # inventory across all namespaces
+adhar application list -A                 # every app, in every namespace
 adhar application status hello --detailed
 ```
 
-`adhar application scale <name> --replicas <n>` and `adhar application restart <name>` act on a Deployment named after the application in `-n` (default `dev`). For a template service, change the replica count in `deploy/` and push.
+`adhar application scale <name> --replicas <n>` and `adhar application restart <name>` act on a Deployment named after the app in `-n` (default `dev`). For a template service, change the replica count in `deploy/` and push.
 
 ## Troubleshooting
 
-Work down the chain: intent → build → Freight → ArgoCD → workload → route. Fix the first layer that is wrong.
+Work down the chain: `Application` → build → Freight → Argo CD → running app → route. Fix the first layer that is wrong.
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `repository adhar/hello already exists and is not empty` | An earlier run already scaffolded the repository | Delete the repository in Gitea, or choose another name |
-| `--path …: template … renders nothing under …/envs/` | `--path` was passed with a template | Leave `--path` off |
-| `project "…" does not exist in adhar-system` | `--project` names a project that is not there | `kubectl get projects.platform.adhar.io -n adhar-system`, then pass an existing one |
-| `argo CD project "adhar" does not allow namespace …` on a `--repo` deploy | The project does not own the destination namespace | Pass `--project` with your team's project, or `default` |
+| `repository adhar/hello already exists and is not empty` | An earlier run already created the repository | Delete it in Gitea, or pick another name |
+| `--path …: template … renders nothing under …/envs/` | `--path` was used with a template | Leave `--path` off |
+| `project "…" does not exist in adhar-system` | `--project` names a project that is not there | `kubectl get projects.platform.adhar.io -n adhar-system`, then use one that exists |
+| `argo CD project "adhar" does not allow namespace …` on a `--repo` deploy | The project does not allow that namespace | Use your team's project, or `default` |
 | `application not found: hello in adhar-system or dev` | The Application is in another namespace | `adhar application list -A`, then pass the right `-n` |
-| Application exists but nothing is deployed in `dev` | The build has not finished, or a gate failed | Check the `app-ci` run: `tkn -n adhar-system pipelinerun list` |
-| No Freight appears | CI has not published an image yet, or Kargo is not healthy | `adhar stack status kargo`; check Harbor for `library/hello` |
-| `test` or `prod` deploys nothing | Nothing has been promoted there yet | Expected: `test` waits for `dev` to verify a build; `prod` waits for a Release |
-| Release does not reach `prod` | The Freight name is an alias, or `test` has not verified that Freight | `kubectl -n adhar logs job/release-hello-prod-1`; use the 40-character name of a Freight `test` has verified |
-| Stuck `OutOfSync` | The manifest path is wrong, or the repository has no manifests there | Check the repository in Gitea. For `--repo`, re-deploy with the right `--path` |
-| `Progressing` forever, pods `Pending` | The node is out of memory or CPU | `kubectl describe pod -n dev` and `kubectl top nodes`. Give the engine more RAM |
-| `ImagePullBackOff` | The image is missing or not yet built | `kubectl describe pod -n dev`. Check that the build pipeline finished |
-| Pod rejected at admission | The image is unsigned, so Kyverno blocks it | Build through the supply chain so the image gets signed |
-| `Healthy` but the URL returns nothing | No `HTTPRoute`, or a hostname mismatch | `kubectl get httproute -A -o custom-columns=NAME:.metadata.name,HOST:.spec.hostnames[*]` |
-| `git clone` fails with `SSL certificate problem` | Git does not trust the local self-signed certificate | Set `http.<url>.sslCAInfo` to the platform CA, as in Step 5 |
+| Application exists but nothing runs in `dev` | The build has not finished, or a check failed | Look at the `app-ci` run: `tkn -n adhar-system pipelinerun list` |
+| No Freight appears | No image is published yet, or Kargo is not healthy | `adhar stack status kargo`; look in Harbor for `library/hello` |
+| `test` or `prod` runs nothing | Nothing has been promoted there yet | Normal: `test` waits for `dev` to pass a build; `prod` waits for a Release |
+| Release does not reach `prod` | The Freight name is an alias, or `test` has not passed that Freight | `kubectl -n adhar logs job/release-hello-prod-1`; use the 40-character name of a Freight `test` has passed |
+| Stuck `OutOfSync` | The path is wrong, or the repository has no files there | Look at the repository in Gitea. For `--repo`, deploy again with the right `--path` |
+| `Progressing` forever, pods `Pending` | The node is out of memory or CPU | `kubectl describe pod -n dev` and `kubectl top nodes`. Give the engine more memory |
+| `ImagePullBackOff` | The image is missing or not built yet | `kubectl describe pod -n dev`. Check that the build finished |
+| Pod rejected when created | The image is unsigned, so Kyverno blocks it | Build through the pipeline so the image gets signed |
+| `Healthy` but the URL shows nothing | No `HTTPRoute`, or the address does not match | `kubectl get httproute -A -o custom-columns=NAME:.metadata.name,HOST:.spec.hostnames[*]` |
+| `git clone` fails with `SSL certificate problem` | Git does not trust the local certificate | Set `http.<url>.sslCAInfo` to the platform CA, as in Step 5 |
 
-[Troubleshooting](/docs/reference/troubleshooting) has deeper failure signatures.
+[Troubleshooting](/docs/reference/troubleshooting) has more.
 
 ## Clean up
 
@@ -419,13 +459,13 @@ Work down the chain: intent → build → Freight → ArgoCD → workload → ro
 adhar application delete hello            # asks first; --force skips the question
 ```
 
-This deletes the `Application`, and Crossplane and ArgoCD remove what it composed in every environment. It does not delete the Gitea repository `adhar/hello`: delete that in Gitea before you reuse the name.
+This deletes the `Application`. Crossplane and Argo CD then remove everything it created, in every environment. It does not delete the repository `adhar/hello`: delete that in Gitea before you reuse the name.
 
 **Check:** `kubectl get applications.argoproj.io -n adhar-system | grep hello` returns nothing.
 
 ## Next steps
 
 - **[Deploy a Database-Backed Service](/docs/guides/deploy-a-database-backed-service)**: a service and its database, in depth
-- **[Promote Across Environments](/docs/guides/promote-across-environments)**: per-environment configuration, soak times and rollback
-- **[Platform Services](/docs/core-concepts/platform-services)**: everything else your application can reach for
+- **[Promote Across Environments](/docs/guides/promote-across-environments)**: settings per environment, waiting periods and rollback
+- **[Platform Services](/docs/core-concepts/platform-services)**: everything else your app can use
 - **[CLI Reference](/docs/reference/cli)**: every command and flag

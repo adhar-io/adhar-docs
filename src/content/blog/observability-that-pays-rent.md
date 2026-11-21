@@ -141,7 +141,7 @@ Coverage is not the goal. Leading indicators are. A few the platform documentati
 
 | Alert on | Why it leads |
 |---|---|
-| ArgoCD apps `Degraded` or `OutOfSync` for more than 15 minutes | A post-push burst clears in about ten; longer is a real sync failure |
+| Argo CD apps `Degraded` or `OutOfSync` for more than 15 minutes | A burst right after a push is expected and clears by itself; one that lasts this long is a real sync failure |
 | `lastFailedBackup` on any CloudNativePG cluster | Your recovery point is already gone |
 | PVC usage above 80% | A full Loki volume does not degrade; Loki stops |
 | Certificate expiry under 21 days | Wildcard renewal uses DNS-01 and fails quietly |
@@ -149,7 +149,7 @@ Coverage is not the goal. Leading indicators are. A few the platform documentati
 
 ## Scorecards: readiness as a number with a stated basis
 
-The `adhar-scorecards` package grades every service from 0 to 100, mapped to A to F. It reads in-cluster signals: ArgoCD health and sync, probes, resource requests, no `:latest` tags, Kyverno PolicyReport pass rate, HTTPRoute exposure and backup presence. A CronJob refreshes it every 30 minutes.
+The `adhar-scorecards` package grades every service from 0 to 100, mapped to A to F. It reads in-cluster signals: Argo CD health and sync, probes, resource requests, no `:latest` tags, Kyverno PolicyReport pass rate, HTTPRoute exposure and backup presence. A CronJob refreshes it every 30 minutes.
 
 ```bash
 kubectl -n adhar-system create job --from=cronjob/adhar-scorecard-scorer scorecard-now

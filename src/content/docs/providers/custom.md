@@ -7,11 +7,11 @@ path: "/docs/providers/custom"
 
 # Custom / On-Prem
 
-Run Adhar on machines you already own: bare metal, VMs, or another cloud's instances. Adhar installs Kubernetes on them over SSH with kubeadm, then installs the platform. This page is for teams on-prem, air-gapped, or on hardware Adhar has no provider for.
+Run Adhar on machines you already have: bare metal, VMs, or another cloud's instances. Adhar logs in to them over SSH, installs Kubernetes with kubeadm, then installs the platform. Use this when you are on-prem, air-gapped, or on hardware Adhar has no provider for.
 
-**Adhar owns the Kubernetes layer on these hosts and never the hosts themselves.** It builds, joins, drains, upgrades and resets nodes. It never creates, resizes or deletes a machine.
+**Adhar manages the Kubernetes layer on these hosts, never the hosts themselves.** It builds, joins, drains, upgrades and resets nodes. It never creates, resizes or deletes a machine.
 
-> **Status:** `status:in-progress` — the provider is implemented and shares its kubeadm flow with the cloud providers, but has not yet been run end to end on bring-your-own hosts. Treat a first deployment as a bring-up exercise.
+> **Status:** `status:in-progress`. The provider is built and shares its kubeadm steps with the cloud providers, but has not yet been run end to end on your own hosts. Treat a first deployment as a bring-up exercise.
 
 ## At a glance
 
@@ -21,24 +21,24 @@ Run Adhar on machines you already own: bare metal, VMs, or another cloud's insta
 | **Status** | `status:in-progress` |
 | **Model** | kubeadm over SSH on machines you own |
 | **Cluster modes** | `compute` (this page) · `provided` = install onto a cluster that already exists · no `managed` |
-| **Control plane** | Exactly one host; HA control planes are not implemented |
-| **Credentials** | A passphrase-less SSH key; root or passwordless sudo on every host |
+| **Control plane** | Exactly one host; more than one is not supported |
+| **Credentials** | An SSH key with no passphrase; root or passwordless sudo on every host |
 | **Kubernetes** | `v1.37.0` unless pinned with `--kube-version` or `clusterConfig.kubeVersion` |
-| **Edge** | Host-network Gateway: Envoy binds :80/:443 on every host |
+| **Way in** | Host-network Gateway: Envoy listens on :80/:443 on every host |
 | **DNS / TLS** | A `dnsProvider` publishes every host's IP and issues a DNS-01 wildcard; or your own DNS and certificate |
-| **Default StorageClass** | `local-path` (node-local, not replicated) |
+| **Default StorageClass** | `local-path` (node-local, not copied to other nodes) |
 | **Lifecycle** | No autoscaling; `adhar down` runs `kubeadm reset` and leaves your machines |
 | **Best for** | Bare metal, on-prem, air-gapped, or hardware Adhar has no provider for |
 
-## Topology
+## How it works
 
 ```diagram
 npa-custom-topology
 ```
 
-Compared with a cloud, the difference is what is missing: no VPC, no load-balancer API, no block storage, no DNS zone. Creating the cluster is the SSH bootstrap only.
+Compared with a cloud, the difference is what is missing: no VPC, no load-balancer API, no block storage, no DNS zone. Creating the cluster is only the SSH setup.
 
-Nothing can hand the Gateway a load-balancer address, so the platform runs it on the **host network**: Envoy binds ports 80 and 443 on every node, and no Gateway `Service` is created. With a `dnsProvider` set, external-dns publishes the IP of every host (control plane included) as the platform's A records.
+Nothing can give the Gateway a load-balancer address, so the platform runs it on the **host network**: Envoy listens on ports 80 and 443 on every node, and no Gateway `Service` is created. With a `dnsProvider` set, external-dns publishes the IP of every host (control plane included) as the platform's A records.
 
 ```diagram
 pv-custom-ownership
@@ -47,49 +47,73 @@ pv-custom-ownership
 ### Build a cluster, or adopt one
 
 - **`clusterMode: compute`** (the default, and the subject of this page) builds the cluster on your hosts.
-- **`clusterMode: provided`** installs onto a cluster that **already exists**, through your kubeconfig. Adhar creates nothing, and `adhar down` deletes nothing. See [Provided mode](#provided-mode-an-existing-cluster).
-- There is no `managed` mode. Do not set `clusterMode: managed` here: it is not rejected, and builds a kubeadm cluster as `compute` does.
+- **`clusterMode: provided`** installs onto a cluster that **already exists**, through your kubeconfig. Adhar creates nothing, and `adhar down` deletes nothing. See [Use an existing cluster instead](#use-an-existing-cluster-instead).
+- There is no `managed` mode. Don't set `clusterMode: managed` here: it is not rejected, and builds a kubeadm cluster just as `compute` does.
 
-## Prerequisites
+### What Adhar installs on your hosts
+
+| Installs | Detail |
+|---|---|
+| containerd | systemd cgroup driver; `certs.d` host config enabled |
+| kubeadm, kubelet, kubectl | From the pinned `pkgs.k8s.io` minor stream for the target version |
+| Kernel and systemd tuning | `overlay`/`br_netfilter`, IP forwarding, higher inotify and file limits, swap off |
+| DNS resolver fix | `/etc/resolv.conf` pinned to real upstream servers, so image pulls do not depend on the local `systemd-resolved` stub |
+| The cluster | `kubeadm init` with **kube-proxy skipped**, workers joined, kubelet `maxPods` raised to 250 |
+| Cilium | `kubeProxyReplacement`; also the Gateway data path, on the host network at :80/:443 |
+| Storage | The local-path provisioner, with `local-path` as the default StorageClass |
+| The platform | Argo CD, Gitea, the GitOps stack and the package catalogue, as on every provider |
+
+It leaves alone your machines, firewall and iptables rules (also after a reset), load balancers, block storage, DNS zones and certificates.
+
+### What you supply
+
+| Concern | What ships | What you add |
+|---|---|---|
+| **Way in** | Cilium Gateway on the host network, :80/:443 on every node | Optionally your own load balancer in front of the nodes |
+| **Storage** | local-path provisioner (node-local, not copied, cannot grow online) | Longhorn, Rook/Ceph or your SAN's CSI before trusting it with data |
+| **DNS / TLS** | A self-signed certificate | A `dnsProvider`, or your own records and certificate |
+| **Backups** | Velero and CNPG write to object storage | An S3-compatible endpoint they can reach |
+
+## Before you start
 
 ### Hosts
 
-| Requirement | Why |
+| Each host needs | Why |
 |---|---|
-| **Ubuntu 24.04** | The node-prep script is written against it (apt, containerd, `pkgs.k8s.io`) |
-| **Root, or passwordless `sudo`** | Every command runs as root; Adhar checks `id -u` on each host and refuses otherwise |
-| **A passphrase-less SSH key, port 22** | Passphrase-protected keys are rejected; `sshPort` is legacy and only 22 is supported |
-| **A kernel supporting the Cilium eBPF data path** | Cilium is the CNI and the Gateway data path, with `kubeProxyReplacement` |
-| **An empty `/etc/cni/net.d`** | No CNI is installed at `kubeadm init`; a leftover config competes with Cilium |
-| **Outbound internet, or a mirror** | Node prep installs packages and pulls the platform's images |
-| **Unrestricted host-to-host reachability** | etcd, the kubelet API and Cilium's VXLAN/Geneve and health traffic run between nodes |
+| **Ubuntu 24.04** | The node-prep script is written for it (apt, containerd, `pkgs.k8s.io`) |
+| **Root, or passwordless `sudo`** | Every command runs as root; Adhar checks `id -u` on each host and stops otherwise |
+| **An SSH key with no passphrase, on port 22** | Keys with a passphrase are rejected; `sshPort` is legacy and only 22 works |
+| **A kernel that supports Cilium's eBPF data path** | Cilium is the network plugin and the Gateway, with `kubeProxyReplacement` |
+| **An empty `/etc/cni/net.d`** | No network plugin is installed at `kubeadm init`; a leftover config fights with Cilium |
+| **Internet access, or a mirror** | Node prep installs packages and pulls the platform's images |
+| **Open host-to-host traffic** | etcd, the kubelet API and Cilium's VXLAN/Geneve and health traffic run between nodes |
 
-Node prep handles swap, kernel modules, sysctls and resolver configuration. Do not pre-configure them.
+Node prep handles swap, kernel modules, sysctls and resolver settings. Don't set them up yourself first.
 
 ### Network
 
-| Path | Ports |
+| From → to | Ports |
 |---|---|
 | The machine running `adhar` → every host | TCP 22 |
 | The machine running `adhar` and all nodes → control plane | TCP 6443 |
-| Node ↔ node | all TCP/UDP/ICMP, unrestricted |
+| Node ↔ node | all TCP/UDP/ICMP, open |
 | Clients, or your load balancer → every node | TCP 80, 443 (the host-network Gateway) |
 
-The pod CIDR (default `10.244.0.0/16`) must not overlap your LAN or any cluster you plan to mesh with.
+The pod address range (default `10.244.0.0/16`) must not overlap your LAN or any cluster you plan to mesh with.
 
 ### Sizing
 
-No autoscaler can rescue an undersized cluster here, so size it up front:
+No autoscaler can rescue a too-small cluster here, so size it up front:
 
 | Role | Shape | Why |
 |---|---|---|
-| Control plane | 2 vCPU / 16 GiB minimum, dedicated; prefer 4 vCPU | It stays tainted `NoSchedule`, but etcd and the API server need the memory |
-| Workers | 4 vCPU / 32 GiB each, at least two | With one worker, drains and evictions have nowhere to go. A curated profile is comfortable on three or four workers; the full catalogue needs about six 8-vCPU workers |
-| Disk | 256 GiB per node | The containerd image cache alone is about 35 GiB, and every PersistentVolume is a directory on the same filesystem. Too small, and the kubelet takes a `disk-pressure:NoSchedule` taint |
+| Control plane | 2 vCPU / 16 GiB minimum, dedicated; 4 vCPU is better | It runs no apps (`NoSchedule`), but etcd and the API server need the memory |
+| Workers | 4 vCPU / 32 GiB each, at least two | With one worker, drains and evictions have nowhere to go. A smaller package set is comfortable on three or four workers; the full catalogue needs about six 8-vCPU workers |
+| Disk | 256 GiB per node | The image cache alone is about 35 GiB, and every volume is a folder on the same disk. Too small, and the kubelet adds a `disk-pressure:NoSchedule` taint |
 
 ### Check readiness
 
-Adhar checks SSH access and root on every host. Run the same checks yourself first:
+Adhar checks SSH access and root on every host. Run the same check yourself first:
 
 ```bash
 for ip in 192.0.2.10 192.0.2.11 192.0.2.12 192.0.2.13; do
@@ -97,88 +121,120 @@ for ip in 192.0.2.10 192.0.2.11 192.0.2.12 192.0.2.13; do
 done
 ```
 
-**Check:** every host prints `connection-ok` and `0`.
+> **Check:** every host prints `connection-ok` and `0`.
 
 ### DNS and TLS
 
-`*.<defaultHost>` must resolve to the hosts, or to your load balancer in front of them. Two routes lead to a publicly trusted wildcard certificate:
+`*.<defaultHost>` must point at the hosts, or at your load balancer in front of them. There are two ways to a trusted wildcard certificate:
 
-1. **Delegate the platform host to a DNS service the platform can solve DNS-01 with**: `digitalocean`, `aws`, `gcp`, `azure`, `civo` or `cloudflare`. Set `globalSettings.dnsProvider` to it, with that provider's credentials. The cluster stays on your hosts; only the zone lives there. Cloudflare is the lightest (one API token). external-dns then publishes every host's IP. DNS-01 never contacts the cluster, so this also works for a cluster unreachable from the internet.
+1. **Delegate the platform name to a DNS service Adhar can use for DNS-01**: `digitalocean`, `aws`, `gcp`, `azure`, `civo` or `cloudflare`. Set `globalSettings.dnsProvider` to it, with that provider's credentials. The cluster stays on your hosts; only the zone lives there. Cloudflare is the lightest (one API token). external-dns then publishes every host's IP. DNS-01 never contacts the cluster, so this also works for a cluster the internet cannot reach.
 2. **Bring your own certificate.** Leave `dnsProvider` unset, point the records at the hosts or your load balancer yourself, and replace the platform certificate Secret with yours.
 
-If your hosts sit behind NAT or your own load balancer, the host IPs are not the addresses clients should use. Manage the records yourself in that case.
+If your hosts sit behind NAT or your own load balancer, their IPs are not what clients should use. Manage the records yourself in that case.
 
-Either way, delegate **only the platform label** at your registrar and leave the apex where it is. Let's Encrypt reads CAA records up the tree; a registrable domain delegated to nameservers holding no zone makes every order fail with `SERVFAIL looking up CAA`.
+Either way, delegate **only the platform name** (such as `platform.example.com`) at your registrar and leave `example.com` where it is. Let's Encrypt reads CAA records up the tree; a domain delegated to nameservers holding no zone makes every order fail with `SERVFAIL looking up CAA`.
 
-**Check:** `dig +short NS platform.example.com` returns the DNS provider's nameservers, and `dig +noall +comment CAA example.com` says `NOERROR`.
+> **Check:** `dig +short NS platform.example.com` returns the DNS provider's nameservers, and `dig +noall +comment CAA example.com` says `NOERROR`.
 
-## Configure
+## Write config.yaml
 
-There is no shipped example file for compute mode. Start from this configuration:
+There is no shipped example file for compute mode. Start from this one, with a comment on each important line:
 
 ```yaml
 globalSettings:
   adharContext: adhar-mgmt
-  defaultHost: platform.example.com
+  defaultHost: platform.example.com  # every URL ends in this
   defaultHttpPort: 80
   defaultHttpsPort: 443
-  enableHAMode: true                 # platform HA (replicas), not control-plane HA
-  email: admin@example.com
-  # dnsProvider: cloudflare          # optional; see DNS and TLS
+  enableHAMode: true                 # extra platform replicas; still one control plane
+  email: admin@example.com           # your Let's Encrypt account email
+  # dnsProvider: cloudflare          # optional; see DNS and TLS above
 
 providers:
   custom:
-    type: custom
+    type: custom                     # use the custom (bring-your-own-hosts) provider
     region: on-prem                  # a label only; nothing is looked up from it
     primary: true
     config:
       masterIPs:
-        - 192.0.2.10                 # exactly one control plane is supported
-      workerIPs:
+        - 192.0.2.10                 # the control plane: exactly one host
+      workerIPs:                     # every host here is joined as a worker
         - 192.0.2.11
         - 192.0.2.12
         - 192.0.2.13
       sshUser: ubuntu                # root, or a passwordless-sudo user
-      sshKeyPath: ~/.ssh/id_ed25519  # passphrase-less
-      sshPort: 22                    # legacy; only 22 is supported
+      sshKeyPath: ~/.ssh/id_ed25519  # private key with no passphrase
+      sshPort: 22                    # legacy; only 22 works
 
 environmentTemplates:
   nonprod-defaults:
     clusterConfig:
-      - { key: autoScale, value: "false" }   # nothing for an autoscaler to buy
-    coreServices:                    # may not be empty; recorded, otherwise inert
+      - { key: autoScale, value: "false" }   # no autoscaling: Adhar cannot buy machines
+    coreServices:                    # may not be empty; recorded, otherwise has no effect
       cilium:
         chart: { repoURL: https://helm.cilium.io/, name: cilium, version: 1.15.7 }
 
 environments:
   dev:
     type: non-production
-    provider: custom
+    provider: custom                 # must match the provider block above
     template: nonprod-defaults
     clusterConfig:
       - { key: name,      value: adhar-mgmt }   # recorded; the cluster is named `adhar` unless --name
       - { key: nodeCount, value: "3" }          # keep equal to the number of workerIPs
-      # - { key: podCIDR, value: 10.244.0.0/16 }   # must not overlap your LAN
+      # - { key: podCIDR, value: 10.244.0.0/16 }   # pod addresses; must not overlap your LAN
 ```
 
-### Key fields
+### What the main fields mean
 
 | Field | Meaning |
 |---|---|
 | `masterIPs` | The control-plane host. More than one entry is rejected with `exactly one control-plane host is supported`. |
-| `workerIPs` | The worker hosts. Create joins every host in the list, whatever `nodeCount` says. `nodeIPs` is a legacy alias (its first entry becomes the control plane). |
-| `sshUser` | `root`, or a user with passwordless sudo. `username` is a legacy alias. |
-| `sshKeyPath` | Path to a passphrase-less private key. Required. |
+| `workerIPs` | The worker hosts. Create joins every host in the list, whatever `nodeCount` says. `nodeIPs` is an old alias (its first entry becomes the control plane). |
+| `sshUser` | `root`, or a user with passwordless sudo. `username` is an old alias. |
+| `sshKeyPath` | Path to a private key with no passphrase. Required. |
 
-### Dry run
+### Use an existing cluster instead
+
+When the cluster already exists, start from `examples/provided-config.yaml`. Adhar then installs only the platform:
+
+```yaml
+providers:
+  custom:                            # or the cloud that hosts your DNS zone
+    type: custom
+    primary: true
+    clusterMode: provided            # the cluster exists; create and delete nothing
+    kubeconfig: ~/.kube/config       # default: $KUBECONFIG, then ~/.kube/config
+    kubeContext: my-existing-cluster # default: the file's current context; name it explicitly
+```
+
+Preflight checks the cluster before anything is installed:
+
+| Requirement | If missing |
+|---|---|
+| Kubernetes ≥ 1.28, cluster-admin through that kubeconfig | **fail** |
+| Cilium with `gatewayAPI.enabled=true`, **or no network plugin at all** | **fail**: another CNI (Calico, Flannel, the AWS VPC CNI, kindnet, …) is refused, not replaced |
+| At least one node | **fail** |
+| A default StorageClass | warning: this mode installs no provisioner |
+
+In provided mode:
+
+- An existing Cilium is left as it is.
+- `region:` is not required, and sizing keys do nothing.
+- The autoscaler does not act, and `--recreate` is refused.
+- `adhar down` deletes nothing. To remove the platform, run `kubectl delete adharplatform --all -n adhar-system`.
+
+> **Note:** With the provider key `custom`, the Gateway runs on the host network (:80/:443 on every node) in provided mode too. Check that those ports are free, or use the key of the cloud that hosts your DNS zone.
+
+## Deploy
+
+**Step 1: check the file.** This prints the resolved environment, provider, region and cluster shape. It checks the config only and touches no host.
 
 ```bash
 adhar up -f config.yaml --env dev --dry-run
 ```
 
-This prints the resolved environment, provider, region and cluster shape. It validates the config only and touches no host.
-
-## Deploy
+**Step 2: build the cluster and install the platform.**
 
 ```bash
 adhar up -f config.yaml --env dev
@@ -188,7 +244,7 @@ adhar up -f config.yaml --env dev
 npa-custom-sequence
 ```
 
-The `custom` provider has no deep preflight, so quota and permissions are not checked; the run relies on the SSH and root checks. The `Cloud cluster` stage is then the SSH bootstrap:
+The `custom` provider has no deep preflight, so quota and permissions are not checked; the run relies on the SSH and root checks. The `Cloud cluster` stage is the SSH setup:
 
 1. **Node prep** on each host in turn: apt installs, containerd, the pinned kubeadm stream. Each host has a 20-minute timeout.
 2. **`kubeadm init`** on the control plane, with kube-proxy skipped.
@@ -203,37 +259,13 @@ Cluster "adhar" is up: API https://192.0.2.10:6443 (3 workers).
 Nodes stay NotReady until the platform bootstrap installs Cilium.
 ```
 
-`NotReady` at that point is correct: no CNI is installed at `kubeadm init`. The bootstrap installs Cilium next, and the nodes turn Ready. The rest of the checklist is the same as on every cloud: Cilium & Gateway, ArgoCD, Gitea, GitOps repos, Crossplane, GitOps sync.
+`NotReady` at that point is correct: no network plugin is installed at `kubeadm init`. The bootstrap installs Cilium next, and the nodes turn Ready. The rest of the checklist is the same as on every cloud: Cilium & Gateway, Argo CD, Gitea, GitOps repos, Crossplane, GitOps sync.
 
-The catalogue keeps converging after the CLI returns; that is expected. `--apps-timeout` (default 45m on a cloud) limits only how long the CLI waits.
+The packages keep installing after the CLI returns; that is expected. `--apps-timeout` (default 45m on a cloud) only sets how long the CLI waits.
 
-**Re-running is safe.** Node prep is guarded by a completion marker, `kubeadm init` is skipped on an initialised control plane, and a worker already in the node list is not re-joined. Adding hosts to `workerIPs` and re-running grows the cluster.
+**Running it again is safe.** Node prep is skipped on hosts that finished it, `kubeadm init` is skipped on a set-up control plane, and a worker already in the cluster is not joined again. Add hosts to `workerIPs` and run again to grow the cluster.
 
-### What Adhar installs on your hosts
-
-| Installs | Detail |
-|---|---|
-| containerd | systemd cgroup driver; `certs.d` host config enabled |
-| kubeadm, kubelet, kubectl | From the pinned `pkgs.k8s.io` minor stream for the target version |
-| Kernel and systemd tuning | `overlay`/`br_netfilter`, IP forwarding, raised inotify and file limits, swap off |
-| Resolver hardening | `/etc/resolv.conf` pinned to real upstreams, so image pulls do not depend on the local `systemd-resolved` stub |
-| The cluster | `kubeadm init` with **kube-proxy skipped**, workers joined, kubelet `maxPods` raised to 250 |
-| Cilium | `kubeProxyReplacement`; also the Gateway data path, on the host network at :80/:443 |
-| Storage | The local-path provisioner, with `local-path` as the default StorageClass |
-| The platform | ArgoCD, Gitea, the GitOps stack and the package catalogue, as on every provider |
-
-It leaves alone your machines, firewall and iptables rules (including after a reset), load balancers, block storage, DNS zones and certificates.
-
-### What you supply
-
-| Concern | What ships | What you add |
-|---|---|---|
-| **Ingress** | Cilium Gateway on the host network, :80/:443 on every node | Optionally your own load balancer in front of the nodes |
-| **Storage** | local-path provisioner (node-local, not replicated, no online expansion) | Longhorn, Rook/Ceph or your SAN's CSI before trusting it with data |
-| **DNS / TLS** | A self-signed certificate | A `dnsProvider`, or your own records and certificate |
-| **Backups** | Velero and CNPG target object storage | An S3-compatible endpoint they can reach |
-
-## Verify
+## Check it works
 
 If you use a load balancer, point it at ports 80 and 443 on every node first. Then:
 
@@ -242,22 +274,22 @@ export KUBECONFIG=~/.adhar/clusters/adhar/kubeconfig     # or: kubectl config us
 kubectl get nodes                                        # every host Ready
 kubectl -n kube-system get pods -l k8s-app=cilium        # Cilium agents Running
 kubectl get storageclass                                 # local-path (default)
-curl -skI https://console.platform.example.com | head -1 # through DNS or your LB
-adhar get status                                       # platform conditions + per-package health
-adhar get apps                                         # application sync/health
+curl -skI https://console.platform.example.com | head -1 # through DNS or your load balancer
+adhar get status                                         # platform conditions + per-package health
+adhar get apps                                           # application sync/health
 ```
 
-## Access
+## Sign in
 
-Log in at `https://console.<defaultHost>`. Your username is your email. Get credentials with:
+Open `https://console.<defaultHost>`. Your username is your email. Get the platform passwords:
 
 ```bash
 adhar get secrets
 ```
 
-Without a `dnsProvider` or your own certificate, the platform serves a self-signed certificate and browsers warn. Login, groups and roles are the same on every provider; see [Accessing the Platform](/docs/operations/accessing-the-platform).
+Without a `dnsProvider` or your own certificate, the platform uses a self-signed certificate and browsers warn. Login, groups and roles are the same on every provider; see [Accessing the Platform](/docs/operations/accessing-the-platform).
 
-## Operate
+## Scale, upgrade and tear down
 
 ```bash
 adhar cluster list --file config.yaml     # the cluster is `adhar` unless you passed --name
@@ -265,27 +297,27 @@ adhar cluster list --file config.yaml     # the cluster is `adhar` unless you pa
 
 ### Scale
 
-Scaling does not create machines. It moves the cluster boundary within `workerIPs`:
+Scaling does not create machines. It moves the cluster's edge within `workerIPs`:
 
 ```bash
 adhar cluster scale adhar --workers 3 --node-group workers -p custom -f config.yaml
 ```
 
-- **Up:** joins the first N hosts that are not yet members (node prep plus `kubeadm join`).
+- **Up:** joins the first N hosts that are not yet in the cluster (node prep plus `kubeadm join`).
 - **Down:** retires the hosts beyond N (drain, delete the Node, `kubeadm reset`).
-- **Past the list:** add hosts to `workerIPs` first.
+- **More than the list:** add hosts to `workerIPs` first.
 
-Removing a node group outright is not supported. Drain and reset the nodes, then drop their IPs from the list. `minWorkers` and `maxWorkers` have no effect: there is no autoscaling.
+Removing a node group outright is not supported. Drain and reset the nodes, then drop their IPs from the list. `minWorkers` and `maxWorkers` do nothing: there is no autoscaling.
 
 ### Upgrade
 
 ```bash
-adhar upgrade --name dev --diff-only                                    # preview the stack diff
-adhar upgrade --name dev --yes                                          # converge foundation + stack
+adhar upgrade --name dev --diff-only                                    # show what would change
+adhar upgrade --name dev --yes                                          # update foundation + stack
 adhar cluster upgrade adhar --version 1.37.2 -p custom -f config.yaml   # Kubernetes itself
 ```
 
-The Kubernetes upgrade runs on the control plane first, then the workers. The `AdharPlatform` resource is named after the environment you provisioned; find it with `kubectl -n adhar-system get adharplatform`.
+The Kubernetes upgrade runs on the control plane first, then the workers. The `AdharPlatform` resource is named after the environment you built; find it with `kubectl -n adhar-system get adharplatform`.
 
 ### Tear down
 
@@ -299,60 +331,28 @@ adhar down -f config.yaml --env dev
 
 On `compute`, teardown runs `kubeadm reset -f` and clears `/etc/cni/net.d` on every host: workers first, the control plane last. Then it removes local state.
 
-Your machines, disks and firewall rules are untouched. Node-local PersistentVolume data written by the local-path provisioner (by default under `/opt/local-path-provisioner`) survives the reset; delete it yourself if you want the hosts clean. Your own load balancer and DNS records are yours to remove.
-
-### Provided mode: an existing cluster
-
-When the cluster already exists, start from `examples/provided-config.yaml`:
-
-```yaml
-providers:
-  custom:                            # or the cloud that hosts your DNS zone
-    type: custom
-    primary: true
-    clusterMode: provided
-    kubeconfig: ~/.kube/config       # default: $KUBECONFIG, then ~/.kube/config
-    kubeContext: my-existing-cluster # default: the file's current context — name it explicitly
-```
-
-Preflight checks the cluster before anything is installed:
-
-| Requirement | If missing |
-|---|---|
-| Kubernetes ≥ 1.28, cluster-admin through that kubeconfig | **fail** |
-| Cilium with `gatewayAPI.enabled=true`, **or no CNI at all** | **fail** — another CNI (Calico, Flannel, the AWS VPC CNI, kindnet, …) is refused, not replaced |
-| At least one node | **fail** |
-| A default StorageClass | warn — this mode installs no provisioner |
-
-In provided mode:
-
-- An existing Cilium is left as configured.
-- `region:` is not required, and sizing keys are inert.
-- The autoscaler does not act, and `--recreate` is refused.
-- `adhar down` deletes nothing. To remove the platform, run `kubectl delete adharplatform --all -n adhar-system`.
-
-> **Note:** With the provider key `custom`, the Gateway runs on the host network (:80/:443 on every node) in provided mode too. Check that those ports are free, or use the key of the cloud that hosts your DNS zone.
+Your machines, disks and firewall rules are untouched. Volume data written by the local-path provisioner (by default under `/opt/local-path-provisioner`) survives the reset; delete it yourself if you want the hosts clean. Your own load balancer and DNS records are yours to remove.
 
 ## Troubleshooting
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `SSH key … is passphrase-protected` | The provider supports passphrase-less keys only | Use a dedicated passphrase-less key, held securely |
-| `root access check failed on host … (is passwordless sudo configured …?)` | `sudo` needs a password | Configure passwordless `sudo` for `sshUser`, or use `root` |
+| `SSH key … is passphrase-protected` | Only keys without a passphrase work | Use a dedicated key with no passphrase, kept safe |
+| `root access check failed on host … (is passwordless sudo configured …?)` | `sudo` asks for a password | Set up passwordless `sudo` for `sshUser`, or use `root` |
 | `at least one control-plane host IP is required (masterIPs)` | `masterIPs` is missing or empty | Set `masterIPs` under the provider's `config:` block |
-| `exactly one control-plane host is supported` | More than one entry in `masterIPs` | Use one; HA control planes are not implemented |
-| Nodes `NotReady` right after create | No CNI yet — expected | Wait for the bootstrap to install Cilium |
-| Nodes still `NotReady` after Cilium installs | A leftover config in `/etc/cni/net.d`, or a kernel too old for the eBPF data path | Remove the stale config and re-run; check the Cilium agent logs |
+| `exactly one control-plane host is supported` | More than one entry in `masterIPs` | Use one; HA control planes are not built |
+| Nodes `NotReady` right after create | No network plugin yet; expected | Wait for the bootstrap to install Cilium |
+| Nodes still `NotReady` after Cilium installs | A leftover config in `/etc/cni/net.d`, or a kernel too old for eBPF | Remove the old config and run again; check the Cilium agent logs |
 | Node count does not match `nodeCount` | Create joins every host in `workerIPs` | Keep them equal, or scale explicitly |
-| Node prep times out | apt or registry access is slow or blocked; the timeout is 20 minutes per host | Use a local mirror, then re-run — prep is idempotent |
-| Image pulls fail with `connection refused on 127.0.0.53` | The local resolver stub died | Node prep pins `/etc/resolv.conf` to real upstreams; re-run prep on that host |
-| Pods `Pending` on `volume node affinity conflict` | A node-local volume is bound to a node that changed | Install a replicated CSI for stateful workloads |
+| Node prep times out | apt or registry access is slow or blocked; the timeout is 20 minutes per host | Use a local mirror, then run again; prep is safe to repeat |
+| Image pulls fail with `connection refused on 127.0.0.53` | The local resolver stub died | Node prep pins `/etc/resolv.conf` to real upstreams; run prep again on that host |
+| Pods `Pending` on `volume node affinity conflict` | A node-local volume is tied to a node that changed | Install a replicated CSI for stateful workloads |
 | Provided mode refused: different CNI | The cluster runs Calico, Flannel or another CNI | Remove it, or let Adhar build a cluster with `compute` |
-| Certificates stay self-signed | No `dnsProvider`, or the apex does not resolve | Delegate the platform label to a DNS-01-capable provider, or supply your own certificate |
+| Certificates stay self-signed | No `dnsProvider`, or the parent domain does not resolve | Delegate the platform name to a DNS-01-capable provider, or supply your own certificate |
 
 ## Next steps
 
-- [Providers Overview](/docs/providers/overview) — the shared model, cluster modes and the comparison table
-- [Configuration](/docs/getting-started/configuration) — the full config schema
-- [Production](/docs/operations/production) — hardening, HA and backups
-- [Troubleshooting](/docs/reference/troubleshooting) — decoding node, volume and sync failures
+- [Providers Overview](/docs/providers/overview): the shared model, cluster modes and the comparison table
+- [Configuration](/docs/getting-started/configuration): the full config schema
+- [Production](/docs/operations/production): hardening, HA and backups
+- [Troubleshooting](/docs/reference/troubleshooting): decoding node, volume and sync failures

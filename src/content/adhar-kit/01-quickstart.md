@@ -7,7 +7,7 @@ path: "/adhar-kit/quickstart"
 
 # Quick Start
 
-This page takes you from an empty directory to a Spring Boot service that logs, counts, traces and caches through one injected `AdharFacade`. You add one dependency, set a few `adhar.*` properties, and check the result in the startup banner and at `/actuator/adhar`.
+In this guide you build a small Spring Boot service that logs, counts, traces and caches through one injected `AdharFacade`. You add one dependency, write a short `application.yaml`, and check the result in the startup log and at `/actuator/adhar`.
 
 ```diagram
 nka-quickstart-flow
@@ -15,26 +15,28 @@ nka-quickstart-flow
 
 ## Prerequisites
 
-- **JDK 25 or later.** Every kit artifact is Java 25 bytecode, so an older compiler fails with `class file has wrong version 69.0`.
-- **Maven 3.8 or later.** `adhar-kit-parent` enforces it.
-- **A repository that serves `com.adhar.kit` 0.1.0**: Maven Central for released versions, the platform's Nexus on an Adhar cluster, or your local `~/.m2` after you [build the kit from source](/adhar-kit/build).
-- **Access to `https://projectlombok.org/edge-releases`** if you inherit `adhar-kit-parent`. The parent compiles with Lombok `edge-SNAPSHOT` and declares that repository.
+- **JDK 25 or later.** The kit's jars are built for Java 25. An older compiler fails with `class file has wrong version 69.0`.
+- **Maven 3.8 or later.** `adhar-kit-parent` checks this.
+- **A Maven repository that has `com.adhar.kit` 0.1.0.** That is Maven Central for released versions, the platform's Nexus on an Adhar cluster, or your local `~/.m2` after you [build the kit from source](/adhar-kit/build).
+- **Access to `https://projectlombok.org/edge-releases`** if you use `adhar-kit-parent`. The parent compiles with Lombok `edge-SNAPSHOT` and declares that repository.
 
 ## Choose how to depend on the kit
 
 | Approach | Declare | What you get | Use it when |
 |---|---|---|---|
 | Parent + starter | `adhar-kit-parent` as `<parent>`, `adhar-kit-starter` as a dependency | Everything below, plus `AdharFacade` and Spring Boot auto-configuration | A new Spring Boot service. The platform templates do this. |
-| BOM + modules | `adhar-kit-bom` imported in `<dependencyManagement>`, then each module without a version | Only the modules you list, each used through its own `*Facade` | A small dependency graph, or a service with its own parent |
+| BOM + modules | `adhar-kit-bom` imported in `<dependencyManagement>`, then each module without a version | Only the modules you list, each used through its own `*Facade` | You want few dependencies, or your service has its own parent |
 | Starter, own parent | `adhar-kit-bom` import + `adhar-kit-starter`, and `<java.version>25</java.version>` | `AdharFacade` without the kit's build rules | Your organization already has a parent POM |
 
-What each build artifact carries:
+What each build artifact gives you:
 
-- **`adhar-kit-starter`** requires 23 kit modules and holds `AdharFacade` and the framework adapters. `adhar-kit-batch` is optional: declare it yourself to use `getBatch()`. Through those modules you also get Spring MVC, Spring Security, Spring Data JPA, Flyway and springdoc.
-- **`adhar-kit-bom`** manages every kit module and the maven plugin, and imports the Spring Boot (`spring-boot-dependencies` 4.1.0) and Spring Cloud (2025.1.2) BOMs. It also pins the third-party versions the kit is built with: Resilience4j, OpenTelemetry, gRPC, CloudEvents, the Dapr SDK, the Fabric8 Kubernetes client, Spring AI, MapStruct, QueryDSL, springdoc, PostHog and WireMock.
-- **`adhar-kit-parent`** inherits `spring-boot-starter-parent` 4.1.0, imports the BOM, sets Java 25 and UTF-8, and applies the Maven Enforcer and the JaCoCo gate. **The gate applies to your service too:** `mvn verify` fails below 80% instruction coverage. It also manages `adhar-kit-maven-plugin`: declare the plugin with only its `groupId` and `artifactId` to run spec-first OpenAPI generation.
+- **`adhar-kit-starter`** pulls in 23 kit modules and holds `AdharFacade` and the framework adapters. `adhar-kit-batch` is optional: add it yourself to use `getBatch()`. Through those modules you also get Spring MVC, Spring Security, Spring Data JPA, Flyway and springdoc.
+- **`adhar-kit-bom`** (a "bill of materials": a list of tested versions) sets the version of every kit module and the Maven plugin. It imports the Spring Boot (`spring-boot-dependencies` 4.1.0) and Spring Cloud (2025.1.2) BOMs. It also pins the third-party versions the kit is built with: Resilience4j, OpenTelemetry, gRPC, CloudEvents, the Dapr SDK, the Fabric8 Kubernetes client, Spring AI, MapStruct, QueryDSL, springdoc, PostHog and WireMock.
+- **`adhar-kit-parent`** inherits `spring-boot-starter-parent` 4.1.0, imports the BOM, and sets Java 25 and UTF-8. It also runs the Maven Enforcer and a JaCoCo coverage check. **The coverage check applies to your service too:** `mvn verify` fails below 80% instruction coverage. The parent also manages `adhar-kit-maven-plugin`: declare the plugin with only its `groupId` and `artifactId` to generate code from an OpenAPI spec.
 
-## Step 1 — Create the pom
+## Step 1: Create the pom
+
+Create `pom.xml`. The parent supplies every version, so the dependencies have none.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -77,7 +79,7 @@ What each build artifact carries:
 </project>
 ```
 
-The parent's BOM supplies every version. If you keep your own parent instead, import the BOM and set the Java version:
+If you keep your own parent instead, import the BOM and set the Java version:
 
 ```xml
 <properties>
@@ -97,38 +99,43 @@ The parent's BOM supplies every version. If you keep your own parent instead, im
 </dependencyManagement>
 ```
 
-## Step 2 — Configure
+## Step 2: Configure
 
-Create `src/main/resources/application.yml`:
+Create `src/main/resources/application.yaml`:
 
 ```yaml
 spring:
   application:
-    name: greeting-service       # the banner and docs title use it
+    name: greeting-service       # shown in the banner and used as the API docs title
 
 adhar:
   kit:
-    modules:                     # facade gates; these restate the defaults
+    modules:                     # which AdharFacade getters work; these are the defaults
       cache: true
       metrics: true
       tracing: true
       ai: false
   security:
     authorization:
-      permit-all: "/**"          # demo only: every path is public
+      permit-all:                # demo only: every path is public
+        - "/**"
 
 management:
   endpoints:
     web:
       exposure:
-        include: health,adhar
+        include: health,adhar    # turn on /actuator/adhar
 ```
 
-- `adhar.kit.modules.<id>` gates the `AdharFacade` accessors. Eleven are on by default (`logging`, `metrics`, `tracing`, `resilience`, `security`, `persistence`, `cache`, `messaging`, `config`, `health`, `docs`) and eleven are off (`ai`, `analytics`, `kubernetes`, `dapr`, `grpc`, `graphql`, `batch`, `notification`, `event-sourcing`, `perf-profiler`, `rewrite`).
-- `adhar.security.authorization.permit-all` is needed because `adhar-kit-security` is active as soon as it is on the classpath, and it requires authentication on every path except `/actuator/health` and `/actuator/info`. With no JWT issuer configured, every other request gets `403`. Replace `"/**"` with real rules and `adhar.security.jwt.issuer-uri` or `adhar.security.jwt.jwk-set-uri` before you deploy.
-- You do not need a database. With no `spring.datasource.url`, `adhar-kit-persistence` switches the JDBC, JPA and Flyway auto-configuration off and logs that it did.
+What these lines do:
 
-## Step 3 — Write the service
+- `adhar.kit.modules.<id>` switches `AdharFacade` getters on and off. Eleven are on by default: `logging`, `metrics`, `tracing`, `resilience`, `security`, `persistence`, `cache`, `messaging`, `config`, `health`, `docs`. Eleven are off: `ai`, `analytics`, `kubernetes`, `dapr`, `grpc`, `graphql`, `batch`, `notification`, `event-sourcing`, `perf-profiler`, `rewrite`.
+- `adhar.security.authorization.permit-all` is needed because `adhar-kit-security` switches on as soon as it is on the classpath. It then requires a login on every path except `/actuator/health` and `/actuator/info`. With no JWT issuer set, every other request gets `403`. Before you deploy, replace `"/**"` with real rules and set `adhar.security.jwt.issuer-uri` or `adhar.security.jwt.jwk-set-uri`.
+- You do not need a database. With no `spring.datasource.url`, `adhar-kit-persistence` turns off the JDBC, JPA and Flyway auto-configuration and logs that it did.
+
+## Step 3: Write the service
+
+The application class is plain Spring Boot:
 
 ```java
 package com.example.greeting;
@@ -143,6 +150,8 @@ public class GreetingApplication {
     }
 }
 ```
+
+The service injects `AdharFacade`:
 
 ```java
 package com.example.greeting;
@@ -169,6 +178,8 @@ public class GreetingService {
 }
 ```
 
+The controller exposes it over HTTP:
+
 ```java
 package com.example.greeting;
 
@@ -194,17 +205,19 @@ public class GreetingController {
 
 `greet` uses three modules without importing any of them:
 
-- `traced` records a Micrometer timer around an OpenTelemetry span.
-- `count` increments a Micrometer counter tagged `name=<name>`.
-- `cached` runs cache-aside against the cache `greetings`, and creates it on first use.
+- `traced` records a Micrometer timer around an OpenTelemetry span. A **span** is one timed step in a request's trace.
+- `count` adds one to a Micrometer counter tagged `name=<name>`.
+- `cached` returns the cached value from the cache `greetings`, or computes and stores it. It creates the cache on first use.
 
-## Step 4 — Run it
+## Step 4: Run it
+
+Start the service:
 
 ```bash
 mvn spring-boot:run
 ```
 
-**Check:** the startup log contains the Adhar Kit banner. `adhar-kit-logging` writes JSON log lines, so the banner is in the `message` field of consecutive lines from `AdharKitAutoConfiguration`:
+**Check:** the startup log shows the Adhar Kit banner. `adhar-kit-logging` writes logs as JSON, so the banner text is in the `message` field of several lines in a row from `AdharKitAutoConfiguration`:
 
 ```text
 ===============================================================================
@@ -243,13 +256,15 @@ curl http://localhost:8080/greet/ada
 
 **Check:** the response is `Hello, ada`.
 
-## Step 5 — Inspect the module registry
+## Step 5: See which modules are on
+
+Ask the service for its module list:
 
 ```bash
 curl -s http://localhost:8080/actuator/adhar
 ```
 
-**Check:** the report shows 22 modules, 11 enabled and 11 disabled. Module order varies between runs.
+**Check:** the report shows 22 modules, 11 enabled and 11 disabled. The order of the modules can change between runs.
 
 ```json
 {
@@ -268,24 +283,24 @@ curl -s http://localhost:8080/actuator/adhar
 }
 ```
 
-`GET /actuator/adhar/{id}` returns one module, for example `/actuator/adhar/cache`. `status` reflects the gate only: `UP` means enabled, not health-checked.
+`GET /actuator/adhar/{id}` returns one module, for example `/actuator/adhar/cache`. `status` only shows the switch: `UP` means switched on. It is not a health check.
 
 ## Troubleshooting
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| Every request returns `403`; the log warns `adhar.security requires authentication but no JWT issuer-uri or jwk-set-uri is configured` | `adhar-kit-security` protects all paths by default | Configure `adhar.security.jwt.*`, or list public paths in `adhar.security.authorization.permit-all` |
-| `IllegalStateException: Adhar Kit module 'ai' is disabled (adhar.kit.modules.ai=false)` | The accessor's gate is off; `ai` is off by default | Set `adhar.kit.modules.ai=true` |
-| `IllegalStateException: adhar-kit-batch is not on the classpath` from `getBatch()` | The starter does not bring `adhar-kit-batch` | Add `com.adhar.kit:adhar-kit-batch` |
-| No banner, and `/actuator/adhar` is missing | `adhar.kit.enabled=false`, or the starter is not on the runtime classpath | Remove the property or fix the dependency scope. With the switch off, the `AdharFacade` bean still exists, with every module enabled. |
-| `/actuator/adhar` returns `404` | Actuator is absent, or `adhar` is not in the exposure list | Add `spring-boot-starter-actuator` and include `adhar` |
-| `UnsupportedOperationException` from `getResilience()`, `resilient(...)` or `safe(...)` | No `CircuitBreakerRegistry` bean, usually because `adhar.resilience.enabled=false` | Re-enable the module, or define a `CircuitBreakerRegistry` bean |
+| Every request returns `403`; the log warns `adhar.security requires authentication but no JWT issuer-uri or jwk-set-uri is configured` | `adhar-kit-security` protects all paths by default | Set `adhar.security.jwt.*`, or list public paths in `adhar.security.authorization.permit-all` |
+| `IllegalStateException: Adhar Kit module 'ai' is disabled (adhar.kit.modules.ai=false)` | That getter's switch is off; `ai` is off by default | Set `adhar.kit.modules.ai: true` |
+| `IllegalStateException: adhar-kit-batch is not on the classpath` from `getBatch()` | The starter does not include `adhar-kit-batch` | Add `com.adhar.kit:adhar-kit-batch` |
+| No banner, and `/actuator/adhar` is missing | `adhar.kit.enabled` is `false`, or the starter is not on the runtime classpath | Remove the property or fix the dependency scope. With the switch off, the `AdharFacade` bean still exists, with every module enabled. |
+| `/actuator/adhar` returns `404` | Actuator is missing, or `adhar` is not in the exposure list | Add `spring-boot-starter-actuator` and include `adhar` |
+| `UnsupportedOperationException` from `getResilience()`, `resilient(...)` or `safe(...)` | No `CircuitBreakerRegistry` bean, usually because `adhar.resilience.enabled` is `false` | Turn the module back on, or define a `CircuitBreakerRegistry` bean |
 | `class file has wrong version 69.0` or `UnsupportedClassVersionError` | JDK older than 25 | Build and run on JDK 25 or later |
-| Log warns `No Dapr sidecar configured … run in memory` | `adhar-kit-dapr` auto-configures whenever it is on the classpath; the facade gate does not stop it | Expected without a sidecar. Set `adhar.dapr.enabled=false` to switch it off. |
+| Log warns `No Dapr sidecar configured … run in memory` | `adhar-kit-dapr` sets itself up whenever it is on the classpath; `adhar.kit.modules.dapr` does not stop it | Expected without a Dapr sidecar. Set `adhar.dapr.enabled: false` to turn it off. |
 
 ## Next steps
 
-- [Concepts](/adhar-kit/concepts) — the two kinds of switch, lazy facades and configuration precedence.
-- [Framework Support](/adhar-kit/frameworks) — the same facade on Quarkus, Micronaut, Helidon and Vert.x, and what works there today.
-- [Modules Overview](/adhar-kit/modules/overview) — what else you can turn on.
-- [Building & Contributing](/adhar-kit/build) — build the kit from source.
+- [Concepts](/adhar-kit/concepts): the two kinds of switch, lazy facades and which setting wins.
+- [Framework Support](/adhar-kit/frameworks): the same facade on Quarkus, Micronaut, Helidon and Vert.x, and what works there today.
+- [Modules Overview](/adhar-kit/modules/overview): what else you can turn on.
+- [Building & Contributing](/adhar-kit/build): build the kit from source.

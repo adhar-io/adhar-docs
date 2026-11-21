@@ -7,9 +7,9 @@ path: "/docs/guides/backup-and-restore"
 
 # Backup and Restore
 
-This guide is for the platform engineer who owns recovery. It shows what Adhar backs up by default, which component does it and where the data lands. You then run two restore drills: a namespace with Velero, and a PostgreSQL database with CloudNativePG (CNPG) point-in-time recovery. At the end you have a backup you have restored, not one you assume works.
+A backup is only useful if you can restore it. This guide shows what Adhar backs up by itself, which tool does it, and where the copies go. Then you practise two restores: a whole namespace with Velero, and a PostgreSQL database to an exact moment in time with CloudNativePG (CNPG). It is for the platform engineer who owns recovery.
 
-> **Warning:** A healthy Velero is not proof of a backup. Velero's Deployment and its ArgoCD Application can both report Healthy while every backup fails validation. Only the `Backup` objects, and a restore, tell you the truth.
+> **Warning:** A healthy Velero does not prove you have a backup. Velero and its Argo CD Application can both say Healthy while every backup fails. Only the `Backup` objects, and a real restore, tell you the truth.
 
 ## What you'll build
 
@@ -17,17 +17,17 @@ This guide is for the platform engineer who owns recovery. It shows what Adhar b
 hb-backup-coverage
 ```
 
-- An on-demand Velero backup of one application namespace, checked.
-- A restore of that namespace into a **scratch namespace**, inspected and then deleted. The live namespace is untouched.
-- A point-in-time recovery of a CNPG database into a new cluster, checked against a marker row.
-- The routine checks that keep proving your backups work.
+- A Velero backup of one app namespace, taken now and checked.
+- A restore of that namespace into a **scratch namespace** (a throwaway copy), looked at and then deleted. The live namespace is not touched.
+- A restore of a CNPG database to a moment in time, into a new database, checked with a marker row.
+- The regular checks that keep proving your backups work.
 
 ## Prerequisites
 
-- A running platform with the `velero` package enabled. It is on in the production profile and off in the local core. Check with `kubectl -n adhar-system get deploy velero`. On a laptop, run `adhar stack enable velero`, then `adhar upgrade` (see [Customization](/docs/operations/customization)).
+- A running platform with the `velero` package on. It is on in the production profile and off locally. Check with `kubectl -n adhar-system get deploy velero`. On a laptop, run `adhar stack enable velero`, then `adhar upgrade` (see [Customization](/docs/operations/customization)).
 - `kubectl` pointed at the platform cluster: `kubectl config current-context`.
 - The `adhar` CLI: `adhar version`.
-- An application namespace to practise on. This guide uses `orders`.
+- An app namespace to practise on. This guide uses `orders`.
 - A `Database` to practise on. This guide uses `payments-db` in `team-payments`.
 
 ## What is backed up, and by what
@@ -36,88 +36,88 @@ Two tools do two jobs.
 
 | Tool | Backs up | How | Kept |
 |---|---|---|---|
-| **Velero** | Cluster state: namespaced resources, custom resources, cluster-scoped objects | Two `Schedule`s (below), plus opt-in file backup of pod volumes | Per schedule |
-| **CloudNativePG** | Database data, for every PostgreSQL the platform runs (its own and yours) | Continuous WAL (write-ahead log) archiving, plus a daily base backup at 01:30 UTC through a `ScheduledBackup` | 7-day `retentionPolicy` on a `Database` you request |
+| **Velero** | Cluster objects: everything in namespaces, custom resources, and cluster-wide objects | Two schedules (below), plus file copies of pod volumes you opt in | Per schedule |
+| **CloudNativePG** | Database data, for every PostgreSQL the platform runs (its own and yours) | A constant stream of the database's change log (the **WAL**, write-ahead log), plus a full copy every day at 01:30 UTC through a `ScheduledBackup` | 7 days (`retentionPolicy`) on a `Database` you request |
 
-The platform ships two Velero schedules, enabled by default:
+The platform comes with two Velero schedules, both on:
 
-| Schedule | When (UTC) | Scope | Kept |
+| Schedule | When (UTC) | What | Kept |
 |---|---|---|---|
-| `adhar-platform-daily` | 02:00 daily | `adhar-system` plus cluster-scoped resources | 30 days (`720h`) |
-| `adhar-cluster-weekly` | Sunday 03:00 | Every namespace plus cluster-scoped resources | 90 days (`2160h`) |
+| `adhar-platform-daily` | 02:00 daily | `adhar-system` plus cluster-wide objects | 30 days (`720h`) |
+| `adhar-cluster-weekly` | Sunday 03:00 | Every namespace plus cluster-wide objects | 90 days (`2160h`) |
 
-Both write to the `default` BackupStorageLocation with `snapshotVolumes: false`.
+Both write to the `default` backup location with `snapshotVolumes: false`.
 
-**Volume files are opt-in.** The Velero node agent is deployed, but it copies a pod volume's files only when the pod carries the `backup.velero.io/backup-volumes` annotation. Gitea's `data` volume ships opted in, because it holds the GitOps repositories and every user repository. Keep the default opt-in: with file backup on for all volumes, Velero copies the object store's own volume into the object store and fills it.
+**Volume files are opt-in.** Velero copies a pod volume's files only when the pod has the `backup.velero.io/backup-volumes` annotation. Gitea's `data` volume is opted in already, because it holds the GitOps repositories and every user repository. Keep it opt-in: if Velero copied every volume, it would copy the object store's own volume into the object store and fill it.
 
-**A `Database` gets backups by default.** The local composition adds a 7-day `retentionPolicy`, gzip-compressed WAL and a `<name>-daily` ScheduledBackup.
+**A `Database` gets backups by default.** The local composition adds a 7-day `retentionPolicy`, compressed (gzip) WAL, and a daily `<name>-daily` ScheduledBackup.
 
-**Some state is deliberately not backed up:**
+**Some things are not backed up, on purpose:**
 
-- Git content is the source of truth. You recover it, you do not restore it.
-- Crossplane state reconverges from the composite resources declared in Git.
-- Caches (scanner databases, registry layers, the Prometheus TSDB) are rebuilt.
+- Git content is the source of truth. You recover it from Git; you don't restore it.
+- Crossplane state rebuilds itself from the objects declared in Git.
+- Caches (scanner databases, registry layers, the Prometheus data) are rebuilt.
 
 ### One bucket, two prefixes
 
-Both tools share the bucket `adhar-backups`. Velero owns `velero/`, and CNPG writes to `cnpg/<cluster>/`. The prefix matters: Velero refuses a store whose root holds directories it did not create (`Backup store contains invalid top-level directories: [cnpg]`).
+Both tools share one bucket, `adhar-backups`. Velero uses the folder `velero/`, and CNPG uses `cnpg/<cluster>/`. The folder matters: Velero refuses a store whose top level has folders it did not make (`Backup store contains invalid top-level directories: [cnpg]`).
 
-By default the bucket lives on the in-cluster object store, RustFS, which also publishes the `root-creds` Secret that both tools authenticate with.
+By default the bucket is on the in-cluster object store, RustFS. RustFS also publishes the `root-creds` Secret that both tools log in with.
 
-> **Warning:** In production, repoint both tools at off-cluster object storage. A backup stored inside the cluster it protects does not survive losing that cluster. A full in-cluster store also stops WAL archiving for **every** database at once, which fills the Postgres volumes and takes SSO down. See [Moving backups off-cluster](#moving-backups-off-cluster) and [Production](/docs/operations/production).
+> **Warning:** In production, point both tools at object storage outside the cluster. A backup kept inside the cluster it protects is lost with that cluster. A full in-cluster store also stops WAL backups for **every** database at once. That fills the PostgreSQL disks and takes single sign-on down. See [Moving backups off-cluster](#moving-backups-off-cluster) and [Production](/docs/operations/production).
 
 ### Recovery targets
 
-These are the platform's recovery objectives. Treat them as goals to prove with the drills below, not as guarantees.
+These are the platform's goals. **RPO** is how much recent data you may lose. **RTO** is how long recovery may take. Prove them with the drills below; they are not promises.
 
 | Scenario | RPO | RTO |
 |---|---|---|
 | Package or app misconfiguration | 0 (Git revert) | Minutes |
 | Platform service data loss | ≤ 15 min (WAL) | ≤ 1 h |
-| Workload cluster loss (T3) | 0 for config; app data per its own backups | ≤ 1 h (reprovision + resync) |
+| Workload cluster loss (T3) | 0 for config; app data per its own backups | ≤ 1 h (rebuild + resync) |
 | Management cluster loss | ≤ 1 h | ≤ 4 h |
 
 ## Step 1 — Confirm the backup store is reachable
 
-Velero validates every backup against its BackupStorageLocation (BSL) first. If the store is `Unavailable`, every backup ends in `FailedValidation`.
+Velero checks its storage location (BackupStorageLocation, or BSL) before every backup. If the store is `Unavailable`, every backup ends in `FailedValidation`. So check it first.
 
 ```diagram
 ngb-backup-validation
 ```
 
 ```bash
-adhar restore config                                     # BSLs: provider, phase, bucket, default
+adhar restore config                                     # storage locations: provider, phase, bucket, default
 kubectl -n adhar-system get backupstoragelocation default
 kubectl -n adhar-system get schedules.velero.io
 ```
 
-**Check:** `default` reports phase `Available` against bucket `adhar-backups`, and both `adhar-platform-daily` and `adhar-cluster-weekly` are listed. If the store is `Unavailable`, confirm that the ExternalSecret has produced its Secret:
+**Check:** `default` says `Available` for bucket `adhar-backups`, and both `adhar-platform-daily` and `adhar-cluster-weekly` are listed. If the store is `Unavailable`, make sure the ExternalSecret has made its Secret:
 
 ```bash
 kubectl -n adhar-system get externalsecret velero-s3-credentials
 ```
 
-> **Note:** `adhar backup` and `adhar restore` find Velero by looking for its Deployment in `adhar-system`, then fall back to the upstream `velero` namespace. Set `ADHAR_VELERO_NAMESPACE` to override the lookup.
+> **Note:** `adhar backup` and `adhar restore` look for Velero's Deployment in `adhar-system`, then in the usual `velero` namespace. Set `ADHAR_VELERO_NAMESPACE` to choose another.
 
 ## Step 2 — Opt in the volumes whose files matter
 
-Velero restores objects. It restores a volume's **files** only if that pod volume was opted in when the backup ran. If your namespace holds data outside a CNPG database, such as uploads on a PVC, annotate the pod template in Git:
+Velero restores objects. It restores a volume's **files** only if that volume was opted in when the backup ran. If your namespace keeps data outside a CNPG database, such as uploads on a disk, add this annotation to the pod template in Git:
 
 ```yaml
-# deploy/deployment.yaml (in your application repo)
+# deploy/deployment.yaml (in your app repo)
 spec:
   template:
     metadata:
       annotations:
-        # Comma-separated pod VOLUME names (not PVC names) to file-copy into the backup.
+        # Comma-separated pod VOLUME names (not PVC names) whose files go into the backup.
         backup.velero.io/backup-volumes: uploads
 ```
 
-Leave database volumes out. CNPG covers them, with point-in-time recovery that Velero cannot give you.
+Leave database volumes out. CNPG backs them up, and can restore to a moment in time, which Velero cannot.
 
-The platform's default StorageClass can be node-local, and no volume snapshotter can snapshot node-local storage. For such data, file backup is the only Velero path.
+The platform's default storage can be on the node's own disk, which no snapshot tool can snapshot. For that data, file copies are Velero's only option.
 
-**Check:** once ArgoCD has synced the change, the pod carries the annotation.
+**Check:** once Argo CD has applied the change, the pod has the annotation.
 
 ```bash
 kubectl -n orders get pod -l app=orders-api -o jsonpath='{.items[0].metadata.annotations}'
@@ -125,18 +125,38 @@ kubectl -n orders get pod -l app=orders-api -o jsonpath='{.items[0].metadata.ann
 
 ## Step 3 — Take and check an on-demand backup
 
-```bash
-adhar backup create orders-drill --include-namespaces orders --ttl 24h \
-  --description "restore drill"
-adhar backup status orders-drill        # repeat until the phase settles
-adhar backup verify orders-drill        # exits non-zero unless the phase is Completed
+Take a fresh backup of the namespace, so the drill restores something you know about. This file asks Velero for one:
+
+```yaml
+# orders-drill-backup.yaml
+apiVersion: velero.io/v1
+kind: Backup
+metadata:
+  name: orders-drill
+  namespace: adhar-system            # Velero's namespace on this platform
+  annotations:
+    adhar.io/description: restore drill
+spec:
+  includedNamespaces: [orders]       # only this namespace
+  ttl: 24h0m0s                       # Velero deletes the backup after a day
 ```
 
-`adhar backup create` writes a `velero.io/v1` `Backup` into Velero's namespace, with `ttl` set from `--ttl` (default `720h`, 30 days). Give drill backups a short TTL so Velero's garbage collection removes them.
+```bash
+kubectl create -f orders-drill-backup.yaml
+```
 
-`adhar backup verify` prints warnings and errors, and fails on any phase other than `Completed`. That makes it safe to call from CI.
+Give drill backups a short `ttl` so Velero cleans them up. The shortcut `adhar backup create orders-drill --include-namespaces orders --ttl 24h --description "restore drill"` makes the same object (its `--ttl` default is `720h`, 30 days).
 
-**Check:** `Phase: ● Completed` with `Errors: 0`. A `PartiallyFailed` phase means some items failed. Read them with:
+Then watch it finish and check it:
+
+```bash
+adhar backup status orders-drill        # repeat until the phase stops changing
+adhar backup verify orders-drill        # fails unless the phase is Completed
+```
+
+`adhar backup verify` prints warnings and errors, and fails on any phase other than `Completed`. So you can use it in CI.
+
+**Check:** `Phase: ● Completed` with `Errors: 0`. `PartiallyFailed` means some items failed. See which with:
 
 ```bash
 kubectl -n adhar-system describe backup.velero.io orders-drill
@@ -144,13 +164,15 @@ kubectl -n adhar-system describe backup.velero.io orders-drill
 
 ## Step 4 — Restore into a scratch namespace
 
+Restore the backup into a new namespace next to the live one, so you can look inside without risk.
+
 ```diagram
 hb-restore-drill
 ```
 
-> **Warning:** Do not restore over the live namespace to test a backup. Velero skips objects that already exist, so an in-place restore of a healthy namespace proves almost nothing, and ArgoCD reconciles that namespace from Git regardless.
+> **Warning:** Do not test a backup by restoring over the live namespace. Velero skips objects that already exist, so it proves almost nothing. Argo CD also resets that namespace from Git anyway.
 
-Map the backup into a scratch namespace instead. The `adhar restore` subcommands do not expose namespace mapping, so write the Velero `Restore` yourself:
+The `adhar restore` commands can't restore into a different namespace, so write the Velero `Restore` yourself:
 
 ```yaml
 # orders-drill-restore.yaml
@@ -162,21 +184,21 @@ metadata:
 spec:
   backupName: orders-drill
   namespaceMapping:
-    orders: orders-drill           # restore beside the live namespace, never over it
+    orders: orders-drill           # restore next to the live namespace, never over it
   restorePVs: true                 # bring back opted-in volume files
   excludedResources:
-    # A restored HTTPRoute claims the SAME hostname as the live one and would
-    # start taking a share of real traffic. Leave routes out of a drill.
+    # A restored HTTPRoute uses the SAME hostname as the live one and would
+    # start getting some real traffic. Leave routes out of a drill.
     - httproutes.gateway.networking.k8s.io
 ```
 
 ```bash
 kubectl create -f orders-drill-restore.yaml
 adhar restore status orders-drill-restore
-adhar restore verify orders-drill-restore   # non-zero unless Completed
+adhar restore verify orders-drill-restore   # fails unless Completed
 ```
 
-Then inspect the contents, not only the phase:
+Then look at what came back, not only the phase:
 
 ```bash
 kubectl -n orders-drill get deploy,svc,cm,secret,pvc
@@ -184,28 +206,32 @@ kubectl -n orders-drill rollout status deploy/orders-api --timeout=5m
 kubectl -n orders-drill exec deploy/orders-api -- ls /data/uploads | head   # opted-in volume files
 ```
 
-**Check:** `orders-drill` holds the same Deployments, Services, ConfigMaps, Secrets and PVCs as `orders`. Pods become Ready, and opted-in volumes contain their files.
+**Check:** `orders-drill` has the same Deployments, Services, ConfigMaps, Secrets and PVCs as `orders`. Pods become Ready, and opted-in volumes have their files.
 
 ## Step 5 — Clean up the drill
+
+Delete the scratch copy so it doesn't use resources or confuse anyone.
 
 ```bash
 kubectl delete namespace orders-drill
 kubectl -n adhar-system delete restore.velero.io orders-drill-restore
 ```
 
-Leave the `orders-drill` Backup alone. When its 24-hour TTL expires, Velero deletes both the object and its data in the object store.
+Leave the `orders-drill` Backup alone. After its 24-hour `ttl`, Velero deletes both the object and its data in the store.
 
-**Check:** `kubectl get namespace orders-drill` returns `NotFound`.
+**Check:** `kubectl get namespace orders-drill` says `NotFound`.
 
 ## Step 6 — Recover a database to a point in time
 
-Velero can restore a CNPG `Cluster` object and its PVCs, and `adhar restore database <backup> --namespace team-payments` does that. But Velero restores only volume data that was file-backed, and it cannot pick a moment in time. To restore **data**, use CNPG's own recovery, which replays the base backup and WAL from the bucket.
+Velero can restore a CNPG `Cluster` object and its disks; `adhar restore database <backup> --namespace team-payments` does that. But Velero only restores volume data that was file-copied, and it cannot pick a moment in time. To get **data** back as it was at a given minute, use CNPG's own recovery. It starts from the daily full copy and replays the WAL from the bucket up to the time you choose.
 
 ```diagram
 hb-cnpg-recovery
 ```
 
 ### 6a. Confirm the database is archiving
+
+Recovery needs the WAL to be reaching the bucket, so check that first.
 
 ```bash
 kubectl -n team-payments get cluster payments-db \
@@ -215,11 +241,12 @@ kubectl -n team-payments get cluster payments-db \
 kubectl -n team-payments get scheduledbackup,backups.postgresql.cnpg.io
 ```
 
-**Check:** a recent `lastSuccessfulBackup`, no `lastFailedBackup`, and `ContinuousArchiving` set to `True`.
+**Check:** a recent `lastSuccessfulBackup`, no `lastFailedBackup`, and `ContinuousArchiving` is `True`.
 
-Point-in-time recovery needs a base backup older than the target time. If none exists yet, take one now:
+Recovery needs a full backup taken before the moment you want. If there is none yet, take one now:
 
 ```yaml
+# payments-db-predrill.yaml
 apiVersion: postgresql.cnpg.io/v1
 kind: Backup
 metadata:
@@ -227,19 +254,21 @@ metadata:
   namespace: team-payments
 spec:
   cluster:
-    name: payments-db
+    name: payments-db              # the database to back up
 ```
+
+Apply it with `kubectl apply -f payments-db-predrill.yaml`.
 
 ### 6b. Write a marker, note the time, then change the data
 
-The marker tells you exactly which moment you recovered to. The commands assume the `Database` was created with `databaseName: payments`. If you left the default, the database is called `app`.
+The marker row shows exactly which moment you got back. The commands assume the `Database` has `databaseName: payments`. If you left the default, the database is called `app`.
 
 ```bash
 kubectl -n team-payments exec payments-db-1 -c postgres -- \
   psql -d payments -c "create table if not exists drill(at timestamptz); insert into drill values (now()); select now();"
 ```
 
-Note the timestamp it prints. Let the clock move past it, then simulate the mistake you want to undo:
+Write down the time it prints. Wait a little, then make the mistake you want to undo:
 
 ```bash
 kubectl -n team-payments exec payments-db-1 -c postgres -- psql -d payments -c "delete from drill;"
@@ -249,7 +278,7 @@ kubectl -n team-payments exec payments-db-1 -c postgres -- psql -d payments -c "
 
 ### 6c. Recover into a new cluster
 
-Create the recovery cluster beside the original, under a new name, with **no** `backup` section. CNPG refuses to archive into a path that already holds another cluster's WAL. The connection details below match what the platform's composition writes, so the recovery reads from the same place.
+Create a new database next to the original, with a new name and **no** `backup` section. CNPG refuses to back up into a folder that already holds another database's WAL. The connection details below are the ones the platform's composition uses, so the recovery reads from the same place.
 
 ```yaml
 # payments-db-restore.yaml
@@ -264,13 +293,13 @@ spec:
     size: 20Gi                      # at least the original's size
   bootstrap:
     recovery:
-      source: payments-db           # names the externalClusters entry below
+      source: payments-db           # the externalClusters entry below
       recoveryTarget:
-        targetTime: "<timestamp>"   # just after the marker, before the delete, e.g. "2026-10-15 09:31:00+00"
+        targetTime: "<timestamp>"   # after the marker, before the delete, e.g. "2026-10-15 09:31:00+00"
   externalClusters:
-    - name: payments-db             # must equal the ORIGINAL cluster name (the archive's server name)
+    - name: payments-db             # must be the ORIGINAL database name (the name in the archive)
       barmanObjectStore:
-        destinationPath: s3://adhar-backups/cnpg/payments-db
+        destinationPath: s3://adhar-backups/cnpg/payments-db   # where the original's backups are
         endpointURL: http://rustfs.adhar-system.svc.cluster.local:9000
         s3Credentials:
           accessKeyId: {name: root-creds, key: rootUser}
@@ -279,7 +308,7 @@ spec:
           compression: gzip
 ```
 
-Omit `recoveryTarget` to replay to the end of the archived WAL. Use that after losing a database outright.
+Leave out `recoveryTarget` to replay all the WAL there is. Do that when the whole database is lost.
 
 ```bash
 kubectl apply -f payments-db-restore.yaml
@@ -288,7 +317,7 @@ kubectl -n team-payments exec payments-db-restore-1 -c postgres -- \
   psql -d payments -c "select * from drill;"
 ```
 
-**Check:** the cluster reports a healthy state and the marker row is back, even though it was deleted on the original.
+**Check:** the new database is healthy and the marker row is back, even though you deleted it on the original.
 
 Delete `payments-db-restore` when the drill is done:
 
@@ -296,21 +325,21 @@ Delete `payments-db-restore` when the drill is done:
 kubectl -n team-payments delete clusters.postgresql.cnpg.io payments-db-restore
 ```
 
-> **Note:** To point a live application at a recovered cluster, change its connection Secret and Service name (`payments-db-restore-rw`). The platform does not automate this switch, so rehearse it in staging.
+> **Note:** To move a live app onto a recovered database, change its connection Secret and Service name (`payments-db-restore-rw`). The platform does not do this switch for you, so practise it in staging.
 
 ## Keep proving it works
 
-A one-off drill goes stale. Make these checks routine:
+A drill you did once goes stale. Make these checks regular:
 
-| Cadence | Action | Command or signal |
+| How often | What | Command or signal |
 |---|---|---|
-| Continuously | Alert on any CNPG cluster with a `lastFailedBackup`, and on object-store PVC usage above 80% | kube-prometheus ships a Velero dashboard; see [Observability](/docs/operations/observability) |
+| All the time | Alert on any CNPG database with a `lastFailedBackup`, and on object-store disk use above 80% | kube-prometheus has a Velero dashboard; see [Observability](/docs/operations/observability) |
 | Daily, in CI | Fail the pipeline if last night's platform backup did not complete | `adhar backup list --detailed --limit 5`, then `adhar backup verify <name>` |
-| Monthly | Namespace drill (Steps 3–5) and a point-in-time drill (Step 6) on non-production | — |
-| Monthly | Reconstructability drill: on the 1st, the platform creates a drill `Cluster` and records time-to-Ready against a 1-hour SLO | Requires Crossplane's `--enable-operations`. Review the verdict, then `kubectl -n adhar-system delete clusters.platform.adhar.io drill-reconstructability` |
-| Quarterly | Full management-cluster restore into an isolated VPC | Runbook in [Production](/docs/operations/production) |
+| Monthly | Namespace drill (Steps 3–5) and a point-in-time drill (Step 6), not in production | — |
+| Monthly | Rebuild drill: on the 1st, the platform creates a drill `Cluster` and records how long it takes to be Ready, against a 1-hour goal | Needs Crossplane's `--enable-operations`. Read the result, then `kubectl -n adhar-system delete clusters.platform.adhar.io drill-reconstructability` |
+| Quarterly | Full management-cluster restore into a separate network (VPC) | Runbook in [Production](/docs/operations/production) |
 
-To run the reconstructability drill now, run the CronOperation's template once:
+To run the rebuild drill now, run its template once. This copies the template from the scheduled job (CronOperation) into a one-off Operation:
 
 ```bash
 kubectl get cronoperation adhar-reconstructability-drill -o jsonpath='{.spec.operationTemplate}' | \
@@ -321,56 +350,56 @@ kubectl get operations -o jsonpath='{range .items[*]}{.status.pipeline[*].output
 
 ## Schedules for your own namespaces
 
-The weekly schedule already covers every namespace's objects. For a tighter RPO on a team namespace, add a daily Schedule in Velero's namespace:
+The weekly schedule already covers every namespace's objects. To lose less data from a team namespace, add a daily Schedule in Velero's namespace:
 
 ```yaml
 apiVersion: velero.io/v1
 kind: Schedule
 metadata:
   name: orders-daily
-  namespace: adhar-system           # Velero only acts on Schedules in its own namespace
+  namespace: adhar-system           # Velero only uses Schedules in its own namespace
 spec:
-  schedule: "30 2 * * *"            # five-field cron, UTC
+  schedule: "30 2 * * *"            # five-field cron, UTC: 02:30 every day
   template:
-    includedNamespaces: [orders]
+    includedNamespaces: [orders]    # only this namespace
     snapshotVolumes: false
-    defaultVolumesToFsBackup: false # keep file backup opt-in
+    defaultVolumesToFsBackup: false # keep volume file copies opt-in
     storageLocation: default
-    ttl: 336h0m0s                   # 14 days
+    ttl: 336h0m0s                   # keep each backup 14 days
 ```
 
-Three things to know:
+Apply it with `kubectl apply -f orders-daily.yaml`. Three things to know:
 
-- **`adhar backup schedule create` is unscoped.** `adhar backup schedule create orders-daily --interval daily --time 02:30` also creates a Schedule, but its template is empty, which means every namespace. Use the manifest for a scoped schedule.
-- **Cron formats differ.** Velero cron has five fields. A CNPG `ScheduledBackup` has **six**, and the first is seconds. CNPG accepts a five-field string, but then runs at a different time than it reads.
-- **The `BackupPolicy` resource is `status:in-progress`.** Its composition (`examples/backup-policy.yaml`) writes its Schedule and BackupStorageLocation into a `velero` namespace, but this platform runs Velero in `adhar-system`. The schema accepts `verification` and `notifications` fields that nothing renders. Use plain Velero Schedules.
+- **`adhar backup schedule create` covers everything.** `adhar backup schedule create orders-daily --interval daily --time 02:30` also makes a Schedule, but with an empty template, which means every namespace. Use the file for a schedule limited to one namespace.
+- **Cron formats differ.** Velero cron has five fields. A CNPG `ScheduledBackup` has **six**, and the first is seconds. CNPG accepts five fields, but then runs at a different time than it seems to say.
+- **The `BackupPolicy` resource is `status:in-progress`.** Its composition (`examples/backup-policy.yaml`) writes its Schedule and storage location into a `velero` namespace, but this platform runs Velero in `adhar-system`. The schema also accepts `verification` and `notifications` fields that do nothing yet. Use plain Velero Schedules.
 
 ## Moving backups off-cluster
 
 | Tool | Where to change it | Note |
 |---|---|---|
-| Velero | `platform/stack/packages/core/velero/values.yaml` → `configuration.backupStorageLocation` (`bucket`, `prefix`, `config.s3Url`, `config.region`, `credential`), then `./generate-manifests.sh` and `adhar upgrade` | Keep `prefix: velero`. Supply a credential Secret holding an AWS-INI profile under the key `cloud` |
-| Team databases | `Database` parameter `backupBucket` changes only the bucket | The local composition hard-codes the in-cluster RustFS endpoint, so a different endpoint means changing `compositions/database/local-cnpg.yaml` |
-| Platform databases | Each database's `barmanObjectStore` | Same `destinationPath` / `endpointURL` / `s3Credentials` shape as in Step 6c |
+| Velero | `platform/stack/packages/core/velero/values.yaml` → `configuration.backupStorageLocation` (`bucket`, `prefix`, `config.s3Url`, `config.region`, `credential`), then `./generate-manifests.sh` and `adhar upgrade` | Keep `prefix: velero`. Provide a Secret with an AWS-style credentials file under the key `cloud` |
+| Team databases | The `Database` parameter `backupBucket` changes only the bucket | The local composition always uses the in-cluster RustFS address, so a different address means changing `compositions/database/local-cnpg.yaml` |
+| Platform databases | Each database's `barmanObjectStore` | Same `destinationPath` / `endpointURL` / `s3Credentials` fields as in Step 6c |
 
 ## Troubleshooting
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| Every backup is `FailedValidation`; Velero itself looks Healthy | BackupStorageLocation `Unavailable`, usually because its credential Secret is missing | Check `kubectl -n adhar-system get bsl default` and the `velero-s3-credentials` ExternalSecret |
-| BSL `Unavailable: invalid top-level directories: [cnpg]` | The Velero `prefix` was removed, so Velero sees CNPG's directories at the root | Restore `prefix: velero` in the package values |
-| `namespaces "velero" not found` from `adhar backup` | An older CLI assumes upstream's namespace | Upgrade the CLI, or set `ADHAR_VELERO_NAMESPACE=adhar-system` |
-| Every CNPG database logs `barman-cloud-wal-archive: exit status 4` | Object store full, so WAL archiving stops everywhere at once | Expand the store's PVC, keep `retentionPolicy: 7d`, move off-cluster |
-| A backup is `PartiallyFailed` and the object store is filling | File backup turned on for all volumes (`defaultVolumesToFsBackup: true`) | Keep it `false`; opt volumes in by annotation |
-| Restore `Completed` but volumes are empty | The pod volume was not opted in, or it is node-local storage that cannot be snapshotted | Annotate with `backup.velero.io/backup-volumes`; use CNPG for databases |
+| Every backup is `FailedValidation`; Velero itself looks Healthy | The storage location is `Unavailable`, usually because its login Secret is missing | Check `kubectl -n adhar-system get bsl default` and the `velero-s3-credentials` ExternalSecret |
+| Storage location `Unavailable: invalid top-level directories: [cnpg]` | The Velero `prefix` was removed, so Velero sees CNPG's folders at the top | Put back `prefix: velero` in the package values |
+| `namespaces "velero" not found` from `adhar backup` | An older CLI expects Velero's usual namespace | Upgrade the CLI, or set `ADHAR_VELERO_NAMESPACE=adhar-system` |
+| Every CNPG database logs `barman-cloud-wal-archive: exit status 4` | The object store is full, so WAL backups stop everywhere at once | Grow the store's disk, keep `retentionPolicy: 7d`, move off-cluster |
+| A backup is `PartiallyFailed` and the object store is filling | File copies are on for all volumes (`defaultVolumesToFsBackup: true`) | Keep it `false`; opt volumes in with the annotation |
+| Restore `Completed` but volumes are empty | The volume was not opted in, or it is on the node's own disk, which cannot be snapshotted | Add `backup.velero.io/backup-volumes`; use CNPG for databases |
 | Restore `Completed` but objects missing in place | Velero skips objects that already exist | Restore into a mapped namespace, or delete the objects first |
-| Drill pods take live traffic | A restored HTTPRoute claims the live hostname | Exclude `httproutes.gateway.networking.k8s.io` from drill restores |
-| Recovery cluster fails its WAL archive check | The new cluster has a `backup` section pointing at an archive that already has data | Recover with no `backup` section, or a fresh `destinationPath` |
-| Base backups run at an odd hour | Five-field cron in a CNPG `ScheduledBackup` | Use six fields: `"0 30 1 * * *"` |
+| Drill pods get live traffic | A restored HTTPRoute uses the live hostname | Exclude `httproutes.gateway.networking.k8s.io` from drill restores |
+| Recovered database fails its WAL archive check | The new database has a `backup` section pointing at a folder that already has data | Recover with no `backup` section, or a new `destinationPath` |
+| Full backups run at an odd hour | A five-field cron in a CNPG `ScheduledBackup` | Use six fields: `"0 30 1 * * *"` |
 
 ## Next steps
 
-- [Production](/docs/operations/production) — topology, hardening and the management-cluster recovery runbook.
+- [Production](/docs/operations/production) — layout, hardening and the management-cluster recovery runbook.
 - [Upgrade the Platform](/docs/guides/upgrade-the-platform) — take a checked backup before every upgrade.
 - [Run a Multi-Cluster Fleet](/docs/guides/run-a-fleet) — workload clusters you rebuild from Git instead of restoring.
-- [Deploy a Database-Backed Service](/docs/guides/deploy-a-database-backed-service) — the `Database` request whose backups you just drilled.
+- [Deploy a Database-Backed Service](/docs/guides/deploy-a-database-backed-service) — the `Database` whose backups you just practised.

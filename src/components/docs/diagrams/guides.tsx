@@ -190,11 +190,11 @@ const RequestPath = () => (
 
 const SourceOfTruth = () => (
   <Flow
-    label="The source of truth: you edit the Adhar checkout, adhar upgrade pushes it to the in-cluster Gitea that holds ArgoCD's desired state, and ArgoCD syncs it onto the cluster objects in adhar-system."
+    label="The source of truth: you edit your copy of the stack, adhar upgrade pushes it to the in-cluster Gitea that holds ArgoCD's desired state, and ArgoCD syncs it onto the cluster objects in adhar-system."
     nodes={[
       {
-        title: "your Adhar checkout",
-        lines: ["platform/stack/packages/", "<cat>/<pkg>/", "(you edit here)"],
+        title: "your stack copy",
+        lines: ["stack/packages/", "<cat>/<pkg>/", "(you edit here)"],
         tone: "primary",
       },
       {

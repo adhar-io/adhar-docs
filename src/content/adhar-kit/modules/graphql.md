@@ -7,7 +7,7 @@ path: "/adhar-kit/modules/graphql"
 
 # GraphQL
 
-`adhar-kit-graphql` hardens a Spring for GraphQL endpoint. It rejects over-deep and over-complex queries before any resolver runs, adds optional per-client cost rate limiting, a query allow-list and Apollo persisted queries, enforces an `@auth` field directive, maps exceptions to safe GraphQL errors, and feeds your batch loaders into the per-request `DataLoaderRegistry`. Use it when you expose GraphQL to clients you do not control.
+`adhar-kit-graphql` adds safety limits to a Spring for GraphQL endpoint. It rejects queries that are too deep or too big before any of your code runs. It can also rate-limit each client by query cost, allow only known queries, cache Apollo persisted queries, check an `@auth` rule on fields, turn exceptions into safe errors, and register your batch loaders for every request. Use it when you expose GraphQL to clients you do not control.
 
 ## At a glance
 
@@ -20,27 +20,9 @@ path: "/adhar-kit/modules/graphql"
 | Dependencies | Required: `adhar-kit-commons`. Optional, and you add them: `spring-boot-starter-graphql` (the auto-configuration needs `graphql.GraphQL` and `RuntimeWiringConfigurer`), `spring-boot-starter-security` (introspection gate, `@auth`), `spring-boot-starter-validation` (`InputValidator`), `micrometer-core` (resolver timer) |
 | Frameworks | Spring Boot (Spring for GraphQL) for everything that runs on a request. `PaginationUtils`, `QueryCostEstimator` and `GraphQlSchemaRegistry` have no Spring dependency |
 
-## How it works
+## Quick start
 
-Every guard is a Spring for GraphQL `WebGraphQlInterceptor` or a graphql-java `Instrumentation` bean. Spring Boot picks them up automatically. Interceptors run before execution, the depth and complexity limits run after validation but before any data fetcher, and `@auth` is checked as each protected field is fetched.
-
-```diagram
-nkb-graphql-request-path
-```
-
-| Stage | Component | Present when | On rejection |
-| --- | --- | --- | --- |
-| Interceptor | `PersistedQueryInterceptor` | `persisted-queries.enabled=true` | `PersistedQueryNotFound` error for an unknown hash; hash mismatch error |
-| Interceptor | `AllowedQueryInterceptor` | `allow-list.enabled=true` | `QueryNotAllowed` error (`code: QUERY_NOT_ALLOWED`) |
-| Interceptor | `QueryCostRateLimitInterceptor` | `rate-limit.enabled=true` | `RateLimited` error (`code: RATE_LIMITED`, with `cost`) |
-| Interceptor | `GraphQlSecurityInterceptor` | Spring Security on the classpath | Fails the request with `SecurityException` (introspection off, or anonymous with `require-authentication`) |
-| Pre-execution | `QueryComplexityInstrumentation` (graphql-java `MaxQueryDepthInstrumentation` + `MaxQueryComplexityInstrumentation`) | Always | `AbortExecutionException`; no resolver runs |
-| Field fetch | `FieldAuthorizationInstrumentation` | Spring Security on the classpath and `security.field-authorization-enabled=true` | That field is `null` with an `UNAUTHORIZED` error; siblings still resolve |
-| Field fetch | `ResolverTracingInstrumentation` | `tracing.enabled=true` and a `MeterRegistry` | — |
-
-The module declares no order between its interceptors. A rejected query still returns HTTP 200 with an `errors` array, so clients must branch on `errors`, not on the status code.
-
-## Add it
+**1. Add the module and Spring for GraphQL.** Add `spring-boot-starter-security` too if you use `@auth` or want introspection blocked.
 
 ```xml
 <dependency>
@@ -54,13 +36,73 @@ The module declares no order between its interceptors. A rejected query still re
 </dependency>
 ```
 
-Add `spring-boot-starter-security` if you use `@auth` or the introspection gate.
+**2. Set the limits in `application.yaml`.**
 
-## Use it
+```yaml
+adhar:
+  graphql:
+    max-query-depth: 10            # deeper queries are rejected before any resolver runs
+    max-query-complexity: 200      # one point per field; bigger queries are rejected
+    introspection-enabled: false   # hide __schema/__type (enforced only with Spring Security present)
+    rate-limit:
+      enabled: true                # each client gets a bucket of points
+      capacity: 1000               # bucket size
+      refill-per-second: 100.0     # points added back each second
+      client-id-header: X-Client-Id
+```
+
+**3. Write a normal Spring for GraphQL controller.** The limits apply to it with no extra code.
+
+```java
+import org.springframework.graphql.data.method.annotation.Argument;
+import org.springframework.graphql.data.method.annotation.QueryMapping;
+import org.springframework.stereotype.Controller;
+
+@Controller
+public class ProductGraphQlController {
+
+    private final ProductRepository products;
+
+    public ProductGraphQlController(ProductRepository products) {
+        this.products = products;
+    }
+
+    @QueryMapping
+    public Product product(@Argument Long id) {
+        return products.findById(id).orElse(null);
+    }
+}
+```
+
+> **Check:** send a query nested more than 10 levels deep. The response is HTTP 200 with an `errors` entry and no data, and your resolver never runs.
+
+## How it works
+
+Every guard is a Spring for GraphQL `WebGraphQlInterceptor` or a graphql-java `Instrumentation` bean, and Spring Boot picks them up by itself. Interceptors run before the query starts. The depth and size limits run after the query is parsed, before any data fetcher (resolver). `@auth` is checked as each protected field is fetched.
+
+```diagram
+nkb-graphql-request-path
+```
+
+| Stage | Component | Present when | On rejection |
+| --- | --- | --- | --- |
+| Interceptor | `PersistedQueryInterceptor` | `persisted-queries.enabled=true` | `PersistedQueryNotFound` error for an unknown hash; an error when the hash does not match |
+| Interceptor | `AllowedQueryInterceptor` | `allow-list.enabled=true` | `QueryNotAllowed` error (`code: QUERY_NOT_ALLOWED`) |
+| Interceptor | `QueryCostRateLimitInterceptor` | `rate-limit.enabled=true` | `RateLimited` error (`code: RATE_LIMITED`, with `cost`) |
+| Interceptor | `GraphQlSecurityInterceptor` | Spring Security on the classpath | Fails the request with `SecurityException` (introspection off, or anonymous with `require-authentication`) |
+| Before execution | `QueryComplexityInstrumentation` (graphql-java `MaxQueryDepthInstrumentation` + `MaxQueryComplexityInstrumentation`) | Always | `AbortExecutionException`; no resolver runs |
+| Field fetch | `FieldAuthorizationInstrumentation` | Spring Security on the classpath and `security.field-authorization-enabled=true` | That field is `null` with an `UNAUTHORIZED` error; the other fields still resolve |
+| Field fetch | `ResolverTracingInstrumentation` | `tracing.enabled=true` and a `MeterRegistry` | — |
+
+The module sets no order between its interceptors.
+
+> **Warning:** a rejected query still returns **HTTP 200** with an `errors` array. Clients must check `errors`, not the status code.
+
+## More ways to use it
 
 ### Batch loading
 
-Register loaders on the injected `DataLoaderRegistrar` bean. Spring for GraphQL calls `registerDataLoaders` once per request, so each request gets fresh `DataLoader`s (batching window and cache live for one request). The `BatchLoaderFunction` itself is a shared singleton and must be thread-safe.
+Without batching, a list of 50 products makes 50 separate supplier lookups (the "N+1" problem). A *batch loader* collects those ids and loads them in one call. Register loaders on the injected `DataLoaderRegistrar` bean. Spring for GraphQL calls `registerDataLoaders` once per request, so each request gets fresh `DataLoader`s (the batching window and cache last one request). The `BatchLoaderFunction` itself is shared, so it must be thread-safe.
 
 ```java
 import com.adhar.kit.graphql.dataloader.DataLoaderRegistrar;
@@ -76,11 +118,11 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 @Controller
-public class ProductGraphQlController {
+public class SupplierGraphQlController {
     private final DataLoaderRegistrar registrar;
     private final SupplierRepository suppliers;
 
-    public ProductGraphQlController(DataLoaderRegistrar registrar, SupplierRepository suppliers) {
+    public SupplierGraphQlController(DataLoaderRegistrar registrar, SupplierRepository suppliers) {
         this.registrar = registrar;
         this.suppliers = suppliers;
     }
@@ -103,9 +145,9 @@ public class ProductGraphQlController {
 }
 ```
 
-Return the future; calling `.join()` in the resolver brings back N+1. `CompositeBatchLoaderRegistry` is the `BatchLoaderRegistry` bean, so `@BatchMapping` and `forName(...)` registrations land in the same per-request registry.
+Return the future. Calling `.join()` in the resolver brings N+1 back. `CompositeBatchLoaderRegistry` is the `BatchLoaderRegistry` bean, so `@BatchMapping` and `forName(...)` registrations end up in the same per-request registry.
 
-### Field-level authorization
+### Field-level access rules
 
 Declare the directive in your schema and mark protected fields:
 
@@ -120,8 +162,8 @@ type Product {
 ```
 
 - Roles match with or without the `ROLE_` prefix on either side.
-- An empty role list requires only an authenticated caller.
-- The check reads `SecurityContextHolder` on the thread that runs the fetcher. Work you hand to your own executor loses the context.
+- An empty role list only requires a logged-in caller.
+- The check reads `SecurityContextHolder` on the thread that runs the fetcher. Work you hand to your own thread pool loses the login.
 
 ### Pagination and validation
 
@@ -131,7 +173,7 @@ InputValidator.ValidationResult result = inputValidator.validate(createProductIn
 if (!result.isValid()) { /* result.errors(): field + message */ }
 ```
 
-Cursors are Base64-encoded offsets, stable only while the list order is stable. `fromList` throws `IllegalArgumentException` for a negative `first` and does not cap it; enforce a page-size ceiling yourself.
+Cursors are Base64-encoded offsets. They stay correct only while the list order stays the same. `fromList` throws `IllegalArgumentException` for a negative `first` and does not cap it; set your own page-size limit.
 
 ### Errors
 
@@ -147,49 +189,49 @@ Cursors are Base64-encoded offsets, stable only while the list order is stable. 
 
 ### The facade
 
-`GraphQlFacade.getInstance()` builds its own `GraphQlSchemaRegistry`, `DataLoaderRegistrar`, `InputValidator` and default `GraphQlProperties`; they are not the Spring beans. A loader registered through `adhar.getGraphQl().registerBatchLoader(...)` never reaches a request, and `getProperties()` ignores your configuration. Use the facade for `paginate` and `validate`; inject the beans for everything else.
+`GraphQlFacade.getInstance()` creates its own `GraphQlSchemaRegistry`, `DataLoaderRegistrar`, `InputValidator` and default `GraphQlProperties`. They are **not** the Spring beans. A loader registered through `adhar.getGraphQl().registerBatchLoader(...)` never reaches a request, and `getProperties()` ignores your configuration. Use the facade for `paginate` and `validate`; inject the beans for everything else.
+
+## Monitoring
+
+- **Metrics:** with `tracing.enabled`, timer `graphql.resolver` tagged `parent` and `field`. The module emits nothing else.
+- **Health:** `GraphQlFacade.health()` counts the facade's own registries, not the beans, so it does not reflect your app.
+- **Startup:** `AllowedQueryRegistry` loads the allow-list folder at startup even when the allow-list is off. Look for `Registering GraphQL field-level authorization instrumentation` in the log to confirm `@auth` is active.
+- **Who a client is, for rate limits:** the client-id header, then the logged-in user, then the remote address, then one shared `anonymous` bucket.
 
 ## Configuration
 
-| Property | Type | Default | Description |
+| Property | Type | Default | What it does |
 | --- | --- | --- | --- |
 | `adhar.graphql.enabled` | boolean | `true` | Registers the module's beans |
-| `adhar.graphql.introspection-enabled` | boolean | `false` | Allow `__schema`/`__type` queries (enforced by `GraphQlSecurityInterceptor`) |
-| `adhar.graphql.max-query-depth` | int | `10` | Maximum selection depth |
-| `adhar.graphql.max-query-complexity` | int | `200` | Maximum field-count score |
-| `adhar.graphql.security.require-authentication` | boolean | `false` | Reject anonymous requests |
-| `adhar.graphql.security.field-authorization-enabled` | boolean | `true` | Enforce `@auth` |
-| `adhar.graphql.persisted-queries.enabled` | boolean | `false` | Apollo automatic persisted queries |
-| `adhar.graphql.persisted-queries.max-cache-size` | int | `1000` | Cached query texts |
-| `adhar.graphql.allow-list.enabled` | boolean | `false` | Reject queries not on the allow-list |
+| `adhar.graphql.introspection-enabled` | boolean | `false` | Allows `__schema`/`__type` queries (enforced by `GraphQlSecurityInterceptor`) |
+| `adhar.graphql.max-query-depth` | int | `10` | Deepest nesting allowed |
+| `adhar.graphql.max-query-complexity` | int | `200` | Most fields allowed (one point each) |
+| `adhar.graphql.security.require-authentication` | boolean | `false` | Rejects anonymous requests |
+| `adhar.graphql.security.field-authorization-enabled` | boolean | `true` | Enforces `@auth` |
+| `adhar.graphql.persisted-queries.enabled` | boolean | `false` | Apollo automatic persisted queries (clients send a hash instead of the full text) |
+| `adhar.graphql.persisted-queries.max-cache-size` | int | `1000` | Query texts kept |
+| `adhar.graphql.allow-list.enabled` | boolean | `false` | Rejects queries not on the allow-list |
 | `adhar.graphql.allow-list.location` | string | `graphql/allowed-queries` | Classpath folder of `*.graphql` / `*.gql` files |
-| `adhar.graphql.rate-limit.enabled` | boolean | `false` | Per-client token bucket charged by query cost |
+| `adhar.graphql.rate-limit.enabled` | boolean | `false` | A bucket of points per client, charged by query cost |
 | `adhar.graphql.rate-limit.capacity` | long | `1000` | Bucket size |
-| `adhar.graphql.rate-limit.refill-per-second` | double | `100.0` | Refill rate |
-| `adhar.graphql.rate-limit.client-id-header` | string | `X-Client-Id` | Header that identifies a client |
-| `adhar.graphql.rate-limit.max-clients` | int | `10000` | Buckets kept (LRU) |
-| `adhar.graphql.tracing.enabled` | boolean | `false` | Time each resolver into a Micrometer timer |
-| `adhar.graphql.tracing.apollo-tracing-enabled` | boolean | `false` | Add the Apollo `tracing` extension to responses |
-| `adhar.graphql.tracing.include-trivial-data-fetchers` | boolean | `false` | Also time plain property fetchers |
-| `adhar.graphql.cors-enabled` | boolean | `true` | Bound but not used by the module |
-| `adhar.graphql.pagination.default-page-size` | int | `20` | Bound and logged only; `PaginationUtils` does not read it |
-| `adhar.graphql.pagination.max-page-size` | int | `100` | Bound and logged only; not enforced |
+| `adhar.graphql.rate-limit.refill-per-second` | double | `100.0` | Points added back each second |
+| `adhar.graphql.rate-limit.client-id-header` | string | `X-Client-Id` | Header that names a client |
+| `adhar.graphql.rate-limit.max-clients` | int | `10000` | Buckets kept (least recently used go first) |
+| `adhar.graphql.tracing.enabled` | boolean | `false` | Times each resolver into a Micrometer timer |
+| `adhar.graphql.tracing.apollo-tracing-enabled` | boolean | `false` | Adds the Apollo `tracing` extension to responses |
+| `adhar.graphql.tracing.include-trivial-data-fetchers` | boolean | `false` | Also times plain property fetchers |
+| `adhar.graphql.cors-enabled` | boolean | `true` | Accepted but not used by the module |
+| `adhar.graphql.pagination.default-page-size` | int | `20` | Accepted and logged only; `PaginationUtils` does not read it |
+| `adhar.graphql.pagination.max-page-size` | int | `100` | Accepted and logged only; not enforced |
 
 Every bean is `@ConditionalOnMissingBean`, so your own bean replaces the default.
 
-## Operations
-
-- **Metrics:** with `tracing.enabled`, timer `graphql.resolver` tagged `parent` and `field`. Nothing else is emitted by this module.
-- **Health:** `GraphQlFacade.health()` reports counts from the facade's own registries, not the beans, so it does not reflect your application.
-- **Startup:** `AllowedQueryRegistry` loads the allow-list folder at startup even when enforcement is off. Look for `Registering GraphQL field-level authorization instrumentation` in the log to confirm `@auth` is active.
-- **Rate-limit identity:** the client-id header, then the authenticated principal, then the remote address, then one shared `anonymous` bucket.
-
 ## Limits
 
-- Complexity is a field count (one point per field, fragments expanded), not a cost estimate. Pair it with `rate-limit` for load control.
-- Without Spring Security on the classpath, `@auth` directives and the introspection gate do nothing, with no error.
-- The allow-list accepts a request whose operation name matches an allow-listed operation, whatever its document. Clients choose the operation name, so treat the allow-list as a guard against accidents, not as access control.
-- Evicted rate-limit buckets return full; a client that rotates `X-Client-Id` values beyond `max-clients` escapes the limit.
+- The size limit counts fields (one point per field, fragments expanded). It is not a cost estimate. Pair it with `rate-limit` to control load.
+- Without Spring Security on the classpath, `@auth` and the introspection gate do nothing, with no error.
+- The allow-list accepts any request whose operation name matches an allowed operation, whatever the query text. Clients choose the operation name, so treat the allow-list as a guard against mistakes, not as access control.
+- A rate-limit bucket that was dropped comes back full. A client that rotates `X-Client-Id` values beyond `max-clients` escapes the limit.
 - `adhar-kit-test-commons` has no GraphQL helpers; use Spring for GraphQL's `GraphQlTester`.
 
 ## Next steps
