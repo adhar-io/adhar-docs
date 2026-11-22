@@ -7,11 +7,121 @@ path: "/docs"
 
 # Overview
 
-**Adhar** is a free, open-source platform for building, shipping and running software. You install it with one command, `adhar up`, and get a complete set of tools your teams share: a Git server, a build system, a container registry, sign-on, dashboards and more. It runs on your laptop, on five public clouds, or on your own machines.
+**Adhar is a complete software platform you install with one command.** It gives your team everything it needs to build, ship and run software: a Git server, builds, a container registry, deployments, sign-on, monitoring, project tracking, design tools and more. All of it is open source, already connected, and runs in your own cloud or on your laptop.
 
 The name comes from the Sanskrit **अधार (Adhāra)**, "foundation".
 
 > **Active development.** Adhar changes quickly. Try it somewhere non-critical first, and check the [Roadmap](/docs/reference/roadmap) for what is planned.
+
+## Why teams choose Adhar
+
+Every software company ends up needing the same things: somewhere to keep code, a way to build and deploy it, logins, dashboards, alerts, a task tracker, a design tool. Usually you buy each one as a separate service, then spend months wiring them together. Adhar gives you all of them at once, already wired.
+
+```diagram
+nst-sprawl-vs-platform
+```
+
+| | What it means for you |
+|---|---|
+| **Skip the platform project** | Big companies spend months designing how code is built, deployed, secured and monitored. Adhar ships that design ready to use. A small team gets the same foundation on day one, without hiring a platform team first |
+| **Stop paying for twenty tools** | Code hosting, CI, a registry, issue tracking, design, monitoring, on-call, sign-on, secrets, analytics: Adhar includes an open-source tool for each. No per-seat fees and no stack of monthly invoices |
+| **Everything already connected** | One login works for every tool. Every app is built, scanned, signed and deployed the same way. Every tool reports into the same dashboards. You do not write glue code |
+| **You own it** | Apache 2.0, no paid tier and no locked features. It runs in your cloud account, so your code and data stay with you. Hosted [Adhar Cloud](/pricing) is the same platform, and you can move between the two |
+
+### Who gets the most out of it
+
+- **Startups** that want production-grade engineering from the first commit, without spending money or months on infrastructure.
+- **Small and mid-sized companies** paying for a growing pile of SaaS tools, and tired of the bills, the separate logins and the gaps between them.
+- **Larger organisations** that want one standard way to build and run software across many teams.
+
+## Replace the tool sprawl
+
+Each row is a job most teams pay a separate service for. Adhar ships an open-source tool for it, connected to the rest of the platform: it signs in with your company login, deploys through Git, and shows up in the same monitoring.
+
+**On by default** means the tool is turned on in the production profile, which cloud installs use. **Opt-in** tools are in the catalogue and turn on with one line. See [Platform Services](/docs/core-concepts/platform-services) for how.
+
+### Build and ship
+
+| You need | Usually a paid service such as | In Adhar | Default |
+|---|---|---|---|
+| Code hosting | GitHub, GitLab | **Gitea** | Always on |
+| Builds (CI) | GitHub Actions, CircleCI | **Tekton** with Cloud Native Buildpacks | On by default |
+| Container registry | Docker Hub, a cloud registry | **Harbor** | On by default |
+| Security scanning | Snyk | **Trivy**, with **Kyverno** policies | On by default |
+| Deployments and promotion | A hosted CD service | **Argo CD**, **Kargo** and **Argo Rollouts** | On by default |
+| Cloud dev environments | GitHub Codespaces | **Coder** | On by default |
+| AI pull-request review | A hosted AI review bot | **PR-Agent** | On by default |
+
+### Plan and design
+
+| You need | Usually a paid service such as | In Adhar | Default |
+|---|---|---|---|
+| Issue and project tracking | Jira, Linear | **Plane** | On by default |
+| Design and prototyping | Figma | **Penpot** | On by default |
+| Headless CMS | Contentful | **Strapi** | On by default |
+| Translations | Lokalise, Crowdin | **Tolgee** | On by default |
+| Spreadsheet-style database | Airtable | **Baserow** | Opt-in |
+| Workflow automation | Zapier | **n8n** | Opt-in |
+| Internal tools | Retool | **ToolJet** | Opt-in |
+
+### Run and observe
+
+| You need | Usually a paid service such as | In Adhar | Default |
+|---|---|---|---|
+| Monitoring, logs and traces | Datadog, New Relic | **Prometheus**, **Grafana**, **Loki**, **Tempo**, **Mimir** | On by default |
+| On-call and incident alerts | PagerDuty, Opsgenie | **Grafana OnCall** | On by default |
+| Company sign-on | Okta, Auth0 | **Keycloak** | On by default |
+| Secrets management | A hosted secrets vault | **OpenBao**, with **External Secrets** | On by default |
+| Product analytics and feature flags | Mixpanel, LaunchDarkly | **PostHog** | On by default |
+| Backups | A backup service | **Velero** | On by default |
+
+### Data and AI
+
+| You need | Usually a paid service such as | In Adhar | Default |
+|---|---|---|---|
+| Databases and caches | A managed database service | **CloudNativePG** (PostgreSQL), **Valkey** | On by default |
+| Object storage | Amazon S3 | **RustFS**, S3-compatible | On by default |
+| Data pipelines (ELT) | Fivetran | **Airbyte** | On by default |
+| Data warehouse | Snowflake | **Trino** on an Iceberg lakehouse | On by default |
+| Business dashboards | Looker, Tableau | **Metabase** | On by default |
+| Event streaming | A managed Kafka service | **Kafka** (Strimzi) | On by default |
+| Large language models | A hosted model API | **vLLM** with **llm-d**: open models served inside your cluster | Opt-in (needs GPU nodes for large models) |
+
+The [Integrations](/integrations) page lists all 100+ packages, searchable.
+
+> **Note:** Open source means no licence fees, not no cost at all. The tools run on your own cloud machines, so you pay for the compute and storage they use. Turn off what you do not need with one line in Git.
+
+## How Adhar is different
+
+Container platforms such as **Red Hat OpenShift** and **Cloud Foundry** (Pivotal Cloud Foundry, now VMware Tanzu) are mainly about *running* apps: they give you a reliable place to deploy containers. Portal-style developer platforms, such as a self-built **Backstage** or a hosted portal, are mainly a *front page* over tools you still have to choose, buy and connect.
+
+Adhar starts earlier, at how software is **designed and built**. It gives your team the whole path from an idea to production, and the building blocks your architecture is made of.
+
+| | OpenShift | Cloud Foundry (PCF / Tanzu) | Portal-style IDPs | **Adhar** |
+|---|---|---|---|---|
+| **What it mainly is** | An enterprise Kubernetes distribution | A platform-as-a-service: you push code, it runs it | A developer portal and catalogue | A complete, integrated developer platform |
+| **Where the work starts** | At deployment | At `cf push` | At the catalogue | At the idea: planning, design, code, delivery, operations |
+| **Starting a new service** | Bring your own code and pipeline | Bring your own code; buildpacks build it | Templates, if you write them | Ready-made [templates](/examples) that produce a working, tested, deployable service |
+| **Application code** | Not covered | Not covered | Not covered | [Adhar Kit](/adhar-kit) libraries for logging, metrics, tracing, security, resilience, batch and more |
+| **Architecture building blocks** | Operators you install and wire per team | A service marketplace (brokers) | Whatever your tools offer | One API for each: `Database`, `Cache`, `Bucket`, `Queue`, `Topic`, `BatchJob`, `Function`, `Application`, `Project` |
+| **How you change things** | Console, CLI or Git, your choice | Mostly imperative: `cf push`, `cf bind-service` | Through the tools behind the portal | Git only: every change is a reviewed commit, and the platform applies it |
+| **Planning and design tools** | Not included | Not included | Linked, if you have them | Included: Plane for issues, Penpot for design |
+| **Kubernetes underneath** | Its own distribution | Hidden from developers | Whatever you run | Plain upstream Kubernetes on any cloud or your laptop, fully visible |
+| **Licence** | Commercial subscription | Commercial (open-source core) | Varies | Apache 2.0, no paid tier |
+
+### What that means for developers
+
+- **A new service is a working service from the first commit.** A template gives you code, tests, deploy files, a build pipeline, monitoring and a database if you ask for one. You change the business logic, not the plumbing.
+- **The libraries match the platform.** Adhar Kit already speaks the platform's logging, metrics, tracing and sign-on, so your code and the platform agree without extra setup.
+- **The same workflow everywhere.** You run the same platform on your laptop as in production, so "it worked on my machine" means it works.
+
+### What that means for architects
+
+- **Your architecture is a set of small YAML files.** A service, its database, its cache, its queue and its batch jobs are each one declarative object in Git. Reviewing a design change is reviewing a pull request.
+- **Standards are built into the building blocks.** Every `Database` gets backups, every image is signed and scanned, every app gets the same sign-on and telemetry. Teams get the standard by using the platform, not by reading a guide.
+- **No lock-in at any layer.** Every tool is open source and can be swapped or turned off. The cloud underneath can change without changing your apps.
+
+> **When another tool may fit better:** if you already run OpenShift or Cloud Foundry at scale and only need a place to run containers, Adhar's main value is everything around the runtime. If you want only a developer portal over tools you already own, a portal alone may be enough. Adhar fits best when you want the whole path, from idea to production, in one integrated platform.
 
 ## A few words first
 
@@ -35,16 +145,9 @@ You do not need to know Kubernetes to start. These are the words you will see mo
 | **How you change it** | Commit to Git, then run `adhar upgrade` |
 | **Licence** | Apache 2.0 throughout. No paid tier, no managed-only features |
 
-## The problem Adhar solves
+## Self-service, without tickets
 
-Growing teams usually pick one of two paths, and both hurt:
-
-| You choose | You get | It costs you |
-|---|---|---|
-| **Freedom** | Teams ship fast and own their tools | Twelve ways to deploy, services nobody can find, unpatched images, no shared monitoring, audits you cannot answer |
-| **Central control** | Consistency and compliance | A ticket queue between an engineer and a database, a slow platform team, teams working around the rules |
-
-Adhar gives you a **paved road** instead: one supported way to build and run a service, with security, compliance and monitoring already built in. It is also the fastest way to ship, so nobody has to be forced onto it.
+Adhar gives your team a **paved road**: one supported way to build and run a service, with security, compliance and monitoring already built in. It is also the fastest way to ship, so nobody has to be forced onto it.
 
 For example, a developer who needs a PostgreSQL database writes this small file in their own namespace:
 
@@ -104,7 +207,7 @@ layer-stack
 
 [Architecture](/docs/core-concepts/architecture) covers the full design.
 
-## What you get
+## What the platform does for every app
 
 Everything below is on in the *production profile*, which cloud installs use. The last column shows what the *local profile* turns on. You can turn on more locally with `adhar stack enable` if your machine has the memory. `adhar stack list --enabled` shows what is on now.
 
@@ -126,6 +229,7 @@ Each package comes already connected to sign-on, the Gateway, policy and monitor
 
 | If you are | What changes for you |
 |---|---|
+| **A startup or small company** | You get the engineering platform big companies build over years, on day one, with no licence fees and no platform team to hire first |
 | **An application developer** | You start from a *golden path* (a ready-made template for a new service), run `adhar dev` against the real platform, and open a pull request. The platform builds it and takes it to production |
 | **A platform engineer** | The package list, its policies and its self-service APIs are files you review in Git. There is no custom internal tool to maintain |
 | **An SRE or operator** | One monitoring stack, one sign-on, one promotion path. Production adds backups and password rotation |

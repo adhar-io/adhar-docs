@@ -257,7 +257,7 @@ const About = () => {
                 <p>
                   We believed there was a better way: a single, opinionated foundation that bundles the best of
                   the cloud-native ecosystem — GitOps, security, observability, data and self-service
-                  infrastructure — and provisions it in minutes, on any cloud.
+                  infrastructure — and brings it up with one command, on any cloud.
                 </p>
                 <p>
                   Today Adhar is 100% open source under Apache 2.0, shaped in the open by a growing community of

@@ -11,6 +11,7 @@ const Privacy = () => {
       title: "Information we collect",
       content: [
         "Account information (name, email, company details)",
+        "Waitlist details you choose to give us: name, work email, company, team size, preferred cloud, timeline and notes",
         "Usage data and analytics",
         "Device and browser information",
         "Log files and performance metrics",
@@ -24,6 +25,7 @@ const Privacy = () => {
         "Provide and maintain our services",
         "Process transactions and billing",
         "Send important notifications and updates",
+        "Email you when Adhar Cloud opens, if you joined the waitlist",
         "Improve our platform and develop new features",
         "Ensure security and prevent fraud",
       ],
@@ -33,7 +35,7 @@ const Privacy = () => {
       title: "Information sharing",
       content: [
         "We do not sell your personal information",
-        "Share with service providers under strict agreements",
+        "Share with service providers under strict agreements, such as our website host Netlify, which stores waitlist submissions",
         "Comply with legal requirements when necessary",
         "Transfer data in case of business transactions",
         "Aggregate, anonymized data for research purposes",

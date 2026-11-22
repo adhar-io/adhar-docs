@@ -22,22 +22,22 @@ const Logo = ({ size = 'md', showTagline = true, className = '', linkTo = '/', v
   const content = (
     <div className={`flex items-center gap-2.5 group ${className}`}>
       <div className="relative shrink-0">
-        <div className="absolute inset-0 rounded-full bg-gradient-to-br from-primary/40 to-accent/40 blur-md opacity-60 group-hover:opacity-100 transition-opacity duration-500" />
+        {/* A crisp mark with a light lift on hover: no glow, no rotation. */}
         <img
           src={adharSymbol}
           alt="ADHAR"
-          className={`relative ${s.symbol} object-contain drop-shadow-[0_4px_12px_hsl(var(--primary)/0.35)] transition-transform duration-500 group-hover:scale-110 group-hover:rotate-[-4deg]`}
+          className={`relative ${s.symbol} object-contain transition-transform duration-200 ease-out motion-safe:group-hover:scale-[1.04]`}
         />
       </div>
       <div className={`flex flex-col leading-none ${showTagline ? 'items-stretch' : 'items-start'}`}>
         {showTagline ? (
-          <span className={`${s.wordmark} font-bold bg-gradient-to-r from-primary via-accent to-primary bg-clip-text text-transparent bg-[length:200%_auto] group-hover:bg-[position:100%_0] transition-[background-position] duration-700 flex justify-between w-full`}>
+          <span className={`${s.wordmark} font-bold bg-gradient-to-r from-primary via-accent to-primary bg-clip-text text-transparent transition-opacity duration-200 group-hover:opacity-90 flex justify-between w-full`}>
             {'ADHAR'.split('').map((c, i) => (
               <span key={i}>{c}</span>
             ))}
           </span>
         ) : (
-          <span className={`${s.wordmark} font-bold bg-gradient-to-r from-primary via-accent to-primary bg-clip-text text-transparent bg-[length:200%_auto] group-hover:bg-[position:100%_0] transition-[background-position] duration-700 tracking-[0.12em]`}>
+          <span className={`${s.wordmark} font-bold bg-gradient-to-r from-primary via-accent to-primary bg-clip-text text-transparent transition-opacity duration-200 group-hover:opacity-90 tracking-[0.12em]`}>
             ADHAR
           </span>
         )}
@@ -52,7 +52,11 @@ const Logo = ({ size = 'md', showTagline = true, className = '', linkTo = '/', v
 
   if (linkTo) {
     return (
-      <Link to={linkTo} className="inline-flex items-center hover:opacity-95 transition-opacity duration-300">
+      <Link
+        to={linkTo}
+        aria-label="ADHAR home"
+        className="no-min-tap inline-flex items-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+      >
         {content}
       </Link>
     );

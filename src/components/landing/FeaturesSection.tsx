@@ -17,21 +17,22 @@ const FeaturesSection = () => {
         </SectionHeader>
 
         <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-px overflow-hidden rounded-2xl border border-border/70 bg-border/60">
-          {features.map((feature, index) => (
+          {features.map((feature) => (
             <article
               key={feature.title}
               className="group relative flex flex-col bg-card p-5 sm:p-8 transition-colors duration-300 hover:bg-muted/30"
             >
-              {/* Icon */}
-              <div className="mb-4 sm:mb-6 inline-flex h-11 w-11 items-center justify-center rounded-xl border border-border/70 bg-background text-primary shadow-[var(--shadow-xs)] transition-transform duration-300 group-hover:-translate-y-0.5">
-                <feature.icon className="h-5 w-5" aria-hidden />
+              {/* Icon, with the title beside it */}
+              <div className="mb-4 sm:mb-5 flex items-center gap-3">
+                <div className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-border/70 bg-background text-primary shadow-[var(--shadow-xs)] transition-transform duration-300 group-hover:-translate-y-0.5">
+                  <feature.icon className="h-5 w-5" aria-hidden />
+                </div>
+                <h3 className="min-w-0 text-lg font-semibold leading-tight text-foreground tracking-tight">
+                  {feature.title}
+                </h3>
               </div>
 
-              <h3 className="flex items-baseline gap-2 text-lg font-semibold text-foreground tracking-tight">
-                <span className="font-mono text-xs font-medium text-muted-foreground tabular">0{index + 1}</span>
-                {feature.title}
-              </h3>
-              <p className="mt-1 text-sm font-medium text-foreground/80">{feature.question}</p>
+              <p className="text-sm font-medium text-foreground/80">{feature.question}</p>
               <p className="mt-2 text-sm text-muted-foreground leading-relaxed">
                 {feature.description}
               </p>

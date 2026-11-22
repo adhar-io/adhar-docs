@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="robots" content="noindex" />
+    <title>Adhar forms</title>
+  </head>
+  <body>
+    <!--
+      Netlify Forms registers a form by finding it in the static HTML it deploys.
+      The site renders its forms in the browser, so this file declares them for
+      Netlify's build-time scan, and the app posts its submissions here
+      (src/lib/netlifyForms.ts). Every field the app sends must be listed, or
+      Netlify drops it. Keep it in step with src/pages/Waitlist.tsx.
+    -->
+    <form name="waitlist" data-netlify="true" netlify-honeypot="company-website" hidden>
+      <input type="text" name="name" />
+      <input type="email" name="email" />
+      <input type="text" name="company" />
+      <select name="teamSize"><option value="">-</option></select>
+      <select name="cloud"><option value="">-</option></select>
+      <select name="timeline"><option value="">-</option></select>
+      <textarea name="notes"></textarea>
+      <input type="checkbox" name="consent" value="yes" />
+      <input type="text" name="source" />
+      <input type="text" name="company-website" />
+    </form>
+  </body>
+</html>

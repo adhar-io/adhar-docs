@@ -384,7 +384,7 @@ const Architecture = () => {
                 <span className="eyebrow mb-6">Get started</span>
                 <h2 className="section-heading mt-4 text-foreground">Ready to build on ADHAR?</h2>
                 <p className="section-subheading mt-5">
-                  Start a platform from zero in under 10 minutes. No infrastructure work required.
+                  Start a platform from zero with one command. No infrastructure work required.
                 </p>
                 <div className="mt-8 flex flex-col sm:flex-row gap-3 justify-center">
                   <button type="button" className="btn-primary-modern group inline-flex items-center justify-center gap-2 rounded-full px-6 h-11 text-[15px] font-medium">

@@ -138,9 +138,9 @@ export const capabilities = [
 
 export const pricingPlans = [
   {
-    name: "Open Source",
+    name: "Adhar Open Source",
     subtitle: "Self-hosted",
-    price: "Free",
+    price: "Free Forever",
     description:
       "The whole platform, free to run wherever you like. Every feature is included — nothing held back.",
     features: [
@@ -169,13 +169,13 @@ export const pricingPlans = [
       "Move to self-hosting at any time — it's the same platform",
     ],
     cta: "Join the waitlist",
-    to: "/contact",
+    to: "/waitlist",
     icon: Cloud,
     popular: false,
     highlight: "",
   },
   {
-    name: "Get help",
+    name: "Adhar Enterprise",
     subtitle: "Adopting Adhar",
     price: "Talk to us",
     description:
@@ -200,9 +200,9 @@ export const faqs = [
       "Adhar is an open-source Internal Developer Platform. It assembles 100+ curated open-source packages — GitOps, self-service infrastructure, SSO, secrets, a signed supply chain, observability and a developer console — and wires them together into one platform. You run it yourself, or soon, let us host it with Adhar Cloud.",
   },
   {
-    question: "How long does it take to get a running platform?",
+    question: "How do I get a running platform?",
     answer:
-      "About ten minutes on a laptop, with a single adhar up. On a supported cloud it's the same command; the time depends mostly on how quickly the provider creates machines.",
+      "Install the CLI and run a single adhar up. On a laptop it brings the platform up locally; on a supported cloud it's the same command with a config file, and there is nothing to clone.",
   },
   {
     question: "What do I need to try it locally?",

@@ -1,5 +1,6 @@
 import type { ComponentType } from "react";
-import { Flow, Ladder, Pipeline, Split } from "@/components/docs/diagram-kit";
+import { Flow, Ladder, Pipeline, Split, Stack } from "@/components/docs/diagram-kit";
+import type { Stage } from "@/components/docs/diagram-kit";
 
 /** New diagrams from the docs rewrite. Every key is prefixed "nst-". */
 
@@ -232,7 +233,99 @@ const AppEnvironments = () => (
   />
 );
 
+/* Tool sprawl versus one integrated platform: the overview's core argument. */
+const SprawlVsPlatform = () => (
+  <Split
+    label="Two ways to equip a software team. Without Adhar: a separate subscription for each tool (code hosting, CI, registry, issue tracking, design, monitoring, on-call, sign-on, secrets, analytics), a separate login and bill for each, glue code to connect them, and months of platform work before the first service ships. With Adhar: one adhar up installs open-source equivalents of all of them, already connected through one sign-on, one GitOps delivery path and one monitoring stack, running in your own cloud under Apache 2.0."
+    caption="The same tools a growing team needs, without the bills, the logins or the months of glue work."
+    width={760}
+    left={{
+      heading: "Without Adhar",
+      tone: "muted",
+      items: [
+        "A paid subscription for every tool",
+        "A separate login and admin for each",
+        "Glue code to connect them yourself",
+        "Months of platform work before day one",
+        "Your data spread across many vendors",
+      ],
+    }}
+    right={{
+      heading: "With Adhar",
+      tone: "primary",
+      items: [
+        "Open-source tools, no per-seat fees",
+        "One sign-on for every tool",
+        "Already connected: deploy, monitor, secure",
+        "One adhar up, then ship on day one",
+        "Runs in your cloud, with your data",
+      ],
+    }}
+  />
+);
+
+/* ---------------- getting started: the four-page journey ---------------- */
+const JOURNEY: Stage[] = [
+  { name: "1. Installation", detail: "adhar + engine", guarantee: "adhar version\nfinds your tools" },
+  { name: "2. Quick Start", detail: "adhar up", guarantee: "a platform running\non your laptop" },
+  { name: "3. First Service", detail: "hello", guarantee: "your app in\ndev, test and prod" },
+  { name: "4. Configuration", detail: "config.yaml", guarantee: "the same platform\nin your cloud" },
+];
+
+const journey = (here: number) => {
+  const J = () => (
+    <Pipeline
+      label={`The Getting Started journey, in four pages: Installation (install the adhar CLI and a container engine), Quick Start (run adhar up and get a platform on your laptop), Your First Service (put the app hello on it and move it from dev to test to prod), and Configuration (write config.yaml to build the same platform in your cloud). You are on page ${here + 1}: ${JOURNEY[here].name.replace(/^\d\. /, "")}.`}
+      caption={`You are here: ${JOURNEY[here].name}. Each page ends by pointing to the next one.`}
+      stages={JOURNEY.map((s, i): Stage => ({ ...s, tone: i === here ? "primary" : "muted" }))}
+    />
+  );
+  return J;
+};
+const JourneyInstall = journey(0);
+const JourneyQuickStart = journey(1);
+const JourneyFirstService = journey(2);
+const JourneyConfiguration = journey(3);
+
+/* ---------------- quick start: what adhar up gives you ---------------- */
+const WhatYouGot = () => (
+  <Stack
+    label="What a local adhar up gives you, top to bottom. Your browser opens addresses under adhar.localtest.me on port 8443, which point back to your own machine. The Cilium Gateway receives the request, handles TLS and sends it to the right tool. The tools you open include the Adhar Console, Argo CD, Gitea, Keycloak, Grafana, Headlamp, Harbor, Kargo and Nexus. Under them is the foundation that adhar up installs itself: Cilium, Argo CD, Gitea and Crossplane. All of it runs in one Kind cluster named adhar, which is a single container in your container engine."
+    caption="The local profile turns on 23 packages. Argo CD installs them from the stack that adhar up copied into Gitea."
+    layers={[
+      { name: "Your browser", items: "https://<service>.adhar.localtest.me:8443  →  127.0.0.1", tone: "primary" },
+      { name: "Gateway", items: "Cilium Gateway: TLS, then one route per web UI" },
+      { name: "Tools you open", items: "Console · Argo CD · Gitea · Keycloak · Grafana · Headlamp · Harbor · Kargo · Nexus" },
+      { name: "Foundation", items: "Cilium · Argo CD · Gitea · Crossplane, installed by adhar up" },
+      { name: "Kind cluster adhar", items: "one node, running as one container in your engine", tone: "accent" },
+    ]}
+  />
+);
+
+/* ---------------- first service: the steps on the page ---------------- */
+const ServiceSteps = () => (
+  <Pipeline
+    label="The steps on the Your First Service page: create the app hello from a template, watch it build and go live in dev, change it and push, promote the build to test (automatic) and prod (with a Release), give it a database, then clean up."
+    caption="Every step ends with a check. Only the first step and the clean-up use an adhar command to create or delete."
+    stages={[
+      { name: "Create", detail: "from a template", guarantee: "repo adhar/hello\n+ Application", tone: "primary" },
+      { name: "Build", detail: "app-ci", guarantee: "signed image\nlive in dev" },
+      { name: "Change", detail: "git push", guarantee: "new build\nin dev" },
+      { name: "Promote", detail: "test, then prod", guarantee: "prod needs\na Release" },
+      { name: "Database", detail: "hello-db", guarantee: "a Secret your\napp reads" },
+      { name: "Clean up", detail: "delete", guarantee: "nothing left\nrunning", tone: "accent" },
+    ]}
+  />
+);
+
 export const rw_start: Record<string, ComponentType> = {
+  "nst-journey-install": JourneyInstall,
+  "nst-journey-quick-start": JourneyQuickStart,
+  "nst-journey-first-service": JourneyFirstService,
+  "nst-journey-configuration": JourneyConfiguration,
+  "nst-what-you-got": WhatYouGot,
+  "nst-service-steps": ServiceSteps,
+  "nst-sprawl-vs-platform": SprawlVsPlatform,
   "nst-bootstrap-handoff": BootstrapHandoff,
   "nst-self-service": SelfService,
   "nst-up-stages": UpStages,

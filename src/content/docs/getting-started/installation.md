@@ -7,35 +7,75 @@ path: "/docs/getting-started/installation"
 
 # Installation
 
-This page lists what Adhar needs and every way to install it. It also shows how to prepare a laptop or a cloud account. If you just want a running platform on your laptop, follow [Quick Start](/docs/getting-started/quick-start) and come back here only if a check fails.
+This page gets your computer ready for Adhar. You check that your machine is big enough, install a container engine if you need one, and install the `adhar` program. At the end, one command shows that everything is in place.
 
-**The `adhar` program is the only thing you install.** It creates the cluster, installs the basic parts, fills the Git server and hands over to GitOps. The platform's definitions (together called the *stack*) are built into the program. So one CLI version always installs the same platform, from any folder.
+```diagram
+nst-journey-install
+```
+
+> **You are here: page 1 of 4.**
+> **What you do:** check your machine, install the `adhar` CLI, and check that it finds your tools.
+> **What you need:** a macOS, Linux or Windows computer where you can install software.
+> **What comes next:** [Quick Start](/docs/getting-started/quick-start) starts a full platform on your laptop.
+
+## Which path is for me?
+
+| You want to | Read these sections | Then go to |
+|---|---|---|
+| **Try Adhar on your laptop** (most people) | [Prerequisites](#prerequisites) → [Install the CLI](#install-the-cli) → [Verify the install](#verify-the-install) | [Quick Start](/docs/getting-started/quick-start) |
+| **Run Adhar in your cloud account** | [Install the CLI](#install-the-cli) → [Verify the install](#verify-the-install) → [Set up a cloud platform](#set-up-a-cloud-platform) | [Configuration](/docs/getting-started/configuration) |
+| **Change Adhar itself** | [From source](#from-source) → [Where the platform stack comes from](#where-the-platform-stack-comes-from) | [Quick Start](/docs/getting-started/quick-start) |
+
+Not sure? Start with the laptop. It is free, it needs no cloud account, and it runs the same platform a cloud install runs, only smaller.
 
 ```diagram
 nst-install-paths
 ```
 
+## What you are installing
+
+**The `adhar` program is the only thing you install.** It is one file. It creates the cluster, installs the basic parts, fills the Git server and hands over to GitOps.
+
+A few words you will see on these pages:
+
+- A **container** is a program packed with everything it needs to run. A **container engine** (Docker, Podman and others) is the program that runs containers.
+- **Kubernetes** runs programs on a group of machines and restarts them when they fail. That group is a **cluster**. Each machine in it is a **node**.
+- **Kind** ("Kubernetes in Docker") makes a small cluster where each node is a container. Adhar uses it on your laptop.
+- The **stack** is the platform's list of tools and their settings. It is built into the `adhar` program, so one CLI version always installs the same platform, from any folder.
+
 ## Prerequisites
 
-| You need | For | Notes |
-|---|---|---|
-| A container engine | A local platform | Docker, Podman, nerdctl or Finch, running |
-| 8 GB RAM, 4 CPU cores, 20 GB free disk | A local platform | Given to the engine, not only to the machine |
-| kubectl v1.24 or newer | Looking at the platform | Not needed to install. The CLI talks to Kubernetes itself |
-| Go 1.26.5 or newer | Building from source only | Released binaries need nothing |
-| A cloud account, credentials and a DNS zone | A cloud platform | See [Set up a cloud platform](#set-up-a-cloud-platform). No container engine needed |
+| You need | What it is | Needed for | How to check |
+|---|---|---|---|
+| A container engine | Runs containers. Adhar runs the whole local cluster inside one | A local platform | `docker info` (or `podman info`) succeeds |
+| 8 GB RAM, 4 CPU cores, 20 GB free disk | Room for the platform | A local platform | Given to the **engine**, not only to the machine. See [Memory, CPU and disk](#memory-cpu-and-disk) |
+| `kubectl` v1.24 or newer | The standard tool for looking inside a Kubernetes cluster | The **Check** steps on these pages | `kubectl version --client` |
+| `git` | Version control | Changing your app in [Your First Service](/docs/getting-started/first-service) | `git --version` |
+| Homebrew (optional) | A package manager for macOS and Linux | The easiest install | `brew --version` |
+| Go 1.26.5 or newer | The Go compiler | Building from source only | `go version` |
+| A cloud account, credentials and a DNS zone | Somewhere to build a real cluster | A cloud platform only | See [Set up a cloud platform](#set-up-a-cloud-platform). No container engine needed |
+
+`kubectl` is not needed to install. The CLI talks to Kubernetes itself. You use `kubectl` to look around and to run the checks.
 
 ### Container engine
 
-Locally, Adhar uses Kind, which runs each Kubernetes machine (a *node*) **as a container**. The engine runs that node and the image caches, and removes both when you tear down. Adhar picks the engine the same way Kind does:
+Locally, Kind runs each Kubernetes node **as a container**. The engine runs that node and the image caches, and removes both when you tear down.
+
+If you have no engine yet, install one: Docker Desktop, Podman, nerdctl or Finch all work. On macOS and Windows, Podman runs inside a small virtual machine: create it with `podman machine init` and start it with `podman machine start`.
+
+Adhar picks the engine the same way Kind does:
 
 1. If `KIND_EXPERIMENTAL_PROVIDER` is set, that engine is used, even if it is not running. You get a clear error instead of a silent switch.
 2. Otherwise, Adhar uses the first engine that is installed **and running**, in the order `docker`, `podman`, `nerdctl`, `finch`, `nerdctl.lima`.
 
+This command asks the engine for its details. It only works if the engine is running:
+
 ```bash
-docker info                                # must succeed; `docker --version` alone proves nothing
+docker info                                # or: podman info
 export KIND_EXPERIMENTAL_PROVIDER=podman   # optional: force one engine
 ```
+
+`docker --version` alone proves nothing. It answers even when the engine is stopped.
 
 **Check:** `docker info` (or `podman info`) prints server details, not `Cannot connect to the Docker daemon`.
 
@@ -47,7 +87,29 @@ export KIND_EXPERIMENTAL_PROVIDER=podman   # optional: force one engine
 | CPU | 4 cores | 6–8 cores | Installing, then keeping everything in sync |
 | Disk | 20 GB free | 40 GB+ | Images, volumes and the image cache |
 
-> **Warning:** Give the memory to the engine, not only to the machine. On Docker Desktop, set it under Settings → Resources; the default is well below 8 GB. On Podman, set it on the VM: `podman machine init --cpus 6 --memory 12288` is a good minimum. Too little engine memory is the most common reason pods get stuck `Pending`.
+The engine has its own limit, separate from your machine's. On Docker Desktop, set it under Settings → Resources. On Podman, set it when you create the machine:
+
+```bash
+podman machine init --cpus 6 --memory 12288   # 6 CPUs, 12 GB: a good minimum
+```
+
+This shows what the engine can really use:
+
+```bash
+docker info | grep -E 'CPUs|Total Memory'
+```
+
+```terminal
+$ docker info | grep -E 'CPUs|Total Memory'
+ CPUs: 11
+ Total Memory: 23.19GiB
+```
+
+Your numbers will differ.
+
+> **Warning:** Too little engine memory is the most common reason pods get stuck `Pending`. The Docker Desktop default is well below 8 GB.
+
+**Check:** `Total Memory` is 8 GiB or more, and `CPUs` is 4 or more.
 
 ### How a local install fits together
 
@@ -59,7 +121,7 @@ The image caches are ordinary containers on the `kind` network, one per upstream
 
 ## Install the CLI
 
-Pick one method. All of them install the same released binary, except the source build.
+Pick one method. All of them install the same released program, except the source build.
 
 | Method | Platforms | Use it when |
 |---|---|---|
@@ -70,14 +132,14 @@ Pick one method. All of them install the same released binary, except the source
 
 ### Homebrew
 
-The formula is in the `adhar-io/homebrew-tap` tap. Every stable release is published there; pre-releases are not. It downloads the ready-built archive for your machine.
+The formula is in the `adhar-io/homebrew-tap` tap (a tap is an extra list of programs Homebrew can install). Every stable release is published there; pre-releases are not. It downloads the ready-built archive for your machine.
 
 ```bash
 brew install adhar-io/tap/adhar        # same as: brew tap adhar-io/tap && brew install adhar
 brew trust --tap adhar-io/tap          # only if you set HOMEBREW_REQUIRE_TAP_TRUST
 ```
 
-**Check:** the binary came from the right tap. Another tap with the same name would install the wrong program.
+**Check:** the program came from the right tap. Another tap with the same name would install the wrong program.
 
 ```bash
 brew info adhar-io/tap/adhar   # the tap and install path
@@ -95,11 +157,22 @@ curl -fsSL https://raw.githubusercontent.com/adhar-io/adhar/main/scripts/install
 curl -fsSL https://raw.githubusercontent.com/adhar-io/adhar/main/scripts/install.sh | INSTALL_DIR="$HOME/.local/bin" bash
 ```
 
-**Check:** the script runs `adhar version`, then prints `Successfully installed Adhar CLI!`.
+You see `Downloading adhar <version> (<os>/<arch>)`, then `Installing adhar to <folder>`, then the output of `adhar version`.
+
+**Check:** the last line reads `Successfully installed Adhar CLI!`.
 
 ### Release archive
 
-Download and unpack an archive from [the releases page](https://github.com/adhar-io/adhar/releases). There is a `.tar.gz` for Linux and macOS (`amd64` and `arm64`) and a `.zip` for Windows (`amd64`). On Windows, this is the only method.
+Download an archive from [the releases page](https://github.com/adhar-io/adhar/releases). Each is named `adhar-<version>-<os>-<arch>`: a `.tar.gz` for Linux and macOS (`amd64` and `arm64`) and a `.zip` for Windows (`amd64`). On Windows, this is the only method.
+
+On macOS or Linux, unpack it and move the program onto your `PATH`:
+
+```bash
+tar xzf adhar-<version>-darwin-arm64.tar.gz
+sudo mv adhar /usr/local/bin/
+```
+
+On Windows, unzip it and put `adhar.exe` in a folder that is on your `PATH`.
 
 **Check:** `adhar version` runs in a new terminal.
 
@@ -113,35 +186,35 @@ cd adhar
 make build          # builds ./adhar and warms the local image cache
 ```
 
-Two things differ from a released binary:
+Two things differ from a released program:
 
-- The binary stays in the repository folder, **not** on your `PATH`. Every command in these docs becomes `./adhar up`, `./adhar get status`, and so on.
-- **The binary uses the stack it was built with, even inside the checkout.** `make build` packs in your working tree, so rebuild after you edit a package. To use the tree without rebuilding, name it: `--stack-dir platform/stack` (or `export ADHAR_STACK_DIR=$PWD/platform/stack`).
+- The program stays in the repository folder, **not** on your `PATH`. Every command in these docs becomes `./adhar up`, `./adhar get status`, and so on.
+- **The program uses the stack it was built with, even inside the checkout.** `make build` packs in your working tree, so rebuild after you edit a package. To use the tree without rebuilding, name it: `--stack-dir platform/stack` (or `export ADHAR_STACK_DIR=$PWD/platform/stack`).
 
 **Check:** `./adhar version` prints the commit you built.
 
 ## Verify the install
 
-`adhar version` prints build details, then checks your tools. Run it before `adhar up`.
+`adhar version` prints build details, then looks for the tools Adhar uses. Run it before `adhar up`.
 
 ```terminal
 $ adhar version
 
-╭──────────────────────────────────────────────────╮
-│                                                  │
-│   Version: <version>                             │
-│   Git Commit: e0e2af9                            │
-│   Build Date: 2026-10-21T04:50:56Z               │
-│   Go Version: go1.27.1                           │
-│   OS/Arch: darwin/arm64                          │
-│                                                  │
-╰──────────────────────────────────────────────────╯
+  ╭──────────────────────────────────────────────────╮
+  │                                                  │
+  │   Version: <version>                             │
+  │   Git Commit: <commit>                           │
+  │   Build Date: <date>                             │
+  │   Go Version: go1.27.1                           │
+  │   OS/Arch: darwin/arm64                          │
+  │                                                  │
+  ╰──────────────────────────────────────────────────╯
 
-System Information:
-  Docker: ● Available Docker version 29.7.2, build a7dcaa6
-  Kind: ● Available kind version 0.31.0
-  Kubectl: ● Available Client Version: v1.27.4
-  Helm: ● Available v3.13.1+g3547a4b
+  System Information:
+    Docker: ● Available Docker version 29.9.2, build a82e528
+    Kind: ● Available kind version 0.31.0
+    Kubectl: ● Available Client Version: v1.27.4
+    Helm: ● Available v3.13.1+g3547a4b
 ```
 
 Your values will differ. **System Information** marks four tools `● Available` or `✖ Not found`:
@@ -157,23 +230,25 @@ Your values will differ. **System Information** marks four tools `● Available`
 
 `adhar version --short` prints only the version, for scripts. `adhar --help` lists every command, in the groups Develop, Observe, Operate, Administer and Utilities.
 
+**Check:** the engine row reads `● Available`, and `docker info` succeeds. You are ready for [Quick Start](/docs/getting-started/quick-start).
+
 ## Set up a local platform
 
 A local platform needs no config file and nothing beyond the prerequisites above. Run `adhar up` from any folder. With no `--file` and no `--env`, Adhar uses Kind. [Quick Start](/docs/getting-started/quick-start) walks through the run, the health checks, the consoles and the passwords.
 
 ## Set up a cloud platform
 
-A cloud install needs a `config.yaml` and a prepared account. Do the steps in order: each one is needed for the next.
+A cloud install needs a prepared account and a `config.yaml`. This section prepares the account. [Configuration](/docs/getting-started/configuration) then writes the file, builds the cluster and checks it. Do the steps in order: each one is needed for the next.
 
 ```diagram
 nst-cloud-prep
 ```
 
-The examples use DigitalOcean. The provider pages cover each cloud's permissions, machine sizes, cost and pitfalls: [AWS](/docs/providers/aws), [GCP](/docs/providers/gcp), [Azure](/docs/providers/azure), [DigitalOcean](/docs/providers/digitalocean), [Civo](/docs/providers/civo), [Custom / on-prem](/docs/providers/custom).
+The examples use DigitalOcean, region `sgp1` and the domain `platform.example.com`, the same as on the Configuration page. The provider pages cover each cloud's permissions, machine sizes, cost and pitfalls: [AWS](/docs/providers/aws), [GCP](/docs/providers/gcp), [Azure](/docs/providers/azure), [DigitalOcean](/docs/providers/digitalocean), [Civo](/docs/providers/civo), [Custom / on-prem](/docs/providers/custom).
 
 ### 1. Export credentials
 
-Keep credentials out of `config.yaml`, so the file is safe to commit. Set `useEnvironment: true` on the provider and export its variables, or use the alternative:
+The CLI needs permission to create machines in your account. Keep that permission out of `config.yaml`, so the file is safe to commit. Set `useEnvironment: true` on the provider and export its variables, or use the alternative:
 
 | Provider | Environment variables | Alternative |
 |---|---|---|
@@ -183,6 +258,10 @@ Keep credentials out of `config.yaml`, so the file is safe to commit. Set `useEn
 | **GCP** | `GOOGLE_APPLICATION_CREDENTIALS`, the path to a key file | `useApplicationDefault` / `useComputeMetadata` |
 | **Azure** | `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` | `useManagedIdentity: true` |
 
+```bash
+export DIGITALOCEAN_TOKEN="<your-token>"   # in this shell only; not in a profile file
+```
+
 Use the alternative where you can. A long-lived key saved in a shell profile is the credential most likely to leak.
 
 > **Note:** If edge DNS runs on GCP (an empty `dnsProvider` on a GCP environment counts), cert-manager needs a service-account key to prove you own the domain. Give it as a key file or an inline `serviceAccountKey`, even if the cluster itself uses metadata credentials.
@@ -191,11 +270,13 @@ Use the alternative where you can. A long-lived key saved in a shell profile is 
 
 ### 2. Delegate a DNS zone
 
-Every platform URL is `<app>.<defaultHost>`. To get real TLS certificates, the platform proves it owns that zone with a DNS-01 challenge (ACME, the protocol behind Let's Encrypt). **The zone must exist and be delegated to the cloud before you install**, because certificates are issued during install. The platform does not create the zone for you.
+Every platform URL is `<app>.<defaultHost>`, for example `console.platform.example.com`. To get real TLS certificates, the platform proves it owns that zone with a DNS-01 challenge (ACME, the protocol behind Let's Encrypt). **The zone must exist and be delegated to the cloud before you install**, because certificates are issued during install. The platform does not create the zone for you.
+
+*Delegated* means your domain registrar sends questions about that zone to the cloud's nameservers.
 
 ```bash
-doctl compute domain list          # the zone exists at the provider
-dig NS do.example.com +short       # and public DNS agrees it is delegated there
+doctl compute domain list              # the zone exists at the provider
+dig NS platform.example.com +short     # and public DNS agrees it is delegated there
 ```
 
 **Check:** `dig` returns the cloud's nameservers. If it returns your registrar's, the change has not spread yet. Wait before you go on.
@@ -206,50 +287,9 @@ A new cloud account allows far fewer machines, CPUs, volumes and load balancers 
 
 **Check:** the limits in the provider console cover the machines your config asks for, plus room for the autoscaler's `maxWorkers`.
 
-### 4. Write `config.yaml` and install
+### 4. Write `config.yaml` and build
 
-`config.yaml` describes the **cluster**: where it runs, how big it starts and how big it may grow. What gets installed on it comes from the stack, not from this file. Start from [A minimal cloud config](/docs/getting-started/configuration#a-minimal-cloud-config), or let the CLI write a starting file for you:
-
-```bash
-adhar config create --provider digitalocean --region sgp1     # writes ./config.yaml
-```
-
-Then fill in the keys a cloud needs (see [From a file to a cluster](/docs/getting-started/configuration#from-a-file-to-a-cluster)), check the file, preview, and install:
-
-```bash
-adhar config validate config.yaml               # is the file correct?
-adhar up -f config.yaml --env dev --dry-run     # what would be built?
-adhar up -f config.yaml --env dev               # build it
-```
-
-The checklist looks like the local one, but the first three stages are cloud stages: **Preflight**, **Cloud cluster** and **Kubeconfig & TLS**. On a cloud, `adhar up` waits up to `45m` for the console unless you pass `--apps-timeout`, because production has many more packages. Packages keep starting after the CLI returns, while the autoscaler adds machines.
-
-**Check:** the run ends with the `✓  Platform ready` panel, and `kubectl config current-context` reads `adhar` (or `adhar-<name>` if you passed `--name`).
-
-### 5. Verify DNS and TLS
-
-These commands check that the platform's address works from the internet:
-
-```bash
-adhar get status
-kubectl get gateway -n adhar-system              # note the LoadBalancer ADDRESS
-dig +short console.do.example.com                # must point to that address
-curl -sI https://console.do.example.com | head -1
-```
-
-**Check:** the console address points to the Gateway's address and answers over HTTPS with a trusted certificate. DNS records and the wildcard certificate are created during install. If an address works but still shows the self-signed certificate, the real certificate is not issued yet.
-
-### 6. Tear down
-
-Pass the config file to tear down a cloud environment. Without `--file`, `adhar down` only looks at Kind.
-
-```bash
-adhar down -f config.yaml --env dev
-```
-
-`--purge-orphaned-volumes` also deletes unattached `pvc-*` volumes in the region that carry no other cluster's tag. Use it only when no other Kubernetes cluster runs in that region. `--keep-volumes` keeps the cluster's disks and their data instead.
-
-**Check:** the provider console shows no load balancers or volumes left behind. Ones created by your apps (not by Adhar) are the most likely to survive and keep costing money.
+Your account is ready. [Configuration](/docs/getting-started/configuration) explains every line of `config.yaml`, then walks through checking it, previewing it, building the cluster, checking DNS and TLS, and tearing it down.
 
 ## Where the platform stack comes from
 
@@ -296,7 +336,7 @@ brew update && brew upgrade adhar
 # or run the install script again; it always fetches the latest stable release
 ```
 
-Upgrading the CLI does **not** change a running platform. The new binary carries the new stack. To move a running platform onto it, preview with `adhar upgrade --diff-only`, then run `adhar upgrade`. See [Upgrade the Platform](/docs/guides/upgrade-the-platform).
+Upgrading the CLI does **not** change a running platform. The new program carries the new stack. To move a running platform onto it, preview with `adhar upgrade --diff-only`, then run `adhar upgrade`. See [Upgrade the Platform](/docs/guides/upgrade-the-platform).
 
 To remove everything, tear the platform down first, so the CLI can clean up its containers, volumes and network:
 
@@ -307,9 +347,10 @@ brew uninstall adhar && brew untap adhar-io/tap   # untap is optional
 
 The CLI keeps one unpacked copy of its built-in stack in your user cache folder (`~/Library/Caches/adhar/stack` on macOS, `~/.cache/adhar/stack` on Linux). It is rebuilt whenever it is missing or out of date, so it is safe to delete.
 
-## Next steps
+## What's next
 
-- **[Quick Start](/docs/getting-started/quick-start)**: `adhar up`, the consoles, passwords and your first change
-- **[Configuration](/docs/getting-started/configuration)**: the `config.yaml` a cloud install needs, part by part
-- **[Local (Kind)](/docs/providers/local-kind)**: engine details, the image cache, and trusting the platform CA
-- **[Cloud Providers](/docs/providers/overview)**: credentials, quotas and DNS for each cloud
+Your machine is ready. **Next: [Quick Start](/docs/getting-started/quick-start)** starts a full platform on your laptop with one command and shows you around.
+
+- Going to the cloud instead? Prepare the account [above](#set-up-a-cloud-platform), then read [Configuration](/docs/getting-started/configuration).
+- [Local (Kind)](/docs/providers/local-kind): engine details, the image cache, and trusting the platform CA.
+- [Cloud Providers](/docs/providers/overview): credentials, quotas and DNS for each cloud.

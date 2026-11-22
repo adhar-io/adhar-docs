@@ -113,7 +113,7 @@ const DesktopNavigationMenu = () => {
               {/* Footer CTA */}
               <div className="mt-2 px-3 py-2.5 rounded-xl bg-muted/40 border border-border/60 flex items-center justify-between gap-3">
                 <div className="min-w-0">
-                  <div className="text-xs font-semibold text-foreground tracking-tight">A platform in about ten minutes</div>
+                  <div className="text-xs font-semibold text-foreground tracking-tight">A whole platform, one command</div>
                   <div className="text-[11px] text-muted-foreground">One adhar up · Apache 2.0</div>
                 </div>
                 <Link

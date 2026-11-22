@@ -146,7 +146,7 @@ const Pricing = () => {
               <div className="absolute inset-0 bg-grid opacity-40 dark:opacity-25 pointer-events-none" />
               <div className="relative px-6 py-14 sm:px-12 sm:py-16 text-center">
                 <span className="eyebrow mb-6">Get started</span>
-                <h2 className="section-heading mt-4 text-foreground">Run it in about ten minutes.</h2>
+                <h2 className="section-heading mt-4 text-foreground">Run it on your laptop today.</h2>
                 <p className="section-subheading mt-5">
                   Install the CLI, run adhar up, and you have the whole platform on your laptop.
                 </p>

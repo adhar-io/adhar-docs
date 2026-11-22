@@ -18,16 +18,13 @@ const Footer = () => {
         { label: "The 6 D's", href: "/#features" },
         { label: "Capabilities", to: "/capabilities" },
         { label: "Adhar AI", href: "/#adhar-ai" },
-        { label: "Integrations", to: "/integrations" },
-        { label: "Pricing", to: "/pricing" },
-        { label: "Security", to: "/security" }
+        { label: "Integrations", to: "/integrations" }
       ]
     },
     {
       title: "Resources",
       links: [
         { label: "Documentation", to: "/docs" },
-        { label: "API Reference", to: "/docs/api-reference" },
         { label: "Examples", to: "/examples" },
         { label: "Blog", to: "/blog" },
         { label: "Support", to: "/support" }

@@ -9,6 +9,7 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
+import { Route as WaitlistRouteImport } from './routes/waitlist'
 import { Route as TermsRouteImport } from './routes/terms'
 import { Route as SupportRouteImport } from './routes/support'
 import { Route as SecurityRouteImport } from './routes/security'
@@ -28,11 +29,15 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as DocsIndexRouteImport } from './routes/docs/index'
 import { Route as BlogIndexRouteImport } from './routes/blog/index'
 import { Route as AdharKitIndexRouteImport } from './routes/adhar-kit/index'
-import { Route as DocsApiReferenceRouteImport } from './routes/docs/api-reference'
 import { Route as DocsSplatRouteImport } from './routes/docs/$'
 import { Route as BlogSlugRouteImport } from './routes/blog/$slug'
 import { Route as AdharKitSplatRouteImport } from './routes/adhar-kit/$'
 
+const WaitlistRoute = WaitlistRouteImport.update({
+  id: '/waitlist',
+  path: '/waitlist',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const TermsRoute = TermsRouteImport.update({
   id: '/terms',
   path: '/terms',
@@ -128,11 +133,6 @@ const AdharKitIndexRoute = AdharKitIndexRouteImport.update({
   path: '/adhar-kit/',
   getParentRoute: () => rootRouteImport,
 } as any)
-const DocsApiReferenceRoute = DocsApiReferenceRouteImport.update({
-  id: '/docs/api-reference',
-  path: '/docs/api-reference',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const DocsSplatRoute = DocsSplatRouteImport.update({
   id: '/docs/$',
   path: '/docs/$',
@@ -166,10 +166,10 @@ export interface FileRoutesByFullPath {
   '/security': typeof SecurityRoute
   '/support': typeof SupportRoute
   '/terms': typeof TermsRoute
+  '/waitlist': typeof WaitlistRoute
   '/adhar-kit/$': typeof AdharKitSplatRoute
   '/blog/$slug': typeof BlogSlugRoute
   '/docs/$': typeof DocsSplatRoute
-  '/docs/api-reference': typeof DocsApiReferenceRoute
   '/adhar-kit/': typeof AdharKitIndexRoute
   '/blog/': typeof BlogIndexRoute
   '/docs/': typeof DocsIndexRoute
@@ -191,10 +191,10 @@ export interface FileRoutesByTo {
   '/security': typeof SecurityRoute
   '/support': typeof SupportRoute
   '/terms': typeof TermsRoute
+  '/waitlist': typeof WaitlistRoute
   '/adhar-kit/$': typeof AdharKitSplatRoute
   '/blog/$slug': typeof BlogSlugRoute
   '/docs/$': typeof DocsSplatRoute
-  '/docs/api-reference': typeof DocsApiReferenceRoute
   '/adhar-kit': typeof AdharKitIndexRoute
   '/blog': typeof BlogIndexRoute
   '/docs': typeof DocsIndexRoute
@@ -217,10 +217,10 @@ export interface FileRoutesById {
   '/security': typeof SecurityRoute
   '/support': typeof SupportRoute
   '/terms': typeof TermsRoute
+  '/waitlist': typeof WaitlistRoute
   '/adhar-kit/$': typeof AdharKitSplatRoute
   '/blog/$slug': typeof BlogSlugRoute
   '/docs/$': typeof DocsSplatRoute
-  '/docs/api-reference': typeof DocsApiReferenceRoute
   '/adhar-kit/': typeof AdharKitIndexRoute
   '/blog/': typeof BlogIndexRoute
   '/docs/': typeof DocsIndexRoute
@@ -244,10 +244,10 @@ export interface FileRouteTypes {
     | '/security'
     | '/support'
     | '/terms'
+    | '/waitlist'
     | '/adhar-kit/$'
     | '/blog/$slug'
     | '/docs/$'
-    | '/docs/api-reference'
     | '/adhar-kit/'
     | '/blog/'
     | '/docs/'
@@ -269,10 +269,10 @@ export interface FileRouteTypes {
     | '/security'
     | '/support'
     | '/terms'
+    | '/waitlist'
     | '/adhar-kit/$'
     | '/blog/$slug'
     | '/docs/$'
-    | '/docs/api-reference'
     | '/adhar-kit'
     | '/blog'
     | '/docs'
@@ -294,10 +294,10 @@ export interface FileRouteTypes {
     | '/security'
     | '/support'
     | '/terms'
+    | '/waitlist'
     | '/adhar-kit/$'
     | '/blog/$slug'
     | '/docs/$'
-    | '/docs/api-reference'
     | '/adhar-kit/'
     | '/blog/'
     | '/docs/'
@@ -320,10 +320,10 @@ export interface RootRouteChildren {
   SecurityRoute: typeof SecurityRoute
   SupportRoute: typeof SupportRoute
   TermsRoute: typeof TermsRoute
+  WaitlistRoute: typeof WaitlistRoute
   AdharKitSplatRoute: typeof AdharKitSplatRoute
   BlogSlugRoute: typeof BlogSlugRoute
   DocsSplatRoute: typeof DocsSplatRoute
-  DocsApiReferenceRoute: typeof DocsApiReferenceRoute
   AdharKitIndexRoute: typeof AdharKitIndexRoute
   BlogIndexRoute: typeof BlogIndexRoute
   DocsIndexRoute: typeof DocsIndexRoute
@@ -331,6 +331,13 @@ export interface RootRouteChildren {
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
+    '/waitlist': {
+      id: '/waitlist'
+      path: '/waitlist'
+      fullPath: '/waitlist'
+      preLoaderRoute: typeof WaitlistRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/terms': {
       id: '/terms'
       path: '/terms'
@@ -464,13 +471,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdharKitIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/docs/api-reference': {
-      id: '/docs/api-reference'
-      path: '/docs/api-reference'
-      fullPath: '/docs/api-reference'
-      preLoaderRoute: typeof DocsApiReferenceRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/docs/$': {
       id: '/docs/$'
       path: '/docs/$'
@@ -512,10 +512,10 @@ const rootRouteChildren: RootRouteChildren = {
   SecurityRoute: SecurityRoute,
   SupportRoute: SupportRoute,
   TermsRoute: TermsRoute,
+  WaitlistRoute: WaitlistRoute,
   AdharKitSplatRoute: AdharKitSplatRoute,
   BlogSlugRoute: BlogSlugRoute,
   DocsSplatRoute: DocsSplatRoute,
-  DocsApiReferenceRoute: DocsApiReferenceRoute,
   AdharKitIndexRoute: AdharKitIndexRoute,
   BlogIndexRoute: BlogIndexRoute,
   DocsIndexRoute: DocsIndexRoute,

@@ -20,8 +20,8 @@ const topics = [
     icon: Cloud,
     title: 'Join the Adhar Cloud waitlist',
     description: 'Get notified when hosted environments open. Share team size, cloud preference, and target timeline.',
-    href: mailto('Adhar Cloud waitlist', 'Team / company:\nRoughly how many developers:\nAnything else:\n'),
-    cta: 'Email to join',
+    href: '/waitlist',
+    cta: 'Join the waitlist',
   },
   {
     icon: Building2,
@@ -87,10 +87,17 @@ const Contact = () => (
                 </div>
                 <h2 className="text-base font-semibold tracking-tight text-foreground">{title}</h2>
                 <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">{description}</p>
-                <a href={href} className={`${btnSecondary} mt-6 self-start`}>
-                  <Mail className="h-4 w-4" aria-hidden />
-                  <span>{cta}</span>
-                </a>
+                {href.startsWith('/') ? (
+                  <Link to={href} className={`${btnSecondary} mt-6 self-start`}>
+                    <span>{cta}</span>
+                    <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" aria-hidden />
+                  </Link>
+                ) : (
+                  <a href={href} className={`${btnSecondary} mt-6 self-start`}>
+                    <Mail className="h-4 w-4" aria-hidden />
+                    <span>{cta}</span>
+                  </a>
+                )}
               </article>
             ))}
           </div>
