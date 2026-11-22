@@ -126,8 +126,7 @@ providers:
     useEnvironment: true                # read the token from DIGITALOCEAN_ACCESS_TOKEN
     clusterMode: compute                # droplets + kubeadm; `managed` = DOKS
     config:
-      reuse_existing_vpc: true          # reuse a VPC whose CIDR matches
-      vpc_cidr: 10.3.0.0/16             # private address range; must not overlap a cluster you will mesh with
+      vpc_cidr: 10.3.0.0/16             # private address range of the cluster's new VPC
       droplet_size: s-8vcpu-16gb        # default size for droplets this provider creates
       image: ubuntu-24-04-x64           # the operating system image
       tags: [adhar, adhar-mgmt]         # added to every droplet, plus the per-cluster tag
@@ -172,7 +171,8 @@ environments:                           # dev, test, prod: namespaces on ONE clu
 | `enableHAMode` | Runs more copies of key parts: Argo CD controller ×2, redis-ha ×3, CNPG at 2 instances, PDBs. It does **not** add Kubernetes control planes; there is always exactly one. |
 | `primary` | Only this cloud's Crossplane packages install. All clouds together are about 3000 CRDs, enough to make one control plane time out. |
 | `clusterMode` | `compute`, `managed` or `provided`. The old `useManagedK8s` and `cluster_mode: doks` spellings are **rejected**, not converted. |
-| `reuse_existing_vpc` / `vpc_cidr` | Reuse a VPC whose CIDR matches. **Required** if you plan to mesh two clusters; otherwise their CIDRs must not overlap. |
+| `vpc_cidr` | The private address range of the VPC Adhar creates for the cluster (`adhar-<cluster>-vpc`). If it overlaps another network in your account, Adhar tries `10.20.0.0/16` to `10.27.0.0/16` instead. |
+| `vpc_uuid` | Put the cluster in an existing VPC instead of creating one. Use it to place two clusters you will mesh in the same VPC. `adhar down` never deletes a VPC you named here. |
 | `isolation` | `namespace` (default) puts the environment in a namespace on one shared cluster; `cluster` gives it its own cluster and platform. |
 | `nodeCount` | Workers at **creation**. With autoscaling on, only the starting point. With `--env dev` the cluster starts at 2 workers; without `--env` it is sized from `prod` and starts at 4. |
 | `kubeVersion` (in `clusterConfig`) | Pins Kubernetes for this environment. `--kube-version` wins over it; the built-in default is v1.37.0. |

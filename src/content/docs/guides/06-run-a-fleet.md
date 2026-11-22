@@ -226,15 +226,20 @@ Every requirement below is mandatory:
 | Firewall open between peers | The platform opens the VPC range for VXLAN 8472/udp. A rule scoped to one cluster's tag silently drops packets |
 | The mesh API server turned on, on each side | Each cluster reads the other's state through it |
 
-Set these in each cluster's `config.yaml` before `adhar up`. Here is the second cluster, environment `test`:
+Set these in each cluster's `config.yaml` before `adhar up`. On DigitalOcean, each cluster normally gets its own VPC, named `adhar-<cluster>-vpc`. To put the second cluster in the management cluster's VPC, look up that VPC's ID and give it as `vpc_uuid`:
+
+```bash
+doctl vpcs list --format ID,Name,IPRange      # find adhar-<management cluster>-vpc
+```
+
+Here is the second cluster, environment `test`:
 
 ```yaml
 # config.yaml of the second cluster (only the mesh-related lines)
 providers:
   digitalocean:
     config:
-      reuse_existing_vpc: true      # join an existing VPC instead of making a new one
-      vpc_cidr: 10.3.0.0/16         # the management cluster's VPC range, so both land in the same VPC
+      vpc_uuid: <management VPC ID> # join the management cluster's VPC instead of making a new one
 environments:
   test:
     clusterConfig:

@@ -7,18 +7,18 @@ path: "/docs/getting-started/configuration"
 
 # Configuration
 
-A local platform needs no configuration: `adhar up` works with its defaults. A cloud platform needs one file, `config.yaml`. **That file describes the cluster, not the platform**: where it runs, how big it starts and how big it may grow. This page explains every line of it, then uses it to build, check and remove a cloud platform.
+`config.yaml` is the file that tells Adhar which cloud cluster to build: where it runs, how big it starts and how big it may grow. A local platform needs no file at all. This page shows a small working file first, explains how the file is put together, then lists **every key the file accepts**, what each one does, and which ones are accepted but do nothing.
 
 ```diagram
 nst-journey-configuration
 ```
 
 > **You are here: page 4 of 4.**
-> **What you do:** read a small `config.yaml` line by line, check it, preview it, build the cluster, check DNS and TLS, and tear it down.
+> **What you do:** read a small `config.yaml` line by line, check it, preview it, build the cluster, check DNS and TLS, and tear it down. Use the reference below whenever you need a key the small file does not have.
 > **What you need:** the `adhar` CLI and a prepared cloud account (credentials, a delegated DNS zone, enough quota), as in [Set up a cloud platform](/docs/getting-started/installation#set-up-a-cloud-platform). Reading and checking the file needs no account.
 > **What comes next:** [Cloud Providers](/docs/providers/overview) and [Production](/docs/operations/production).
 
-What gets installed on the cluster (Cilium, the Gateway, Argo CD, Gitea, Crossplane and the packages) comes from the platform stack in Git, never from this file:
+The file describes the **cluster**, not the platform. What gets installed on the cluster (Cilium, the Gateway, Argo CD, Gitea, Crossplane and the packages) comes from the platform stack in Git, never from this file:
 
 ```diagram
 ds-config-boundary
@@ -29,14 +29,23 @@ ds-config-boundary
 | | |
 |---|---|
 | **File** | `config.yaml` (any name works), used as `adhar up -f <file> --env <name>` |
-| **Parts** | `globalSettings` → `providers` → `environmentTemplates` → `environments` |
-| **Required** | `environmentTemplates` and `environments`. `globalSettings` and `providers` get defaults, but always set them |
-| **Providers** | In practice **one** cloud provider, marked `primary: true` (see [providers](#providers)) |
+| **Sections** | `globalSettings` → `providers` → `environmentTemplates` → `environments` |
+| **Required** | At least one provider, one template and one environment. `globalSettings` keys get defaults, but set them yourself |
+| **Providers** | **One** cloud provider per file, named after its type and marked `primary: true` |
 | **Check the file** | `adhar config validate ./config.yaml` |
 | **See the merged result** | `adhar config export --file <file> --resolve` · `adhar up -f <file> --env <name> --dry-run` |
-| **Secrets** | Never in this file. Use environment variables, credential files, workload identity or External Secrets |
+| **Secrets** | Never in this file. Use environment variables, files outside Git, or workload identity |
 
-## The local platform: no file
+## When you need a file
+
+| You want | You need |
+|---|---|
+| A platform on your laptop (Kind) | **No file.** `adhar up` uses built-in settings. Flags change them |
+| A platform on DigitalOcean, Civo, AWS, Azure or GCP | A `config.yaml` with that cloud as the provider |
+| A platform on your own machines over SSH | A `config.yaml` with the `custom` provider |
+| The platform on a cluster you already have | A `config.yaml` with `clusterMode: provided` |
+
+### The local platform: no file
 
 The laptop platform from [Quick Start](/docs/getting-started/quick-start) has no `config.yaml`. With no `--file` and no `--env`, `adhar up` uses Kind and these built-in settings. You change them with flags:
 
@@ -52,7 +61,39 @@ The laptop platform from [Quick Start](/docs/getting-started/quick-start) has no
 
 **Check:** `adhar up --dry-run` prints `Provider: kind`, `Host: adhar.localtest.me` and `Port: 8443`, and changes nothing.
 
-The rest of this page is about the cloud.
+The rest of this page is about the file.
+
+### Where the CLI looks for the file
+
+| Command | Which file it reads |
+|---|---|
+| `adhar up`, `adhar down` | Only the file you pass with `-f`. Without `-f` they work on the local Kind cluster |
+| `adhar config validate [file]` | The file you name. Otherwise the same search as below |
+| `adhar config view`, `export`, `get`, `set`, `list-templates` | `--file <path>` if given. Otherwise `./config.yaml` if it exists, then `~/.adhar/config.yaml`, else `./config.yaml` |
+
+### The `adhar config` commands
+
+| Command | What it does |
+|---|---|
+| `adhar config create --provider <type> --region <region>` | Writes a starter file. Never overwrites one unless you pass `--force`. `--name <path>` picks the path, `--template <name>` the template name (default `nonprod-defaults`) |
+| `adhar config validate ./config.yaml` | Runs every check the platform runs when it loads the file, then prints the machine sizes each environment will get |
+| `adhar config view --file ./config.yaml` | Prints the file as loaded: defaults filled in, the built-in `kind` provider added, and `resolvedEnvironments` (each environment after merging). `-o json` for JSON |
+| `adhar config export --file ./config.yaml --resolve` | The same, as YAML or JSON (`--format json`), to stdout or a file (`-o <path>`). Without `--resolve` it leaves out `resolvedEnvironments` |
+| `adhar config list-templates --file ./config.yaml` | Lists the templates and which environments use them |
+| `adhar config get <key>` | Prints one `globalSettings` value |
+| `adhar config set <key> <value>` | Changes one `globalSettings` value and writes the file back |
+
+`get` and `set` know these keys, with or without the `globalSettings.` prefix: `adharContext`, `defaultHost`, `defaultHttpPort`, `defaultHttpsPort`, `enableHAMode`, `email`, `productionProvider`, `nonProductionProvider`.
+
+```terminal
+$ adhar config get globalSettings.defaultHost --file ./config.yaml
+platform.example.com
+$ adhar config set globalSettings.email ops@example.com --file ./config.yaml
+  [2026-11-22T15:49:11.929+08:00] INFO: ⎔ Updated configuration at ./config.yaml
+  Set email = ops@example.com
+```
+
+> **Warning:** `adhar config set` and `adhar config create` write the **whole** file out again. Comments are lost, every key is written in lower case, and every possible key is listed, mostly empty. `set` also writes the built-in `kind` provider into the file. Edit the file by hand if you care about its comments.
 
 ## A minimal cloud config
 
@@ -62,20 +103,17 @@ This file builds one DigitalOcean cluster for an environment called `dev`. It is
 # config.yaml: one DigitalOcean cluster for the environment "dev"
 
 globalSettings:                       # 1. settings for the whole platform
-  adharContext: adhar-mgmt            # a name for this platform
   defaultHost: platform.example.com   # your domain; every URL ends with it
-  defaultHttpPort: 80                 # plain-HTTP port on the load balancer
-  defaultHttpsPort: 443               # HTTPS port; 443 keeps ":port" out of URLs
-  enableHAMode: true                  # run the foundation with extra copies
   email: admin@example.com            # your Let's Encrypt account address
+  enableHAMode: true                  # run the foundation with extra copies
   dnsProvider: digitalocean           # who runs public DNS for defaultHost
 
 providers:                            # 2. the cloud account to build in
-  digitalocean:                       # a name you choose; environments refer to it
+  digitalocean:                       # the block name must be the type
     type: digitalocean                # which cloud
     region: sgp1                      # which data centre
-    primary: true                     # the default provider for every environment
-    useEnvironment: true              # read the API token from DIGITALOCEAN_TOKEN
+    primary: true                     # the default provider; always set it
+    useEnvironment: true              # read the token from DIGITALOCEAN_TOKEN
 
 environmentTemplates:                 # 3. settings environments can share
   shared:
@@ -105,33 +143,11 @@ environments:                         # 4. the clusters you can build
       maxWorkers: 4                   # never more than this: your spending limit
 ```
 
-### Every field, one by one
+A few words used here:
 
-| Field | What it means | Example | Default if missing | Required? |
-|---|---|---|---|---|
-| `globalSettings.adharContext` | A name for the platform. Checked and recorded. It does not name the kube-context | `adhar-mgmt` | `adhar-mgmt` | No, but set it |
-| `globalSettings.defaultHost` | Your domain. Every URL is `<app>.<defaultHost>`, and the wildcard certificate covers `*.<defaultHost>` | `platform.example.com` | `platform.adhar.io` | **Set it** |
-| `globalSettings.defaultHttpPort` | The plain-HTTP port | `80` | `80` | No |
-| `globalSettings.defaultHttpsPort` | The HTTPS port. `443` behind a cloud load balancer, so URLs have no port | `443` | `8443` | **Set it** |
-| `globalSettings.enableHAMode` | Extra copies of the foundation (see [globalSettings](#globalsettings)) | `true` | `false` | No |
-| `globalSettings.email` | The Let's Encrypt (ACME) account address | `admin@example.com` | `admin@adhar.io` | **Set it**. Empty is rejected |
-| `globalSettings.dnsProvider` | Who runs public DNS, for DNS records and real certificates | `digitalocean` | empty: the environment's cloud | No |
-| `providers.<name>` | One cloud account. The name is yours; environments refer to it | `digitalocean` | — | Yes, one |
-| `providers.<name>.type` | Which cloud | `digitalocean` | — | Yes |
-| `providers.<name>.region` | Which data centre | `sgp1` | — | Yes, except with `clusterMode: provided` |
-| `providers.<name>.primary` | The provider for any environment that names none. Needed because the built-in `kind` provider also counts | `true` | `false` | **Yes, in practice** |
-| `providers.<name>.useEnvironment` | Read credentials from the provider's environment variables, not the file | `true` | `false` | No, but recommended |
-| `environmentTemplates.<name>` | Shared settings. At least one must exist | `shared` | — | Yes |
-| `….clusterConfig` | A list of `{key, value}` pairs for the cluster (see [clusterConfig keys](#clusterconfig-keys)) | `nodeSize` | — | Yes, not empty |
-| `….coreServices` | Chart details, recorded and printed by `--dry-run`, but not used: the foundation is built into the binary | `cilium` | — | Yes, not empty |
-| `environments.<name>` | One cluster (or namespace) you can build. The name is what `--env` takes | `dev` | — | Yes, at least one |
-| `environments.<name>.type` | `production` or `non-production` | `non-production` | — | Yes |
-| `environments.<name>.provider` | Which provider block to use | `digitalocean` | the `primary` provider | No, but set it |
-| `environments.<name>.template` | Which template to start from | `shared` | — | Yes |
-| `environments.<name>.clusterConfig` | More `{key, value}` pairs, added after the template's | `nodeCount` | — | Yes, not empty |
-| `environments.<name>.autoscaling` | The node autoscaler's range (see [autoscaling](#autoscaling)) | `enabled: true` | off | No |
-
-> **Warning:** A missing `globalSettings` key gets its default **without any warning**, and `adhar config validate` still passes. A missing `email` puts someone else's address on your certificate account. A missing `defaultHttpsPort` puts `:8443` in every URL. Set every key yourself.
+- A **cluster** is a group of machines that run Kubernetes together. The **control plane** is the machine that runs Kubernetes itself. **Workers** are the machines your apps and the platform run on.
+- The **autoscaler** adds workers when the cluster is full and removes them when they sit idle, within your limits.
+- **Let's Encrypt** gives out the free, trusted certificates behind every `https://` address. It needs an email address for its account.
 
 **Check:** `adhar config validate` accepts the file and prints the size it will build, with no warning:
 
@@ -142,32 +158,45 @@ $ adhar config validate ./config.yaml
     dev (digitalocean): control plane g-8vcpu-32gb, 2 × s-8vcpu-16gb workers
 ```
 
-Without `controlPlaneMachineType`, the control plane would use the provider's default size, and validation would warn that a 16 GiB control plane is too small:
+Without `controlPlaneMachineType`, the control plane gets the cloud's built-in size, and validation warns that it is too small:
 
 ```terminal
-    ⚠ environment dev: control plane s-8vcpu-16gb has 16 GiB — … set controlPlaneMachineType to a size with 4+ vCPU and 32+ GiB (g-8vcpu-32gb)
+    dev (digitalocean): control plane s-8vcpu-16gb, 2 × s-8vcpu-16gb workers
+    ⚠ environment dev: control plane s-8vcpu-16gb has 16 GiB — kube-apiserver alone used 8-12 GiB on a 16 GiB control plane and was OOM-killed on another; below 32 GiB the kubelet evicts the node's other pods to feed it — set controlPlaneMachineType to a size with 4+ vCPU and 32+ GiB (g-8vcpu-32gb)
 ```
 
-## How the layers merge
+> **Warning:** A missing `globalSettings` key gets its default **without any warning**, and validation still passes. A missing `email` puts `admin@adhar.io` on your certificate account. A missing `defaultHost` builds the platform for `platform.adhar.io`, a domain you do not own. Set both yourself.
 
-The four parts are layers. Each answers a different question. When you pick an environment with `--env`, they combine from the outside in:
+## How the file is built
+
+The file has four sections. Each answers one question:
+
+| Section | Question it answers |
+|---|---|
+| `globalSettings` | What is true for the whole platform? (domain, certificate email, HA, DNS, batch limits) |
+| `providers` | Which cloud account, which region, and how to sign in to it? |
+| `environmentTemplates` | What do several environments have in common? |
+| `environments` | What is special about *this* cluster? This is what `--env` picks |
+
+When you pick an environment with `--env`, the layers combine from the top down:
 
 ```diagram
 config-layers
 ```
 
-Only templates and environments overlap. So the real question is: when both set something, which wins?
+`globalSettings` and `providers` never overlap with each other. Templates and environments do. So the real question is: when both set something, which wins?
 
 | Field | How `--env dev` gets its value |
 |---|---|
-| `provider` | `env.provider` → else the provider with `primary: true` → else any provider in the list. Which one is not guaranteed, so always set one of the first two |
+| `provider` | `env.provider` → else the provider with `primary: true` → else any provider. Which one is not guaranteed, so always set one of the first two |
 | `region` | `env.region` → else `providers.<name>.region` |
-| `type` | `env.type`. Required: validation rejects an environment without one |
+| `type` | `env.type`. Required |
+| `isolation` | `env.isolation` → else `namespace` |
 | `clusterConfig` | `[ …template entries… , …environment entries… ]`. Joined in that order, **both kept** |
-| `coreServices` | The environment's block for each service; the template fills gaps. Recorded, not used |
-| `addons` | `[ …template addons… , …environment addons… ]`. Shown by `--dry-run`, not installed by `adhar up` |
+| `coreServices` | The environment's block for each of `argocd`, `gitea`, `gateway`, `cilium`; the template fills gaps. Recorded, not used |
+| `addons` | `[ …template addons… , …environment addons… ]`. Recorded, not installed |
 | `autoscaling` | The environment's **whole block**, else the template's. Fields are not mixed |
-| `nodeGroups` | The environment's list, else the template's |
+| `nodeGroups` | The environment's list if it has any entries, else the template's |
 | `batchPool` | The environment's **whole block**, else the template's |
 
 For the minimal config, the merged `clusterConfig` for `dev` is the template's two entries, then the environment's one:
@@ -191,14 +220,6 @@ resolvedEnvironments:
     resolvedRegion: sgp1
     resolvedType: non-production
 ```
-
-Check the result instead of guessing:
-
-| Command | Shows |
-|---|---|
-| `adhar config view --file ./config.yaml` | The file as loaded, with defaults filled in and the built-in `kind` provider added. Templates are not merged in |
-| `adhar config export --file ./config.yaml --resolve` | The same, plus `resolvedEnvironments`: each environment's merged `resolvedClusterConfig`, provider and region |
-| `adhar up -f config.yaml --env dev --dry-run` | The chosen provider, region, type and `clusterConfig` list in order, then stops without creating anything |
 
 ### Set each `clusterConfig` key at one layer
 
@@ -227,31 +248,637 @@ Two readers of that list then disagree:
 nst-clusterconfig-readers
 ```
 
-The cluster runs the version you asked for, but the record inside the cluster says something else, and nothing reports an error. The recorded worker `size` is not affected.
+The cluster runs the version you asked for, but the record inside the cluster says something else, and nothing reports an error.
 
 > **Warning:** Set each `clusterConfig` key at exactly one layer. Put shared values in the template. Put anything an environment changes *only* in the environment, and remove it from the template.
 
-Spelling matters too. The provisioner ignores case and separators, so `node_count`, `nodeCount` and `NodeCount` are the same key. But the recorded `kubernetesVersion` only matches the exact spellings `kubeVersion` and `version`. Use one spelling per file.
+### Where a provider setting can live
 
-## Environments
+Most provider settings can be written in three places. Adhar copies every `clusterConfig` entry on top of the provider block before the provider reads it, so the order is:
 
-The word *environment* appears in two places on these pages, and they are not the same thing:
+1. The environment's merged `clusterConfig` (strongest).
+2. A key directly on the provider block, such as `providers.aws.region`.
+3. A key inside the provider's `config:` block (weakest).
 
-- In `config.yaml`, an **environment** describes a cluster to build, or a namespace on a shared one. `--env` picks one.
+Four rules keep this from surprising you:
+
+- **The provider block accepts only a fixed list of keys** (see [Common provider keys](#common-provider-keys)). Anything else written directly on it, such as `providers.aws.ami` or `providers.gcp.zone`, is dropped without a word. Put provider-specific keys inside `config:`.
+- **Keys inside `config:` arrive in lower case.** The loader lowers every key in that block, so `vpcName` arrives as `vpcname`. Most keys are matched loosely (case, `_`, `-` and `.` ignored), but some are matched exactly. Use the spelling the provider tables below show.
+- **`clusterConfig` values are always text.** A setting that must be `true`/`false` (such as `useAzureCLI`) cannot be set from `clusterConfig`.
+- **Some providers break the order.** Azure reads disk, image and network settings only from `config:`. The `custom` provider reads `config:` first. On GCP a number in `config.disk_size_gb` beats `clusterConfig`.
+
+Machine sizes follow one order on every cloud:
+
+```diagram
+ds-config-size-order
+```
+
+## Reference
+
+Every key the code reads, section by section. "Required" means validation fails without it. A key marked **not read** is accepted, and may be checked, but changes nothing.
+
+### globalSettings
+
+One flat block for the whole platform.
+
+| Key | Type | Default | Required | What it does | Example |
+|---|---|---|---|---|---|
+| `defaultHost` | text | `platform.adhar.io` | Yes (default fills it) | Your domain. Every URL is `<app>.<defaultHost>`, and the wildcard certificate covers `*.<defaultHost>`. Public DNS and real certificates are set up only when it is not `adhar.localtest.me` | `platform.example.com` |
+| `email` | text | `admin@adhar.io` | Yes, not empty | The Let's Encrypt (ACME) account address for your certificates | `admin@example.com` |
+| `enableHAMode` | true/false | `false` | No | Runs the foundation with extra copies: Argo CD's HA install (two application controllers, three Redis copies, disruption budgets), a two-instance database for Gitea, two Crossplane copies. The control plane stays one machine. See [Production](/docs/operations/production#ha-mode) | `true` |
+| `dnsProvider` | text | empty | No | Who runs public DNS for `defaultHost`, used for DNS records and wildcard certificates. See the values below | `cloudflare` |
+| `batch` | block | — | No | How much of the cluster batch jobs may hold. See [globalSettings.batch](#globalsettingsbatch) | — |
+| `adharContext` | text | `adhar-mgmt` | Yes (default fills it) | **Not read.** Checked for being non-empty, then ignored. It does not name the kube-context | `adhar-mgmt` |
+| `defaultHttpPort` | number | `80` | Yes (default fills it) | **Not read.** Must be 1–65535. A cloud platform always uses 80 and 443 | `80` |
+| `defaultHttpsPort` | number | `8443` | Yes (default fills it) | **Not read.** Must be 1–65535. A cloud platform always serves HTTPS on 443, so URLs have no port | `443` |
+| `productionProvider` | text | empty | No | **Not read.** Stored and shown by `adhar config get`. An environment's provider comes from `provider` or `primary` | — |
+| `nonProductionProvider` | text | empty | No | **Not read.** As above | — |
+
+`dnsProvider` values:
+
+| Value | Meaning |
+|---|---|
+| empty | Use the DNS service of the environment's cloud (DigitalOcean DNS, Route 53, Azure DNS, Cloud DNS, Civo DNS). `custom` and `kind` have none |
+| `digitalocean` (also `do`, `doks`) | DigitalOcean DNS |
+| `aws` (also `eks`) | Route 53 |
+| `azure` (also `aks`) | Azure DNS. Also set `config.dnsResourceGroup` on the Azure provider |
+| `gcp` (also `gke`, `google`) | Cloud DNS |
+| `civo` (also `k3s`) | Civo DNS |
+| `cloudflare` | Cloudflare, the usual choice for `custom` and provided clusters. Token from `CLOUDFLARE_API_TOKEN` (or `CF_API_TOKEN`) |
+| `none` (also `off`, `disabled`) | No public DNS records and self-signed certificates. For offline or internal clusters |
+
+> **Warning:** `dnsProvider` is not checked. A typo such as `route53` quietly means "no public DNS", and you get self-signed certificates.
+
+### globalSettings.batch
+
+Sets the limits for batch jobs on a cloud platform. A **queue** here is a share of the cluster that batch work may use; Volcano, the batch scheduler, enforces it. Every field is optional. Values are Kubernetes quantities (`"8"`, `4500m`, `16Gi`).
+
+| Key | Type | Default | Required | What it does | Example |
+|---|---|---|---|---|---|
+| `capacity.cpu` | quantity | 30% of the CPU of `maxWorkers` × one worker, in whole CPUs (`22` when the cluster cannot be measured) | No | The most CPU all batch work together may hold | `"16"` |
+| `capacity.memory` | quantity | 20% of the memory of `maxWorkers` × one worker, in whole GiB (`24Gi` when the cluster cannot be measured) | No | The most memory all batch work together may hold | `32Gi` |
+| `prodDeserved.cpu` | quantity | The larger of `4500m` and a quarter of the CPU ceiling, never more than the ceiling | No | The share each team's prod queue is promised, so prod can take capacity back from dev and test | `"6"` |
+| `prodDeserved.memory` | quantity | The larger of `7Gi` and a quarter of the memory ceiling, never more than the ceiling | No | As above, for memory | `8Gi` |
+
+```yaml
+globalSettings:
+  batch:
+    capacity:          # the ceiling for all batch work
+      cpu: "16"
+      memory: 32Gi
+    prodDeserved:      # what each prod queue is promised inside that ceiling
+      cpu: "6"
+      memory: 8Gi
+```
+
+Rules: every value must be a valid quantity above zero. A `prodDeserved` value larger than `capacity` is rejected. A value below `4500m` / `7Gi` is accepted, but `adhar up` warns that a prod job of that size could never take its share back. See [Batch Jobs](/docs/core-concepts/batch#capacity-and-priority).
+
+### providers
+
+`providers` is a map: one block per cloud account. The **block name must be the provider type** (`digitalocean:`, `aws:`, `custom:` …), because `adhar up` picks the provider code by the block name. A block called `mycloud:` with `type: digitalocean` passes validation, then fails with `unsupported provider type: mycloud`.
+
+The loader always adds a hidden `kind` provider (`region: local`), and it counts. That gives three rules:
+
+- One cloud provider per file. Two cloud providers plus `kind` fail with `maximum of 2 providers allowed`.
+- Mark your provider `primary: true`. Without it: `with 2 providers, one must be marked as 'primary: true'`.
+- Use two files for two clouds.
+
+#### Common provider keys
+
+These are the only keys the provider block itself accepts.
+
+| Key | Type | Default | Required | What it does | Example |
+|---|---|---|---|---|---|
+| `type` | text | — | Yes | One of `aws`, `azure`, `gcp`, `digitalocean`, `civo`, `custom`, `kind` | `aws` |
+| `region` | text | — | Yes, except with `clusterMode: provided` | Where everything is built. Checked against the cloud's naming pattern (below) | `ap-southeast-1` |
+| `primary` | true/false | `false` | Yes, in practice | The provider for any environment that names none. Needed because `kind` also counts | `true` |
+| `clusterMode` | text | `compute` | No | `compute`, `managed` or `provided`. See [clusterMode](#clustermode) | `managed` |
+| `useEnvironment` | true/false | `false` | No | Read credentials from environment variables. What it changes differs per cloud: see [Credentials](#credentials) | `true` |
+| `credentials_file` | path | — | No | A credentials file on disk. DigitalOcean (a token file), Azure (service-principal JSON or CLI token cache) and GCP (service-account key) read it. **AWS and Civo do not** | `~/.config/adhar/do-token` |
+| `config` | block | — | No | Settings for this provider only. Different per cloud: see the provider sections below | — |
+| `vpcConfig` | block | — | No | AWS only: `cidr`, `subnetCidrs`, `availabilityZones` (or `zones`). See [AWS](#aws) | — |
+| `kubeconfig` | path | `$KUBECONFIG`, then `~/.kube/config` | No | `clusterMode: provided` only: the kubeconfig of the existing cluster | `~/.kube/config` |
+| `kubeContext` | text | the file's current context | No | `clusterMode: provided` only: which context in it | `my-cluster` |
+| `token` | secret | — | No | DigitalOcean or Civo API token, inline. For quick tests only | — |
+| `accessKeyId`, `secretAccessKey`, `sessionToken` | secret | — | No | AWS keys, inline. For quick tests only | — |
+| `profile` | text | — | No | AWS profile. Used only for the EKS kubeconfig; to pick a profile for the build, set `AWS_PROFILE` | `adhar` |
+| `useInstanceRole` | true/false | `false` | No | **Not read.** AWS uses its normal credential chain, which already finds an instance role | — |
+| `clientId`, `tenantId` | text | — | No | Azure service principal IDs. Not secret | — |
+| `clientSecret` | secret | — | No | Azure service principal secret, inline. For quick tests only | — |
+| `clientSecretFile` | path | — | No | Azure: read the secret from this file. Safe to keep in Git | `/home/me/.azure/adhar-secret` |
+| `certificatePath` | path | — | No | Azure certificate sign-in. **Not implemented**: falls back to Azure's default credential chain | — |
+| `useManagedIdentity`, `useAzureCLI` | true/false | `false` | No | Azure: sign in with a managed identity, or with your `az login` session | `true` |
+| `projectId` | text | — | GCP: yes | The GCP project. Also used for Cloud DNS | `my-gcp-project` |
+| `serviceAccountKeyFile` | path | — | No | GCP service-account key file | `/home/me/keys/adhar.json` |
+| `serviceAccountKey` | secret | — | No | GCP key JSON, inline. For quick tests only | — |
+| `useApplicationDefault` | true/false | `false` | No | GCP: require Application Default Credentials (`gcloud auth application-default login`) | `true` |
+| `impersonateServiceAccount` | text | — | No | **Not read in effect.** Uses Application Default Credentials and impersonates nothing | — |
+| `useComputeMetadata` | true/false | `false` | No | **Not read.** | — |
+
+Region patterns that validation checks (the same check runs on `environments.<name>.region`):
+
+| Cloud | Pattern | Example |
+|---|---|---|
+| AWS | `<area>-<direction>-<number>` | `ap-southeast-1` |
+| GCP | `<area>-<direction><number>` (a region, not a zone) | `asia-southeast1` |
+| Azure | letters and digits | `centralindia` |
+| DigitalOcean | three lower-case letters and a digit | `sgp1` |
+| Civo | three letters and a digit | `LON1` |
+| custom | any text | `on-premises` |
+
+#### clusterMode
+
+`clusterMode` decides who builds the cluster. Everything above the cluster is the same in all three modes.
+
+| Value | What you get | Notes |
+|---|---|---|
+| `compute` (default) | Plain cloud machines that Adhar sets up as Kubernetes itself (with **kubeadm**, the standard Kubernetes installer) | One control-plane machine. Adhar installs the cloud's load balancer and disk drivers (Civo: none, the Gateway listens on the machines' ports 80/443) |
+| `managed` | The cloud's own Kubernetes: EKS, AKS, GKE, DOKS or Civo k3s | The cloud runs the control plane, so control-plane size keys are ignored |
+| `provided` | A cluster you already have | Adhar installs onto it and never creates, scales or deletes it. `region` is not needed. See [Provided cluster](#provided-cluster) |
+
+You can set `clusterMode` on the provider block, or per environment as a `clusterConfig` entry. Inside `config:` only the spelling `cluster_mode` works. Cloud-service names (`eks`, `aks`, `gke`, `doks`, `k3s`) and the old `useManagedK8s` key are refused when `adhar up` runs. `adhar config validate` does not check this value.
+
+#### Credentials
+
+How each cloud finds its credentials, strongest first. Never write a secret in the file; use the environment variables.
+
+| Cloud | Where the credential comes from |
+|---|---|
+| DigitalOcean | `token` → a token file in `credentials_file` → `DIGITALOCEAN_TOKEN` → `DIGITALOCEAN_ACCESS_TOKEN`. The variables are read even without `useEnvironment`; with `useEnvironment: true` an empty variable is an error. DNS setup ignores `credentials_file`, so prefer the variable |
+| Civo | `token` → `CIVO_TOKEN`, but **only with `useEnvironment: true`**. Otherwise the build stops with "Civo token is required". `credentials_file` is not read |
+| AWS | `accessKeyId` + `secretAccessKey` (+ `sessionToken`) → the AWS SDK's normal chain: `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_SESSION_TOKEN`, then `AWS_PROFILE` and `~/.aws` files (SSO and assume-role profiles included), then an instance role. `useEnvironment` changes nothing |
+| Azure | A client secret (from `clientSecret` → `clientSecretFile` → `AZURE_CLIENT_SECRET` → a file named in `AZURE_CLIENT_SECRET_FILE`) with `clientId` and `tenantId` (or `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`) → `credentials_file` → `useManagedIdentity` → `useAzureCLI` → `useEnvironment` → Azure's default chain. Subscription from `config.subscriptionId` or `AZURE_SUBSCRIPTION_ID` |
+| GCP | `credentials_file` → `serviceAccountKeyFile` → `serviceAccountKey` → Application Default Credentials (`GOOGLE_APPLICATION_CREDENTIALS`, or your `gcloud` login). DNS setup reads only `serviceAccountKey`, `serviceAccountKeyFile` or `GOOGLE_APPLICATION_CREDENTIALS`, so prefer `serviceAccountKeyFile` |
+| Cloudflare DNS | `CLOUDFLARE_API_TOKEN` → `CF_API_TOKEN` (or `config.cloudflareApiToken` on the environment's provider, which you should not use) |
+
+> **Note:** On Azure in `compute` mode the cluster itself needs a service principal (client ID, tenant ID and secret). The check before the build fails without one, and also fails with `useManagedIdentity`.
+
+When the same Azure secret can come from several places, the order is: written in the file, then a file named in the file, then an environment variable, then a file named in an environment variable. A path you named in the file beats a stale `export`. If that file cannot be read or is empty, DNS setup stops with an error instead of quietly using another source.
+
+#### DigitalOcean
+
+`config:` keys for `type: digitalocean`. All optional. Use these exact spellings.
+
+| Key | Type | Default | What it does | Example |
+|---|---|---|---|---|
+| `controlPlaneMachineType` | text | `s-8vcpu-16gb` | Control-plane droplet size (`compute`) | `g-8vcpu-32gb` |
+| `workerMachineType` | text | `s-8vcpu-16gb` | Size of any worker group that names none, DOKS pools included | `s-8vcpu-16gb` |
+| `droplet_size` | text | — | Older single size for every droplet. Used only when the two keys above are missing | `s-8vcpu-16gb` |
+| `image` | text | `ubuntu-22-04-x64` | Droplet image (`compute` only) | `ubuntu-22-04-x64` |
+| `vpc_cidr` | CIDR | `10.0.0.0/16` | Address range of the cluster's own VPC, `adhar-<name>-vpc` (`compute`). If it overlaps another, Adhar tries `10.20.0.0/16` to `10.27.0.0/16` | `10.10.0.0/16` |
+| `vpc_uuid` | text | — | Use this existing VPC instead (`compute` and `managed`). Never deleted by `adhar down` | `5a4…` |
+| `tags` | list | — | Extra tags on the DOKS cluster (`managed` only). Droplets get only Adhar's own tags | `[team-a]` |
+| `cluster_mode` | text | — | Overrides `clusterMode` without the usual check. Do not use it; set `clusterMode` on the provider | — |
+| `ssh_keys`, `firewall_rules`, `reuse_existing_vpc` | — | — | **Not read.** Adhar makes its own SSH key per cluster and its own firewall, `adhar-<name>-fw` | — |
+
+A **CIDR** is a range of private IP addresses written as `10.10.0.0/16`. The firewall Adhar makes opens 22, 6443, 80, 443, 10256 and 30000–32767 from anywhere and allows all traffic inside the cluster.
+
+#### Civo
+
+`config:` keys for `type: civo`. All optional.
+
+| Key | Type | Default | What it does | Example |
+|---|---|---|---|---|
+| `controlPlaneMachineType` | text | `g3.large` | Control-plane instance size (`compute`) | `g3.2xlarge` |
+| `workerMachineType` | text | `g3.xlarge` (`compute`), `g4s.kube.large` (`managed`) | Size of any worker group that names none | `g4s.kube.large` |
+| `size` | text | — | Older single size. Used only when the keys above are missing | `g3.xlarge` |
+| `image` (also `computeImage`) | text | `ubuntu-jammy` | Instance image (`compute` only) | `ubuntu-jammy` |
+| `network_id` | text | — | Use this existing network. Never deleted by `adhar down` | `b3c…` |
+| `network_label` | text | `adhar-<cluster>-net` | Label of the network Adhar creates (`compute` only) | `adhar-net` |
+| `tags` | list | — | Extra tags on the managed cluster (`managed` only) | `[team-a]` |
+| `default_node_count` | number | `3` | **No effect in practice.** The worker count comes from `nodeCount` | — |
+| `disk_image`, `reuse_existing_network`, `ssh_key_ids`, `firewall_rules`, `cidr` | — | — | **Not read** | — |
+
+#### AWS
+
+AWS has network keys on the provider block (`vpcConfig`) and the rest in `config:`.
+
+| Key | Where | Type | Default | What it does | Example |
+|---|---|---|---|---|---|
+| `vpcConfig.cidr` (or `config.vpcCidr`) | provider | CIDR | `10.0.0.0/16` | The VPC's address range | `10.0.0.0/16` |
+| `vpcConfig.subnetCidrs` (or `config.subnetCidrs`) | provider | list | `[10.0.1.0/24, 10.0.2.0/24]` | First: the public subnet all machines use. Second: the private subnet for internal load balancers | `[10.0.1.0/24, 10.0.2.0/24]` |
+| `vpcConfig.availabilityZones` (also `zones`) | provider | list | the region's first two zones | The zones for the two subnets. One entry means both use it | `[ap-southeast-1a, ap-southeast-1b]` |
+| `controlPlaneMachineType` (also `controlPlaneInstanceType`) | `config:` | text | `m6i.xlarge` | Control-plane instance type (`compute`) | `r6i.xlarge` |
+| `workerMachineType` (also `workerInstanceType`) | `config:` | text | `r6i.xlarge` | Size of any worker group that names none, EKS node groups included | `r6i.xlarge` |
+| `diskSizeGb` (also `diskSize`, `rootVolumeSize`) | `config:` | number | `256` | Root disk size in GiB (`compute`) | `256` |
+| `diskType` (also `volumeType`, `rootVolumeType`) | `config:` | text | `gp3` | Root disk type (`compute`) | `gp3` |
+| `ami` (also `amiId`, `imageId`) | `config:` | text | looked up | A fixed machine image, which skips the lookup (`compute`) | `ami-0abc…` |
+| `imageNameFilter` (also `imageFilter`) | `config:` | text | `ubuntu/images/hvm-ssd*/ubuntu-noble-24.04-amd64-server-*` | Name pattern for the image lookup; the newest match wins | — |
+| `imageOwner` | `config:` | text | `099720109477` (Canonical) | Who publishes the image | — |
+| `imageArchitecture` (also `arch`) | `config:` | text | `x86_64` | Image architecture | `arm64` |
+| `instance_types` | `config:` | block | — | **Not read.** Checked for empty values only | — |
+
+In `managed` mode (EKS) the control-plane size, image, disk and pod range are ignored; network keys and worker sizes still apply. The security group, SSH user (`ubuntu`) and tags are fixed.
+
+#### Azure
+
+`config:` keys for `type: azure`. All optional; spelling is loose.
+
+| Key | Type | Default | What it does | Example |
+|---|---|---|---|---|
+| `subscriptionId` (also `subscription`) | text | `AZURE_SUBSCRIPTION_ID` | The subscription to build in. Not accepted on the provider block | `2222…` |
+| `resourceGroup` (also `rg`) | text | `<cluster>-rg` | The resource group for everything, AKS included. If set, it must already exist | `adhar-rg` |
+| `dnsResourceGroup` | text | `AZURE_DNS_RESOURCE_GROUP` | The resource group of your DNS zone. Needed for public DNS | `adhar-rg` |
+| `location` (also `region`) | text | the provider's `region` | Azure region. Beats the environment's `region`, so leave it out if environments choose | `centralindia` |
+| `controlPlaneMachineType` (also `controlPlaneVmSize`) | text | `Standard_D4s_v5` | Control-plane VM size (`compute`) | `Standard_E4bds_v5` |
+| `workerMachineType` (also `workerVmSize`) | text | `Standard_E4bds_v5` | Size of any worker group that names none, AKS included | `Standard_E4bds_v5` |
+| `vmSize` (also `machineType`) | text | — | Older single size for every VM | `Standard_E4bds_v5` |
+| `diskSizeGb` (also `diskSize`) | number | `256` | OS disk size in GiB. **Only read here**, not from `clusterConfig` | `256` |
+| `diskType` | text | `Standard_LRS` | OS disk type | `Premium_LRS` |
+| `imagePublisher`, `imageOffer`, `imageSku` | text | `Canonical`, `0001-com-ubuntu-server-jammy`, `22_04-lts-gen2` | VM image (`compute`) | — |
+| `vnetCidr` | CIDR | `10.1.0.0/16` | VNet address range. An existing VNet with another range is an error | `10.30.0.0/16` |
+| `subnetCidr` | CIDR | `10.1.1.0/24` | Subnet range | `10.30.1.0/24` |
+| `dnsZone`, `dnsSubscriptionId`, `dnsTenantId`, `dnsClientId` | — | — | **Not read** | — |
+
+#### GCP
+
+`config:` keys for `type: gcp`. All optional. Because keys arrive in lower case, use the **snake_case** spellings shown; `vpcName` inside `config:` is ignored.
+
+| Key | Type | Default | What it does | Example |
+|---|---|---|---|---|
+| `project_id` | text | — | The project, if `projectId` is not on the provider block. Prefer `projectId`: DNS setup reads only that | `my-gcp-project` |
+| `zone` | text | `<region>-a` | The zone for machines, and for GKE. Must be inside the provider's `region` | `asia-southeast1-a` |
+| `vpc_name` | text | `default-vpc` | VPC name; created if missing | `adhar-vpc` |
+| `subnet_name` | text | `default-subnet` (GKE: `<cluster>-subnet`) | Subnet name | `adhar-subnet` |
+| `subnet_cidr` | CIDR | `10.0.0.0/24` | Subnet range. Also the source range of the internal firewall rules | `10.20.0.0/16` |
+| `controlPlaneMachineType` | text | `e2-standard-4` | Control-plane size (`compute`) | `e2-highmem-4` |
+| `workerMachineType` | text | `e2-standard-4` | Size of any worker group that names none, GKE pools included | `e2-standard-8` |
+| `machine_type` | text | — | Older single size for every machine, control plane included | `e2-standard-4` |
+| `disk_size_gb` | number | `256` | Boot disk size in GB | `256` |
+| `disk_type` | text | `pd-standard` | Boot disk type. Also used for the `adhar-block` storage class | `pd-balanced` |
+| `image_family`, `image_project` | text | `ubuntu-2204-lts`, `ubuntu-os-cloud` | Machine image (`compute`) | — |
+| `node_service_account` | text | the key's account, else the default compute account | Service account on the machines | `adhar@my-proj.iam.gserviceaccount.com` |
+| `admin_source_ranges` | list | `0.0.0.0/0` (with a warning) | Who may reach SSH (22) and the API (6443) (`compute`) | `[203.0.113.0/24]` |
+| `labels` | map | — | **Not read** | — |
+
+> **Tip:** Write key file paths in full (`/home/me/keys/adhar.json`). Some steps do not expand `~`.
+
+#### custom
+
+The `custom` provider builds Kubernetes on machines you already run, over SSH. Name the block `custom:`. `config:` keys:
+
+| Key | Type | Default | Required | What it does | Example |
+|---|---|---|---|---|---|
+| `masterIPs` | list | — | Yes | The control-plane machine. Exactly one: more is refused (no HA without a load balancer) | `[192.0.2.10]` |
+| `workerIPs` | list | empty | No | The worker machines | `[192.0.2.11, 192.0.2.12]` |
+| `nodeIPs` | list | — | No | Older form: first entry is the control plane, the rest are workers. Used only without `masterIPs` | — |
+| `sshUser` (older: `username`) | text | — | Yes | SSH user. Not `root` needs password-less `sudo` | `ubuntu` |
+| `sshKeyPath` | path | — | Yes | Private key, without a passphrase. `~` is expanded | `~/.ssh/id_ed25519` |
+| `sshPort` | number | `22` | No | Only `22` is accepted | `22` |
+| `nodes` | list | — | No | **Not read.** Only checked for not being empty | — |
+
+`region` is still required (any text). `nodeCount`, `nodeGroups` and `clusterMode: managed` are ignored; `batchPool` is refused. Storage is the local-path provisioner, and the Gateway listens on the machines' ports 80 and 443. Use `dnsProvider: cloudflare` for public DNS. The keys `password`, `isExisting`, `discoveryMode`, `clusterType`, `kubeadmPath`, `containerEngine`, `cni`, `storageClass` and `kubeconfigPath` seen in old examples are **not read**.
+
+#### kind
+
+You don't need a `kind` block: the loader adds one. If you build Kind from a file (`adhar up -f` with `type: kind`), only two `clusterConfig` entries are read: `kindPath` and `kubectlPath` (the programs to run, default `kind` and `kubectl`). The `config.kind_path`, `kubectl_path`, `registry` and `cluster_config` keys are **not read**. Host ports are always 80 and 443.
+
+#### Provided cluster
+
+With `clusterMode: provided`, Adhar uses a cluster that already exists:
+
+| Key | Type | Default | What it does |
+|---|---|---|---|
+| `kubeconfig` (also `kubeConfig`, `kubeconfigPath`, `kubeconfig_path`) | path | first entry of `$KUBECONFIG`, then `~/.kube/config` | The kubeconfig to use. `~` and `$VAR` are expanded; the file must exist |
+| `kubeContext` (also `kube_context`, `context`) | text | the file's current context | Which context. An unknown name is an error |
+
+Put both on the provider block. Before installing, Adhar checks the cluster: Kubernetes 1.28 or newer, at least one node, and no other network plugin (Calico, Flannel, Weave, the AWS or Azure CNI, kindnet and others are refused). An existing Cilium is kept if it has Gateway API turned on. A missing default storage class is only a warning. `--recreate`, `batchPool` and node groups are refused.
+
+#### Built-in machine defaults
+
+What you get when you set no size. `config create` also uses the region.
+
+| Cloud | Region | Control plane | Workers | Disk | A control plane that passes the size check |
+|---|---|---|---|---|---|
+| AWS | `us-east-1` | `m6i.xlarge` | `r6i.xlarge` | 256 GiB `gp3` | `r6i.xlarge` |
+| Azure | `eastus` | `Standard_D4s_v5` | `Standard_E4bds_v5` | 256 GiB `Standard_LRS` | `Standard_E4bds_v5` |
+| GCP | `us-central1` | `e2-standard-4` | `e2-standard-4` | 256 GB `pd-standard` | `e2-highmem-4` |
+| DigitalOcean | `nyc1` | `s-8vcpu-16gb` | `s-8vcpu-16gb` | the droplet's | `g-8vcpu-32gb` |
+| Civo | `LON1` | `g3.large` | `g3.xlarge` (managed: `g4s.kube.large`) | the instance's | `g3.2xlarge` |
+
+Every cloud starts with **2 workers** unless you set `nodeCount`. The size check wants a control plane with at least 4 vCPU and 32 GiB, so the built-in control-plane sizes all get a warning: always set `controlPlaneMachineType`.
+
+### environmentTemplates
+
+A template holds settings several environments share. It is a map: `environmentTemplates.<name>`.
+
+| Key | Type | Default | Required | What it does | Example |
+|---|---|---|---|---|---|
+| `clusterConfig` | list of `{key, value}` | — | Yes, not empty | Shared cluster settings, placed **before** the environment's. See [clusterConfig keys](#clusterconfig-keys) | `- key: nodeSize` |
+| `coreServices` | map | — | Yes, not empty | **Recorded, not used.** See [coreServices and addons](#coreservices-and-addons) | `cilium: …` |
+| `addons` | list | — | No | **Recorded, not installed** | — |
+| `autoscaling` | block | — | No | The default autoscaling block. An environment's own block replaces it | see [autoscaling](#autoscaling) |
+| `nodeGroups` | list | — | No | The default extra node groups. An environment's own list replaces it | see [nodeGroups](#nodegroups) |
+| `batchPool` | block | — | No | The default batch pool. An environment's own block replaces it | see [batchPool](#batchpool) |
+
+At least one template must exist. An environment that names a template that does not exist passes validation and silently gets nothing from it: check `resolvedClusterConfig` with `adhar config export --resolve`.
+
+### environments
+
+One block per cluster (or namespace) you can build. The block name is what `--env` takes.
+
+| Key | Type | Default | Required | What it does | Example |
+|---|---|---|---|---|---|
+| `type` | text | — | Yes | `production` or `non-production`. Picks the production or non-production treatment and sizing | `production` |
+| `template` | text | — | Yes | Which template to start from | `shared` |
+| `clusterConfig` | list of `{key, value}` | — | Yes, not empty | This environment's cluster settings, placed **after** the template's | `- key: nodeCount` |
+| `provider` | text | the `primary` provider | No, but set it | Which provider block. A typo is not caught until `adhar up` | `digitalocean` |
+| `region` | text | the provider's `region` | No | Build this environment in another region of the same cloud | `blr1` |
+| `isolation` | text | `namespace` | No | `namespace`: a namespace on a shared cluster. `cluster`: a cluster of its own. Anything else is refused | `cluster` |
+| `autoscaling` | block | template's | No | The autoscaler's range. See [autoscaling](#autoscaling) | — |
+| `nodeGroups` | list | template's | No | Extra node groups. See [nodeGroups](#nodegroups) | — |
+| `batchPool` | block | template's | No | Machines for batch jobs only. See [batchPool](#batchpool) | — |
+| `coreServices` | map | template's | No | **Recorded, not used** | — |
+| `addons` | list | — | No | **Recorded, not installed** | — |
+
+A **namespace** is like a folder inside a cluster: each environment's things live in their own folder. The word *environment* also means two things on these pages:
+
+- In `config.yaml`, an **environment** is a cluster to build, or a namespace on a shared one.
 - Your app's **`dev` → `test` → `prod`** chain comes from the platform *project* (see [Your First Service](/docs/getting-started/first-service)). It exists on every platform, the local one included, whatever `config.yaml` says.
 
-`isolation` decides whether a `config.yaml` environment gets its own cluster:
+#### What `isolation` builds
 
-| `isolation` | Result |
+| You run | You get |
 |---|---|
-| `namespace` (default) | The environment is a namespace on a shared cluster. The shared cluster is sized from the production-type environment among them |
-| `cluster` | The environment gets a cluster of its own |
+| `adhar up -f <file> --env dev` (a `namespace` environment) | One cluster named `adhar`, sized from `dev`, with a `dev` namespace on it. Running it again with `--env test` reuses that cluster and adds `test` |
+| `adhar up -f <file>` with only `namespace` environments | **One** cluster, sized from the `production`-type environment (else the first by name), with one namespace per environment |
+| `adhar up -f <file>` with two or more `cluster` environments | One cluster per `cluster` environment, named `adhar-<env>` |
+| `adhar up -f <file>` with a mix | Only the `cluster` environments are built. The `namespace` environments are **skipped** |
 
-Any other value is rejected: `isolation must be "namespace" or "cluster"`.
+> **Warning:** With `--env`, the cluster is always named `adhar` unless you pass `--name`. So `adhar up -f config.yaml --env prod` for an `isolation: cluster` environment **reuses the shared `adhar` cluster** if it exists. Give such an environment its own name: `adhar up -f config.yaml --env prod --name prod`, and later `adhar down -f config.yaml --env prod --name prod`.
 
-### Adding test and prod
+### clusterConfig keys
 
-To describe three environments, add blocks next to `dev`. Here `prod` gets a cluster of its own, the usual choice for hard isolation:
+Each entry is `{key: <name>, value: "<text>"}`. Values are always text, so quote numbers. Unless noted, key names ignore case and the separators `_ - .`, so `node_count`, `nodeCount` and `NodeCount` are the same key.
+
+| Key (and other accepted names) | Type | Default | What it does | Example |
+|---|---|---|---|---|
+| `nodeCount` (`numNodes`, `workerReplicas`) | whole number | `2` (raised to `autoscaling.minWorkers` if that is higher) | How many workers to start with | `"3"` |
+| `nodeSize` (`machineType`, `workerMachineType`, `instanceType`, `nodeInstanceType`) | text | the provider's worker size | Worker machine size. Must not be empty | `s-8vcpu-16gb` |
+| `controlPlaneMachineType` (`controlPlaneInstanceType`, `masterMachineType`) | text | the provider's control-plane size | Control-plane machine size | `g-8vcpu-32gb` |
+| `controlPlaneReplicas` | whole number | `1` | How many control-plane machines. Anything above `1` is refused; use `clusterMode: managed` for a control plane the cloud keeps highly available | `"1"` |
+| `kubeVersion` (`version`) | text | `v1.37.0` | The Kubernetes version. See [Kubernetes version order](#kubernetes-version-order) | `v1.37.0` |
+| `podCIDR` (`podNetworkCIDR`) | CIDR | `10.244.0.0/16` | The address range for pods. Change it before joining a Cluster Mesh | `10.245.0.0/16` |
+| `diskSizeGb` (`diskSize`, `rootVolumeSize`) | whole number | the provider's | Disk size in GiB, for AWS and GCP. Azure ignores it here and warns | `"200"` |
+| `region` | text | — | Overrides the region the provider sees. Prefer the environment's `region` field | `blr1` |
+| `clusterMode` | text | the provider's | This environment's [cluster mode](#clustermode) | `managed` |
+| `clusterMeshName` (`meshName`) | text | `name` / `clusterName`, if set | This cluster's name in a Cilium Cluster Mesh. Exact spelling | `adhar-blr` |
+| `clusterMeshId` (`clusterMeshID`, `clusterId`, `clusterID`) | 1–255 | — | This cluster's number in the mesh. Each cluster needs a different one. Exact spelling | `"2"` |
+| `clusterMeshApiServer` (`clusterMeshAPIServer`) | `"true"`/`"false"` | off | Runs the mesh API server so peers can read this cluster's state. Exact spelling | `"true"` |
+| `clusterMeshServiceType` | text | `NodePort` | How the mesh API server is exposed: `NodePort` or `LoadBalancer`. Exact spelling | `LoadBalancer` |
+| `clusterMeshNodePort` | number | — | A fixed node port for it. Exact spelling | `"32379"` |
+| `name` (`clusterName`) | text | — | Only a fallback for `clusterMeshName`. It does **not** name the cluster: that is `adhar` or `--name` | `adhar-dev` |
+| any provider key | text | — | Overrides the same key in the provider block, for this environment. See [Where a provider setting can live](#where-a-provider-setting-can-live) | `ami` |
+| `oidcAuth` (`oidcAuthentication`, `kubeOIDC`) | `"true"` | — | **Refused by `adhar up`** (validation and `--dry-run` let it through). It would point the Kubernetes API at a Keycloak that does not exist yet, so the API would not start. Turn on OIDC once the platform runs | — |
+| `autoScale`, `minNodes`, `maxNodes` | — | — | **Not read.** `adhar config create` writes them. Use the `autoscaling:` block | — |
+
+A **Cilium Cluster Mesh** joins several clusters so their services can reach each other. The keys above only set each cluster's identity; [Run a Multi-Cluster Fleet](/docs/guides/run-a-fleet#step-7-optional--join-a-cilium-cluster-mesh) shows the joining steps. The service range is always `10.96.0.0/12`.
+
+Validation checks counts (whole numbers, 0 or more), disk sizes (whole numbers above 0) and machine sizes (not empty), wherever they appear.
+
+### autoscaling
+
+Turns the worker count into a range. The cluster starts with `nodeCount` workers (at least `minWorkers`), and the autoscaler keeps it between the two limits.
+
+| Key | Type | Default | Required | What it does | Example |
+|---|---|---|---|---|---|
+| `enabled` | true/false | `false` | No | Turns the node autoscaler on | `true` |
+| `minWorkers` | whole number | `1` | No | The fewest workers you keep. Must not be above `maxWorkers` | `2` |
+| `maxWorkers` | whole number | `5` | Yes, when `enabled` | The most workers you pay for. `0` with `enabled: true` is refused | `4` |
+| `nodeGroup` | text | `workers` | No | Which node group to scale. Lower-case letters, digits and `-` | `workers` |
+| `scaleDownUtilizationThreshold` | text | `"50%"` | No | CPU **and** memory must both stay below this before a worker is removed | `"60%"` |
+| `scaleDownDelay` | duration | `"10m"` | No | How long they must stay below it before a worker is drained | `"15m"` |
+| `scaleUpCooldown` | duration | `"3m"` | No | The shortest gap between two added workers | `"5m"` |
+
+Durations use Go's form (`90s`, `10m`, `1h`). A bad one stops `adhar up` with `autoscaling.scaleDownDelay: "…" is not a duration`.
+
+> **Warning:** `autoscaling` is all or nothing. If the environment has the block at all, the template's block is ignored completely. Fields the environment left out fall back to the defaults above, not to the template's values. Wherever you write the block, write all of it.
+
+### nodeGroups
+
+Extra groups of workers next to the main `workers` group, for example a high-memory or GPU pool. A **label** marks a machine so apps can ask for it; a **taint** keeps everything off a machine except apps that say they accept it.
+
+```yaml
+environments:
+  prod:
+    # … type, provider, template, clusterConfig …
+    nodeGroups:
+      - name: highmem                 # lower case, at most 20 characters
+        machineType: m-4vcpu-32gb     # empty = the provider's worker size
+        count: 1                      # machines to start with, at least 1
+        labels:
+          adhar.io/pool: highmem      # apps select these machines by this label
+        taints:
+          - key: dedicated            # keep other pods off
+            value: highmem
+            effect: NoSchedule
+```
+
+| Key | Type | Default | Required | What it does |
+|---|---|---|---|---|
+| `name` | text | — | Yes | Lower-case letters, digits and `-`, at most 20 characters, unique. `workers` and `batch` are reserved |
+| `machineType` | text | the provider's worker size | No | The group's machine size |
+| `count` | whole number | — | Yes, at least 1 | Machines to start with |
+| `labels` | map | — | No | Labels on the group's machines |
+| `taints[].key` | text | — | Yes, per taint | The taint's name |
+| `taints[].value` | text | — | No | The taint's value |
+| `taints[].effect` | text | — | Yes, per taint | `NoSchedule`, `PreferNoSchedule` or `NoExecute` |
+
+Labels and taints are applied in `managed` mode only. In `compute` mode the machines are built but not labelled: label and taint them yourself after `adhar up`. Kind adds plain extra workers, `custom` ignores the list, and a provided cluster gets none.
+
+### batchPool
+
+A group of machines only batch jobs use, so a big nightly run never squeezes the platform. Its machines carry the label `adhar.io/node-pool=batch` and the taint `adhar.io/batch=true:NoSchedule`. Batch jobs move onto the pool on their own, and still run on the normal workers when it is full. See [Batch Jobs](/docs/core-concepts/batch#a-batch-node-pool).
+
+| Key | Type | Default | Required | What it does | Example |
+|---|---|---|---|---|---|
+| `machineType` | text | the provider's worker size | No | The machine size for the pool | `c-8` |
+| `minNodes` | whole number | — | Yes, at least 1 | The fewest machines, and the number it starts with | `1` |
+| `maxNodes` | whole number | — | Yes, at least `minNodes` | The most machines: the pool's spending limit | `3` |
+
+The pool grows only for waiting runs that may add machines (`scaleUp: true`, prod), and only while `autoscaling.enabled` is on; otherwise it stays at `minNodes`. `batchPool` is refused on `kind`, on `custom` and with `clusterMode: provided`.
+
+### coreServices and addons
+
+Both are **recorded, not used**. The foundation (Argo CD, Gitea, the Gateway, Cilium) is built into the `adhar` binary, and packages come from the platform stack. These blocks are checked, merged and shown by `--dry-run`, and that is all. `coreServices` exists only because validation needs a non-empty one in every template.
+
+| Key | Type | What it holds |
+|---|---|---|
+| `coreServices.<name>` | block | `<name>` is `argocd`, `gitea`, `gateway` or `cilium` (others are kept but never looked at) |
+| `coreServices.<name>.chart` | block | `repoURL`, `name`, `version` of a Helm chart |
+| `coreServices.<name>.values` | list | `{key, value}` pairs |
+| `addons[].name` | text | A name |
+| `addons[].chart` | block | `repoURL`, `name`, `version` |
+| `addons[].targetNamespace`, `createNamespace` | text, true/false | Where it would go |
+| `addons[].values` | list | `{key, value}` pairs |
+
+To change what the platform ships, see [Changing what the platform ships](#changing-what-the-platform-ships).
+
+### Kubernetes version order
+
+The first one set wins: `adhar up --kube-version` (only if you pass it) → the environment's `kubeVersion`/`version` → the built-in default, `v1.37.0`.
+
+The flag replaces only the first `kubeVersion`/`version` entry in the merged `clusterConfig` list. So if the template and the environment both set one, the environment's value still wins. One more reason to set each key at one layer. In `managed` mode the cloud gets the `major.minor` part. Workers that join later get the version the cluster already runs.
+
+### Keys that are accepted but not read
+
+All in one place. Leave them out of new files.
+
+| Where | Key | What happens |
+|---|---|---|
+| `globalSettings` | `adharContext`, `defaultHttpPort`, `defaultHttpsPort` | Checked, then ignored |
+| `globalSettings` | `productionProvider`, `nonProductionProvider` | Stored, ignored |
+| any provider block | a key not in [Common provider keys](#common-provider-keys) | Dropped silently |
+| AWS | `credentials_file`, `useInstanceRole`, `useEnvironment`, `config.instance_types` | Ignored (`profile` only reaches the EKS kubeconfig) |
+| Azure | `certificatePath` | Falls back to the default chain |
+| Azure | `config.dnsZone`, `dnsSubscriptionId`, `dnsTenantId`, `dnsClientId`; `subscriptionId` on the provider block | Ignored |
+| GCP | `impersonateServiceAccount`, `useComputeMetadata`, `useEnvironment`, `config.labels`, camelCase keys inside `config:` | Ignored |
+| DigitalOcean | `config.ssh_keys`, `firewall_rules`, `reuse_existing_vpc` | Ignored |
+| Civo | `credentials_file`, `config.disk_image`, `reuse_existing_network`, `ssh_key_ids`, `firewall_rules`, `cidr`, `default_node_count` | Ignored |
+| custom | `config.nodes`, `password`, `isExisting`, `discoveryMode`, `clusterType`, `kubeadmPath`, `containerEngine`, `cni`, `storageClass`, `kubeconfigPath` | Ignored |
+| kind | `config.kind_path`, `kubectl_path`, `registry`, `cluster_config` | Ignored |
+| templates, environments | `coreServices`, `addons` | Recorded and shown, never installed |
+| `clusterConfig` | `autoScale`, `minNodes`, `maxNodes`; `name` (except as the mesh name) | Ignored |
+| `nodeGroups` | `labels`, `taints` in `compute` mode | Not applied |
+
+The `config.schema.json` file in the platform repository is a guide for editors. Adhar does not load it, and the checks on this page are the ones that run.
+
+## Complete examples
+
+### Local: no file
+
+Run `adhar up`. See [The local platform: no file](#the-local-platform-no-file).
+
+### One file per cloud
+
+Each example shows the parts that differ from the [minimal config](#a-minimal-cloud-config): `globalSettings` and the provider block. Use the minimal config's `environmentTemplates` and `environments`, and change `provider:` to the block name. Each passes `adhar config validate`. The provider pages have complete, commented files.
+
+**DigitalOcean** ([provider page](/docs/providers/digitalocean)):
+
+```yaml
+providers:
+  digitalocean:
+    type: digitalocean
+    region: sgp1
+    primary: true
+    useEnvironment: true                   # token from DIGITALOCEAN_TOKEN
+    clusterMode: compute                   # droplets set up by Adhar
+    config:
+      controlPlaneMachineType: g-8vcpu-32gb
+      workerMachineType: s-8vcpu-16gb
+      vpc_cidr: 10.10.0.0/16               # the cluster's own VPC
+```
+
+**Civo** ([provider page](/docs/providers/civo)):
+
+```yaml
+providers:
+  civo:
+    type: civo
+    region: LON1
+    primary: true
+    useEnvironment: true                   # required: reads CIVO_TOKEN
+    clusterMode: managed                   # Civo's own k3s
+    config:
+      workerMachineType: g4s.kube.large
+```
+
+**AWS** ([provider page](/docs/providers/aws)). Credentials come from `AWS_PROFILE` or the `AWS_*` variables:
+
+```yaml
+providers:
+  aws:
+    type: aws
+    region: ap-southeast-1
+    primary: true
+    vpcConfig:                             # network: on the provider block
+      cidr: 10.0.0.0/16
+      subnetCidrs: [10.0.1.0/24, 10.0.2.0/24]
+      availabilityZones: [ap-southeast-1a, ap-southeast-1b]
+    config:
+      controlPlaneMachineType: r6i.xlarge
+      workerMachineType: r6i.xlarge
+      diskSizeGb: 256
+      diskType: gp3
+```
+
+**Azure** ([provider page](/docs/providers/azure)):
+
+```yaml
+providers:
+  azure:
+    type: azure
+    region: centralindia
+    primary: true
+    clientId: 00000000-0000-0000-0000-000000000000   # app ID: not a secret
+    tenantId: 11111111-1111-1111-1111-111111111111
+    clientSecretFile: /home/me/.azure/adhar-client-secret   # a path, not the secret
+    config:
+      subscriptionId: 22222222-2222-2222-2222-222222222222
+      resourceGroup: adhar-rg              # must already exist
+      dnsResourceGroup: adhar-rg           # where your DNS zone lives
+      controlPlaneMachineType: Standard_E4bds_v5
+      workerMachineType: Standard_E4bds_v5
+      diskSizeGb: 256                      # Azure reads disk size only here
+      diskType: Premium_LRS
+      vnetCidr: 10.30.0.0/16
+      subnetCidr: 10.30.1.0/24
+```
+
+**GCP** ([provider page](/docs/providers/gcp)):
+
+```yaml
+providers:
+  gcp:
+    type: gcp
+    region: asia-southeast1
+    primary: true
+    projectId: my-gcp-project
+    serviceAccountKeyFile: /home/me/keys/adhar-sa.json   # full path
+    config:                                # snake_case keys in here
+      zone: asia-southeast1-a              # inside the region above
+      subnet_cidr: 10.20.0.0/16
+      disk_size_gb: 256
+      disk_type: pd-standard
+      controlPlaneMachineType: e2-highmem-4
+      workerMachineType: e2-standard-8
+```
+
+**Your own machines** ([provider page](/docs/providers/custom)):
+
+```yaml
+globalSettings:
+  defaultHost: platform.example.com
+  email: admin@example.com
+  dnsProvider: cloudflare                  # token from CLOUDFLARE_API_TOKEN
+
+providers:
+  custom:
+    type: custom
+    region: on-premises                    # any text
+    primary: true
+    config:
+      masterIPs: [192.0.2.10]              # exactly one control plane
+      workerIPs: [192.0.2.11, 192.0.2.12]
+      sshUser: ubuntu
+      sshKeyPath: ~/.ssh/id_ed25519        # no passphrase
+```
+
+**A cluster you already have**:
+
+```yaml
+providers:
+  custom:
+    type: custom
+    primary: true
+    clusterMode: provided                  # install onto it; never create or delete it
+    kubeconfig: ~/.kube/config
+    kubeContext: my-existing-cluster
+```
+
+### dev, test and prod in one file
+
+Add blocks next to `dev`. Here `dev` and `test` are namespaces on one shared cluster, and `prod` gets a cluster of its own, the usual choice for hard isolation:
 
 ```yaml
 environments:
@@ -272,13 +899,13 @@ environments:
         value: "2"
     autoscaling: {enabled: true, minWorkers: 2, maxWorkers: 4}
   prod:
-    type: production                 # sized and treated as production
+    type: production                 # treated and sized as production
     isolation: cluster               # its own cluster, API server and etcd
     provider: digitalocean
     template: shared
     clusterConfig:
       - key: nodeCount
-        value: "4"
+        value: "3"
     autoscaling: {enabled: true, minWorkers: 3, maxWorkers: 10}
 ```
 
@@ -289,13 +916,69 @@ $ adhar config validate ./config.yaml
   ▸ Validating configuration: ./config.yaml
   ● Configuration is valid
     dev (digitalocean): control plane g-8vcpu-32gb, 2 × s-8vcpu-16gb workers
-    prod (digitalocean): control plane g-8vcpu-32gb, 4 × s-8vcpu-16gb workers
+    prod (digitalocean): control plane g-8vcpu-32gb, 3 × s-8vcpu-16gb workers
     test (digitalocean): control plane g-8vcpu-32gb, 2 × s-8vcpu-16gb workers
 ```
 
-`examples/digitalocean-config.yaml` and `examples/aws-config.yaml` in the platform repository are complete, commented files for each cloud.
+Build it one environment at a time:
 
-> **Warning:** Always pass `--env <name>`. Without it, `adhar up -f config.yaml` acts on *every* environment in the file. You get one shared cluster for all namespace environments (sized from the production one), plus one cluster for each `isolation: cluster` environment. Each one costs money. `adhar down -f config.yaml` without `--env` tears down every environment in the file.
+```bash
+adhar up -f config.yaml --env dev                 # the shared cluster "adhar", with dev
+adhar up -f config.yaml --env test                # reuses "adhar", adds test
+adhar up -f config.yaml --env prod --name prod    # prod's own cluster, "prod"
+```
+
+Without `isolation: cluster` on `prod`, `adhar up -f config.yaml` with no `--env` builds one cluster for all three, sized from `prod`, and says so first:
+
+```terminal
+  ▸ Building ONE cluster; dev, prod, test environments as namespaces on it.
+    To give an environment its own cluster, set `isolation: cluster` in configuration.
+```
+
+### Several clusters from one file
+
+Two production clusters in two regions of the same cloud, ready to join a Cluster Mesh. Each has its own region, pod range and mesh number:
+
+```yaml
+environments:
+  sgp:
+    type: production
+    isolation: cluster                # a cluster of its own
+    provider: digitalocean            # region sgp1, from the provider
+    template: shared
+    clusterConfig:
+      - key: nodeCount
+        value: "3"
+      - key: podCIDR
+        value: 10.244.0.0/16          # must not overlap blr's
+      - key: clusterMeshName
+        value: adhar-sgp
+      - key: clusterMeshId
+        value: "1"                    # a different number per cluster
+      - key: clusterMeshApiServer
+        value: "true"
+    autoscaling: {enabled: true, minWorkers: 3, maxWorkers: 8}
+  blr:
+    type: production
+    isolation: cluster
+    provider: digitalocean
+    region: blr1                      # overrides the provider's sgp1
+    template: shared
+    clusterConfig:
+      - key: nodeCount
+        value: "3"
+      - key: podCIDR
+        value: 10.245.0.0/16
+      - key: clusterMeshName
+        value: adhar-blr
+      - key: clusterMeshId
+        value: "2"
+      - key: clusterMeshApiServer
+        value: "true"
+    autoscaling: {enabled: true, minWorkers: 3, maxWorkers: 8}
+```
+
+`adhar up -f config.yaml` with no `--env` builds both, named `adhar-blr` and `adhar-sgp`. `adhar up -f config.yaml --dry-run` previews both, one after the other.
 
 ## From a file to a cluster
 
@@ -310,11 +993,7 @@ nst-config-workflow
 **What it does:** gives you a `config.yaml` to start from.
 **Why:** the cluster is built from this file, so it comes first.
 
-Copy [the minimal config](#a-minimal-cloud-config) and change `defaultHost`, `email` and `region`. Or let the CLI write a starting file for your cloud. It writes `./config.yaml` (or the path in `--name`) and never overwrites a file unless you pass `--force`:
-
-```bash
-adhar config create --provider digitalocean --region sgp1
-```
+Copy [the minimal config](#a-minimal-cloud-config) and change `defaultHost`, `email` and `region`. Or let the CLI write a starting file:
 
 ```terminal
 $ adhar config create --provider digitalocean --region sgp1
@@ -323,35 +1002,36 @@ $ adhar config create --provider digitalocean --region sgp1
    Validate it any time with: adhar config validate ./config.yaml
 ```
 
-The generated file writes every key in lower case (`defaulthost`, `useenvironment`) and lists every possible field, mostly empty. It still loads, because key names are not case-sensitive. It is set up for a laptop, so change these values for a cloud:
+The starter file is set up for a laptop, lists every possible key in lower case, and has `autoScale`, `minNodes` and `maxNodes` entries that do nothing. Change these values for a cloud:
 
 | Key | It writes | Set it to |
 |---|---|---|
 | `defaultHost` | `adhar.localtest.me` | A domain you have delegated to the cloud |
-| `defaultHttpsPort` | `8443` | `443` |
 | `email` | `you@example.com` | Your own address |
 | `useEnvironment` (on the provider) | `false` | `true` |
+| template `clusterConfig` | `autoScale`, `minNodes`, `maxNodes` | `nodeSize` and `controlPlaneMachineType`, as in the minimal config |
+| template `coreServices` | an empty `argocd` entry | keep it (validation needs one) |
 
-Then set the environment's `clusterConfig` and `autoscaling`, as in the minimal config. The generated template has `autoScale`, `minNodes` and `maxNodes` entries, which do nothing (see [clusterConfig keys](#clusterconfig-keys)). You can replace them, but the template still needs at least one `clusterConfig` entry.
+Then add the environment's `autoscaling` block.
 
 **Check:** `config.yaml` exists and names your provider and region.
 
 ### 2. Check it
 
-**What it does:** runs the same rules the platform uses when it loads the file, then prints what each environment will build and any size warning.
+**What it does:** runs the rules the platform uses when it loads the file, then prints what each environment will build and any size warning.
 **Why:** a mistake found here costs nothing. A mistake found during the build costs machines.
 
 ```bash
 adhar config validate ./config.yaml
 ```
 
-A failure prints `✖ invalid configuration:` and the problems, for example:
+A failure prints `✖ invalid configuration:` and every problem it found, for example:
 
 ```terminal
 Error: ✖ invalid configuration: configuration validation failed: validation error in field 'environments.dev.type': invalid type, must be one of: production, non-production (value: )
 ```
 
-Some checks run only after others pass, so fix and run it again until it is clean.
+Some checks run only after others pass, so fix and run it again until it is clean. Validation does not check `clusterMode` values, `dnsProvider`, template names, provider names or `oidcAuth`; those surface at `adhar up` or not at all.
 
 **Check:** `● Configuration is valid`, with no `⚠` line under it.
 
@@ -362,7 +1042,7 @@ Some checks run only after others pass, so fix and run it again until it is clea
 
 ```bash
 adhar config export --file ./config.yaml --resolve     # resolvedEnvironments: the merged lists
-adhar config view --file ./config.yaml -o json         # the loaded file with defaults, for jq
+adhar config view --file ./config.yaml -o json         # the same as JSON, for jq
 ```
 
 **Check:** under `resolvedEnvironments.dev.resolvedClusterConfig`, no key appears twice, and `globalSettings` shows the host and email you set.
@@ -410,14 +1090,14 @@ $ adhar up -f config.yaml --env dev --dry-run
 
 The **Core Services** lines only report which services the `coreServices` block mentions. Argo CD, Gitea, the Gateway and Cilium are always installed, from the binary.
 
-**Check:** the provider and region are the ones you meant, and your quota covers them. `--dry-run` never checks quota.
+**Check:** the provider and region are the ones you meant, and your quota covers them. `--dry-run` never checks quota or credentials.
 
 ### 5. Build it
 
 **What it does:** creates the machines, installs Kubernetes and the platform, and creates DNS records and certificates.
 **Why:** this is the step that costs money, so it comes last.
 
-The folder you run from does not matter: `adhar up` uses the stack built into the binary. Make sure your token is exported first ([Export credentials](/docs/getting-started/installation#1-export-credentials)).
+The folder you run from does not matter: `adhar up` uses the stack built into the binary. Make sure your credentials are exported first ([Credentials](#credentials)).
 
 ```bash
 adhar up -f config.yaml --env dev
@@ -425,9 +1105,11 @@ adhar up -f config.yaml --env dev
 
 **What you see:** the same kind of checklist as on the laptop, but the first three stages are cloud stages: **Preflight**, **Cloud cluster** and **Kubeconfig & TLS**. It ends with the same `✓  Platform ready` panel, with addresses under your domain and no port, such as `https://console.platform.example.com`.
 
-**Behind the scenes:** the CLI checks your credentials and quota, creates the machines, and installs Kubernetes on them (in the default `compute` mode). It saves a kubeconfig and switches `kubectl` to it. Then it installs the foundation and seeds the stack into Gitea, exactly as on the laptop, and Argo CD installs the production profile. On a cloud, `adhar up` waits up to `45m` for the console unless you pass `--apps-timeout`, because production has many more packages. Packages keep starting after the CLI returns, while the autoscaler adds machines.
+**Behind the scenes:** the CLI checks your credentials and quota before it creates anything, then creates the machines and installs Kubernetes on them (in the default `compute` mode). It saves a kubeconfig and switches `kubectl` to it. Then it installs the foundation and seeds the stack into Gitea, exactly as on the laptop, and Argo CD installs the production profile. On a cloud, `adhar up` keeps driving the platform apps for up to `45m` unless you pass `--apps-timeout`. Packages keep starting after the CLI returns, while the autoscaler adds machines.
 
-**Check:** the run ends with the `✓  Platform ready` panel, and `kubectl config current-context` reads `adhar` (or `adhar-<name>` if you passed `--name`).
+Running the same command again reuses the cluster with that name instead of building a second one. `--recreate` deletes it first and builds a new one (refused for `clusterMode: provided`).
+
+**Check:** the run ends with the `✓  Platform ready` panel, and `kubectl config current-context` reads `adhar`.
 
 ### 6. Check DNS and TLS
 
@@ -448,7 +1130,7 @@ DNS records and the wildcard certificate are created during install. If an addre
 ### 7. Check the cluster matches the file
 
 **What it does:** compares what was built with what you asked for.
-**Why:** the CLI saves the provider details it used inside the cluster, and the autoscaler reads the same details. If they are wrong, scaling is wrong too.
+**Why:** the CLI saves the provider details it used inside the cluster, in the `adhar-cluster-spec` ConfigMap, and the autoscaler reads the same details. If they are wrong, scaling is wrong too.
 
 ```bash
 kubectl get nodes -o wide                                        # how many nodes, which versions
@@ -457,7 +1139,20 @@ kubectl -n adhar-system get configmap adhar-cluster-spec -o yaml # provider, reg
 
 **Check:** `size` and `kubernetesVersion` in `adhar-cluster-spec` are the values you asked for.
 
-### 8. Tear it down
+### 8. Change the platform later
+
+`adhar upgrade` does not read `config.yaml`. It updates what runs on the cluster from the platform stack:
+
+```bash
+adhar upgrade --diff-only     # show what would change; change nothing
+adhar upgrade                 # converge the foundation, review the stack diff, sync
+```
+
+To change the cluster's *shape* (machine sizes, region, mode), edit the file and build again with `adhar up -f config.yaml --env <name> --recreate`. That deletes the old cluster, and everything on it, first.
+
+**Check:** `adhar upgrade --diff-only` lists only the changes you expected before you run `adhar upgrade`.
+
+### 9. Tear it down
 
 **What it does:** deletes the cluster and the cloud resources Adhar created for it.
 **Why:** a cloud cluster costs money for every hour it runs.
@@ -468,112 +1163,11 @@ Pass the config file. Without `--file`, `adhar down` only looks at Kind. A cloud
 adhar down -f config.yaml --env dev
 ```
 
-`--purge-orphaned-volumes` also deletes unattached `pvc-*` volumes in the region that carry no other cluster's tag. Use it only when no other Kubernetes cluster runs in that region. `--keep-volumes` keeps the cluster's disks and their data instead.
+Pass the same `--name` you gave `adhar up`. `--purge-orphaned-volumes` also deletes unattached `pvc-*` volumes in the region that carry no other cluster's tag. Use it only when no other Kubernetes cluster runs in that region. `--keep-volumes` keeps the cluster's disks and their data instead.
 
 **Check:** the provider console shows no load balancers or volumes left behind. Ones created by your apps (not by Adhar) are the most likely to survive and keep costing money.
 
-## Field reference
-
-### globalSettings
-
-One flat block. **Set every key yourself.**
-
-| Key | Default if missing | Meaning |
-|---|---|---|
-| `adharContext` | `adhar-mgmt` | A name for the platform. Checked and recorded. It does not name the kube-context; that comes from the cluster name |
-| `defaultHost` | `platform.adhar.io` | Your domain. Every URL is `<app>.<defaultHost>`, and the wildcard certificate covers `*.<defaultHost>` |
-| `defaultHttpPort` | `80` | Use `80` behind a cloud load balancer |
-| `defaultHttpsPort` | `8443` | Use `443` behind a cloud load balancer, so URLs have no port |
-| `email` | `admin@adhar.io` | The Let's Encrypt (ACME) account address |
-| `enableHAMode` | `false` | Two Argo CD application controllers with HA Redis (×3) and PDBs, a two-instance database for Gitea, two Crossplane copies |
-| `dnsProvider` | — | Who runs public DNS, for external-dns and wildcard certificates. Empty means the environment's cloud. One of `none`, `digitalocean`, `aws`, `gcp`, `azure`, `civo`, `cloudflare` |
-| `productionProvider` / `nonProductionProvider` | — | Stored, and readable with `adhar config get`. Not used to build anything: an environment's provider comes from `provider` or `primary` |
-
-Things to know:
-
-- Validation rejects an empty `email`, and ports outside 1–65535.
-- `dnsProvider` is not checked. A typo quietly means no public DNS.
-- `dnsProvider: none` turns public DNS off and leaves TLS self-signed. That suits an offline or internal cluster, not one people open in a browser.
-
-### providers
-
-| Key | Meaning |
-|---|---|
-| `type` | One of `aws`, `azure`, `gcp`, `digitalocean`, `civo`, `custom`, `kind` |
-| `region` | Required, except with `clusterMode: provided` |
-| `primary` | The provider for any environment that does not name one |
-| `useEnvironment` | Read credentials from the provider's environment variables, not the file |
-| `credentials_file` | Path to a credentials file you already have (a GCP service-account key, an Azure or DigitalOcean credentials file). AWS ignores this key and uses the AWS SDK's default chain, which already finds `~/.aws/credentials`. Civo ignores it too |
-| `clusterMode` | `compute` (default: plain machines set up with kubeadm), `managed` (the cloud's own Kubernetes: EKS, AKS, GKE, DOKS or Civo k3s) or `provided` (a cluster you already have). Everything above the cluster is the same. The old `useManagedK8s` key is rejected |
-| `config` | Settings for this provider only: machine sizes (`controlPlaneMachineType`, `workerMachineType`, or an older single size key such as DigitalOcean's `droplet_size`), network ranges, images, disks and firewalls. Its shape differs per provider |
-
-> **Note:** Use one cloud provider per file, marked `primary: true`. The validator allows at most two providers and, with two, needs exactly one `primary`. The loader always adds a built-in `kind` provider, and it counts. So one cloud provider without `primary: true` fails with `with 2 providers, one must be marked as 'primary: true'`, and two cloud providers fail with `maximum of 2 providers allowed`.
-
-### environmentTemplates
-
-A template holds settings that several environments share. The rules:
-
-- At least one template must exist.
-- Each template needs a non-empty `clusterConfig` and a non-empty `coreServices`.
-- Every environment must set `template`. Validation does **not** check that the template exists: a typo passes, and the environment silently gets no template. Look at `resolvedClusterConfig` in `adhar config export --resolve`.
-
-> **Note:** `coreServices` is recorded, not used. The basic parts are built into the binary, so the chart details in this block are checked and shown by `--dry-run` but change nothing. They are there only because validation requires them. Change the basic parts through the platform stack instead.
-
-### environments
-
-`--env <name>` picks one of these. Each environment needs a `type` (`production` or `non-production`), a `template` and a non-empty `clusterConfig`. `isolation` is covered in [Environments](#environments).
-
-### clusterConfig keys
-
-| Key (and other accepted names) | What it does |
-|---|---|
-| `name`, `clusterName` | Used as the Cilium Cluster Mesh name when `clusterMeshName` is not set. It does not name the cluster: that is `adhar` (or `--name`), with `-<env>` added only when one run builds several clusters |
-| `nodeCount`, `numNodes`, `workerReplicas` | How many workers to start with. The autoscaler grows from here |
-| `nodeSize`, `machineType`, `workerMachineType`, `instanceType`, `nodeInstanceType` | Worker machine size. Overrides the provider's size |
-| `controlPlaneMachineType`, `controlPlaneInstanceType`, `masterMachineType` | Control-plane machine size. Overrides the provider's size |
-| `controlPlaneReplicas` | How many control-plane machines. In the default `compute` mode only `1` is accepted; use `clusterMode: managed` for a cloud-run HA control plane |
-| `kubeVersion`, `version` | The Kubernetes version for this environment |
-| `podCIDR`, `podNetworkCIDR` | Move off the default `10.244.0.0/16`. Required if the cluster will join a Cilium Cluster Mesh |
-| `clusterMeshId`, `clusterMeshName`, `clusterMeshApiServer`, `clusterMeshServiceType`, `clusterMeshNodePort` | Cilium Cluster Mesh settings |
-
-Two sets of keys do not do what their names suggest:
-
-- **`oidcAuth: "true"` is rejected on purpose**, and so are `oidcAuthentication` and `kubeOIDC`. At cluster creation it would point the Kubernetes API server at a Keycloak that does not exist yet, so the API server would not start. Install stops with an error that says so. Turn on OIDC later, once the platform is running.
-- **`autoScale`, `minNodes` and `maxNodes` do nothing.** `adhar config create` writes them, but nothing reads them. Use the `autoscaling:` block.
-
-### autoscaling
-
-| Field | Default | Meaning |
-|---|---|---|
-| `enabled` | `false` | Turn the node autoscaler on |
-| `minWorkers` | `1` | The fewest workers you keep |
-| `maxWorkers` | `5` | The most workers you pay for |
-| `nodeGroup` | `workers` | The provider node group to scale |
-| `scaleDownUtilizationThreshold` | `"50%"` | Cluster CPU **and** memory must both stay below this before a worker is removed |
-| `scaleDownDelay` | `"10m"` | How long they must stay below it before a worker is drained |
-| `scaleUpCooldown` | `"3m"` | The shortest gap between two added workers |
-
-> **Warning:** `autoscaling` is all or nothing. If the environment has the block at all, the template's block is ignored completely. Fields the environment left out fall back to the defaults above, not to the template's values. Wherever you write the block, write all of it.
-
-### batchPool
-
-A group of machines only batch jobs use, so a big nightly run never squeezes the platform. See [Batch Jobs](/docs/core-concepts/batch#a-batch-node-pool).
-
-| Field | Default | Meaning |
-|---|---|---|
-| `machineType` | the provider's worker size | The machine size for the pool |
-| `minNodes` | — | The fewest machines, and the number it starts with. At least `1` |
-| `maxNodes` | — | The most machines, at least `minNodes`. The pool grows only for waiting runs that may add machines (`scaleUp: true`, prod), and only while `autoscaling.enabled` is on |
-
-`batchPool` is not allowed on `kind`, on `custom` or with `clusterMode: provided`.
-
-### Kubernetes version order
-
-The first one set wins: `adhar up --kube-version` (only if you pass it) → the environment's `kubeVersion`/`version` → the built-in default, `v1.37.0`.
-
-The flag replaces only the first `kubeVersion`/`version` entry in the merged `clusterConfig` list. So if the template and the environment both set one, the environment's value still wins. One more reason to set each key at one layer.
-
-Workers that join later get the version the cluster already runs.
+> **Warning:** Always pass `--env <name>`. Without it, `adhar up -f config.yaml` acts on every environment in the file (see [What `isolation` builds](#what-isolation-builds)), and each cluster costs money. `adhar down -f config.yaml` without `--env` tears down every environment in the file.
 
 ## Keep secrets out of this file
 
@@ -581,43 +1175,60 @@ Workers that join later get the version the cluster already runs.
 
 | Need | Use |
 |---|---|
-| Cloud credentials while building | `useEnvironment: true` plus the provider's variables, listed in [Export credentials](/docs/getting-started/installation#1-export-credentials). For Cloudflare DNS, `CLOUDFLARE_API_TOKEN` |
-| Credentials already on disk | `credentials_file`: a path, not a value. AWS and Civo do not read it (see [providers](#providers)) |
-| No long-lived credential at all | Workload identity: `useManagedIdentity` / `useAzureCLI` (Azure), `useApplicationDefault` / `useComputeMetadata` (GCP). On AWS, rely on the SDK's default chain (an instance role or `AWS_PROFILE`); the `useInstanceRole` key is accepted but AWS does not read it |
+| Cloud credentials while building | `useEnvironment: true` plus the cloud's variables (see [Credentials](#credentials)). For Cloudflare DNS, `CLOUDFLARE_API_TOKEN` |
+| Credentials already on disk | A path, not a value: `credentials_file`, `clientSecretFile`, `serviceAccountKeyFile`. Keep the file itself out of Git |
+| No long-lived credential at all | Workload identity: `useManagedIdentity` / `useAzureCLI` (Azure), `useApplicationDefault` (GCP), an instance role or `AWS_PROFILE` (AWS) |
 | Secrets your apps need while running | External Secrets, reading from the platform's secret store. Git holds a pointer; the store holds the value |
 
-The inline credential fields (`token`, `accessKeyId`, `secretAccessKey`, `clientSecret`, …) are for quick experiments only. They are removed before the provider settings are saved in the cluster as the `adhar-cluster-spec` ConfigMap. Most credential file paths, such as `credentials_file`, are removed too.
+The inline credential fields (`token`, `accessKeyId`, `secretAccessKey`, `sessionToken`, `clientSecret`, `serviceAccountKey`) are for quick experiments only. They are removed before the provider settings are saved in the cluster as the `adhar-cluster-spec` ConfigMap. The credential paths `credentials_file` and `serviceAccountKeyFile` are removed too.
 
-> **Warning:** Two things are not removed: Azure's `clientSecretFile` and `certificatePath`, and anything inside the nested `config:` block. Keep secrets out of `config:`.
+> **Warning:** Three things are saved as written: Azure's `clientSecretFile` and `certificatePath` (paths, not secrets), and **everything inside `config:`**. Never put a token, such as `cloudflareApiToken`, in `config:`.
 
 ## Changing what the platform ships
 
-This file sets the cluster's shape, not what runs on it. To turn a package on or off, edit a copy of the stack and run `adhar upgrade`, as in [Quick Start, step 6](/docs/getting-started/quick-start#6-change-the-platform-the-gitops-way). [Customization](/docs/operations/customization) covers chart values and your own packages.
+This file sets the cluster's shape, not what runs on it. To turn a package on or off, edit a copy of the stack and run `adhar upgrade`, as in [Quick Start](/docs/getting-started/quick-start). [Customization](/docs/operations/customization) covers chart values and your own packages.
 
 ## Troubleshooting
 
 | Symptom | Cause | Fix |
 |---|---|---|
 | `adhar up -f` built a cluster you did not want | `--env` was left out, so every environment in the file was built | Always pass `--env <name>`. Remove the extras with `adhar down -f <file> --env <name>` |
-| `⚠ environment dev: control plane … has 16 GiB` from `config validate` | No control-plane size is set, so it uses the provider's single size or default | Set `controlPlaneMachineType` to a size with 4+ vCPU and 32+ GiB |
-| `adhar-cluster-spec` shows a different `kubernetesVersion` from the one running | The template and the environment both set `kubeVersion` | Set each key at exactly one layer |
-| URLs have `:8443`, or certificates go to `admin@adhar.io` | A `globalSettings` key was left out and got its default | Set `defaultHttpsPort: 443`, `email` and the other keys yourself |
+| `dev` and `test` were never created | `adhar up -f` without `--env`, and another environment has `isolation: cluster`: only `cluster` environments are built | Build the namespace environments with `--env dev` and `--env test` |
+| `prod` landed on the shared cluster | `--env prod` without `--name`, so it reused the cluster named `adhar` | `adhar up -f <file> --env prod --name prod` |
+| `failed to create mycloud provider: unsupported provider type: mycloud` | The provider block is not named after its type | Rename the block to the type, and update `provider:` in each environment |
 | `with 2 providers, one must be marked as 'primary: true'` with only one provider in the file | The built-in `kind` provider counts as the second | Add `primary: true` to your cloud provider |
 | `maximum of 2 providers allowed` | Two cloud providers plus the built-in `kind` | Use one cloud provider per file. Use two files for two clouds |
+| `not a digitalocean region name (expected something like "blr1")` | A region in the wrong form | Use the cloud's own region name. On GCP, a zone goes in `config.zone` |
+| `zone is in region … but the provider region is …` | GCP `config.zone` outside the region | Pick a zone inside the region |
+| A `config:` key has no effect | Wrong spelling after keys are lowered, or a key placed directly on the provider block | Use the spellings in the provider tables, inside `config:` |
+| `⚠ environment dev: control plane … has 16 GiB` | No control-plane size, so the built-in one is used | Set `controlPlaneMachineType` to a size with 4+ vCPU and 32+ GiB |
+| `only a single control-plane node is supported` | `controlPlaneReplicas` above `1` | Remove it, or use `clusterMode: managed` |
+| `clusterMode "doks" names a cloud service` | A service name instead of a mode | Use `managed` |
+| `useManagedK8s has been removed` | The old key | Use `clusterMode: managed` (or `compute`) |
+| `adhar-cluster-spec` shows a different `kubernetesVersion` from the one running | The template and the environment both set `kubeVersion` | Set each key at exactly one layer |
+| Certificates go to `admin@adhar.io`, or URLs end in `platform.adhar.io` | A `globalSettings` key was left out and got its default | Set `defaultHost` and `email` yourself |
 | `invalid type, must be one of: production, non-production` | The environment has no `type`, or a misspelt one | Add `type: production` or `type: non-production` |
 | `isolation must be "namespace" or "cluster"` | A typo in `isolation` | Use one of the two values, or leave it out for `namespace` |
+| `autoscaling is enabled but maxWorkers is 0` | `maxWorkers` missing | Set your spending limit in `maxWorkers` |
+| `minWorkers is greater than maxWorkers` | The limits are swapped | Make `minWorkers` the smaller one |
 | The autoscaler ignores `minWorkers` from the template | The environment has its own `autoscaling` block, which replaces the template's | Write the whole block wherever you write it |
+| `"workers" is the primary node group` | A `nodeGroups` entry named `workers` | Size `workers` with `nodeCount` and `nodeSize`; use `nodeGroups` only for extra groups |
+| `a batch pool needs at least 1 node` | `batchPool.minNodes: 0` | Set `minNodes: 1` or more |
+| `the prod share is larger than the batch ceiling` | `globalSettings.batch.prodDeserved` above `capacity` | Lower `prodDeserved` or raise `capacity` |
 | `autoScale: "true"` in `clusterConfig` does nothing | Nothing reads that key | Use the `autoscaling:` block |
-| Install stops with an error about `oidcAuth` | Rejected on purpose: Kubernetes would wait for a Keycloak that does not exist yet | Remove it. Turn on OIDC once the platform runs |
+| Install stops with an error about `oidcAuth` | Refused on purpose: Kubernetes would wait for a Keycloak that does not exist yet | Remove it. Turn on OIDC once the platform runs |
 | An environment ignores its template | The `template` name has a typo; validation does not catch it | Fix the name, then check `adhar config export --resolve` |
-| Certificates never arrive; URLs show the self-signed certificate | `defaultHost` is not delegated to the cloud, or `dnsProvider: none` | Delegate the domain before you build. Check with `dig NS <zone> +short` |
+| `Civo token is required` | Civo reads `CIVO_TOKEN` only with `useEnvironment: true` | Add `useEnvironment: true` and export `CIVO_TOKEN` |
+| Certificates never arrive; URLs show the self-signed certificate | `defaultHost` is not delegated to the cloud, `dnsProvider` is misspelt, or `dnsProvider: none` | Delegate the domain before you build (check with `dig NS <zone> +short`) and fix `dnsProvider` |
+| `no environments are defined` though the file has some | A stray YAML `...` line earlier in the file stops the reader there | Remove the `...` line |
+| Comments vanished from the file | `adhar config set` rewrote it | Keep the file in Git and edit it by hand |
 | Changing `coreServices` versions does nothing | That block is recorded, not used | Change the basic parts through the platform stack or a newer CLI |
 
 ## What's next
 
-That is the whole Getting Started journey: you installed Adhar, ran it on your laptop, shipped `hello` to production, and learned the file that builds the same platform in the cloud.
+That is the whole Getting Started journey: you installed Adhar, ran it on your laptop, shipped `orders` to production, and learned the file that builds the same platform in the cloud.
 
 - [Cloud Providers](/docs/providers/overview): credentials, quotas, DNS and complete configs for each cloud.
 - [Production](/docs/operations/production): HA sizing, TLS, backups and upgrades.
 - [Customization](/docs/operations/customization): packages, chart values, and ways to extend the platform.
-- [Your First Service](/docs/getting-started/first-service): deploy `hello` again, this time on your cloud platform.
+- [Your First Service](/docs/getting-started/first-service): deploy `orders` again, this time on your cloud platform.

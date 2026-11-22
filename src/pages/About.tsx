@@ -13,7 +13,7 @@ import {
   Rocket,
   ArrowRight
 } from 'lucide-react';
-import { Github, Linkedin, Twitter } from '@/components/brand-icons';
+import { Github, Linkedin } from '@/components/brand-icons';
 
 const About = () => {
   const values = [
@@ -372,11 +372,6 @@ const About = () => {
                           rel="noopener noreferrer"
                         >
                           <Linkedin className="w-4 h-4" />
-                        </a>
-                      )}
-                      {member.social.twitter && (
-                        <a className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors" aria-label="Twitter" href="#">
-                          <Twitter className="w-4 h-4" />
                         </a>
                       )}
                     </div>

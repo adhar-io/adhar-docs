@@ -1,6 +1,5 @@
 import type { ComponentType } from "react";
-import { Box, C, Caption, Frame, GroupBox, Ladder } from "@/components/docs/diagram-kit";
-
+import { Box, C, Caption, Frame, GroupBox, Ladder, Flow, Split, Stack } from "@/components/docs/diagram-kit";
 /** Diagrams owned by the deep-providers pages. Every key is prefixed "dp-". */
 
 /* ------------------------------------------------------------------ *
@@ -273,10 +272,400 @@ const ClusterModes = () => (
   />
 );
 
+/** New diagrams from the docs rewrite. Every key is prefixed "npa-". */
+
+/* Overview: the provider is the only cloud-aware part of the path from config to platform. */
+const ProviderBoundary = () => (
+  <Flow
+    label="Where the provider sits: config.yaml names a provider; the provider authenticates, runs preflight and creates or adopts a cluster; the platform bootstrap then installs Cilium, the Gateway, ArgoCD, Gitea and Crossplane; and ArgoCD syncs the package catalogue. Only the provider step differs between clouds."
+    caption="Only the provider step knows which cloud you are on. Everything to its right is identical everywhere."
+    nodes={[
+      { title: "config.yaml", lines: ["provider: <key>", "clusterMode"] },
+      { title: "Provider", lines: ["authenticate · preflight", "create or adopt a cluster"], tone: "primary" },
+      { title: "Cluster", lines: ["compute · managed", "· provided"] },
+      { title: "Platform bootstrap", lines: ["Cilium · Gateway · ArgoCD", "Gitea · Crossplane"], tone: "accent" },
+      { title: "GitOps sync", lines: ["the package catalogue"], tone: "accent" },
+    ]}
+    edges={[{ label: "selects" }, { label: "builds" }, { label: "kubeconfig" }, { label: "seeds" }]}
+  />
+);
+
+/* Kind: how an image pull travels through the pull-through cache. */
+const KindImageCache = () => (
+  <Flow
+    label="An image pull on the Kind node: containerd consults its certs.d mirror for the image's registry, which points at the matching adhar-registry-cache container on the kind network. The cache serves the image from the shared adhar-registry-cache volume, or fetches it from the upstream registry and keeps it. If the cache is down, containerd pulls from the upstream registry directly."
+    caption="A cache that is down is skipped: containerd falls back to the upstream registry."
+    nodes={[
+      { title: "Kind node", lines: ["containerd", "certs.d mirrors"], tone: "primary" },
+      { title: "adhar-registry-cache-<host>", lines: ["registry:3.0.0, one per registry", "volume adhar-registry-cache"] },
+      { title: "upstream registry", lines: ["docker.io, quay.io,", "ghcr.io, …"], tone: "muted" },
+    ]}
+    edges={[{ label: "pull" }, { label: "on a miss", dashed: true }]}
+  />
+);
+
+/* DigitalOcean: what one `adhar up` does, in order. */
+const DigitalOceanSequence = () => (
+  <Ladder
+    width={880}
+    boxW={250}
+    heading={["stage", "what happens"]}
+    label="The DigitalOcean provisioning sequence in compute mode: preflight; VPC, firewall and SSH key; droplets created and prepared in parallel; kubeadm init and join with kube-proxy skipped; the DigitalOcean cloud-controller-manager and CSI driver installed over SSH; the platform bootstrap; and the GitOps sync of the package catalogue."
+    caption="The CLI runs the first five stages. The in-cluster AdharPlatform controller drives the last two."
+    rungs={[
+      {
+        name: "preflight",
+        detail: "token, API access",
+        tone: "primary",
+        adds: ["lists Kubernetes clusters and VPCs to prove the token works", "✖ any fail → stop; nothing was created"],
+      },
+      { name: "VPC", detail: "firewall · SSH key", adds: ["a matching VPC is reused; a per-cluster ed25519 key is generated"] },
+      {
+        name: "droplets",
+        detail: "prepared in parallel",
+        adds: ["containerd, pinned kubeadm stream, swap off,", "Cilium images pre-pulled"],
+      },
+      {
+        name: "kubeadm init / join",
+        detail: "kube-proxy skipped",
+        adds: ["Cilium replaces kube-proxy; nodes stay NotReady until it arrives"],
+      },
+      {
+        name: "DO CCM + CSI",
+        detail: "installed over SSH",
+        adds: ["the cluster is serving; kubeconfig fetched over SSH"],
+      },
+      {
+        name: "platform bootstrap",
+        adds: ["Gateway API CRDs → Cilium → Gateway → ArgoCD → Gitea → Crossplane →", "seed platform/stack into Gitea"],
+      },
+      {
+        name: "GitOps sync",
+        detail: "ArgoCD",
+        tone: "accent",
+        adds: ["packages converge to Synced + Healthy; the autoscaler adds workers"],
+      },
+    ]}
+  />
+);
+
+/* Civo: the shipped managed-mode sequence. */
+const CivoSequence = () => (
+  <Ladder
+    width={880}
+    boxW={250}
+    heading={["stage", "what happens"]}
+    label="The Civo provisioning sequence in the shipped managed mode: preflight confirms the token; the quota check refuses a cluster that will not fit; Civo builds a k3s cluster with Cilium and without Traefik; Civo's own cloud-controller-manager and CSI driver come with it; the platform bootstrap leaves Civo's Cilium in place and installs the Gateway, ArgoCD, Gitea and Crossplane; and ArgoCD syncs the package catalogue."
+    caption="Compute mode replaces the middle two stages with instances + kubeadm and a host-network Gateway."
+    rungs={[
+      { name: "preflight", detail: "token works", tone: "primary", adds: ["✖ fail → stop; nothing was created"] },
+      {
+        name: "quota check",
+        detail: "GetQuota",
+        adds: ["instances, CPU, RAM, disk, volumes, networks", "a shortfall stops the run and names each limit"],
+      },
+      {
+        name: "Civo k3s cluster",
+        detail: "clusterMode: managed",
+        adds: ["created with Cilium as the CNI; Civo's default marketplace", "apps (Traefik) are not installed"],
+      },
+      {
+        name: "Civo CCM + CSI",
+        detail: "run by Civo",
+        adds: ["a Civo load balancer for the Gateway; Civo volumes for adhar-block"],
+      },
+      {
+        name: "platform bootstrap",
+        adds: ["finds Cilium present and leaves it; then Gateway → ArgoCD →", "Gitea → Crossplane → seed platform/stack into Gitea"],
+      },
+      { name: "GitOps sync", detail: "ArgoCD", tone: "accent", adds: ["packages converge to Synced + Healthy"] },
+    ]}
+  />
+);
+
+/* Custom: how traffic reaches the platform when no cloud can supply a load balancer. */
+const CustomTopology = () => (
+  <Flow
+    label="Custom provider topology: clients resolve the platform hostnames through a DNS zone, either one a dnsProvider manages or your own. The records point at every host's IP, or at an optional load balancer you run in front of the hosts. Each host runs Envoy on the host network, bound to ports 80 and 443, as the Cilium Gateway. The cluster is one control-plane host from masterIPs and the worker hosts from workerIPs, built with kubeadm over SSH."
+    caption="No cloud load balancer exists here, so the Gateway binds :80/:443 on every host."
+    nodes={[
+      { title: "you / your users", lines: ["https://console.<defaultHost>"] },
+      { title: "DNS", lines: ["dnsProvider zone,", "or records you manage"] },
+      { title: "your load balancer", lines: ["optional", "80 / 443 → every host"], tone: "muted" },
+      { title: "every host :80 / :443", lines: ["Envoy on the host network", "(Cilium Gateway)"], tone: "primary" },
+      { title: "cluster", lines: ["masterIPs[0] + workerIPs", "kubeadm over SSH"], tone: "accent" },
+    ]}
+    edges={[{ label: "resolve" }, { label: "A records" }, { label: "forward", dashed: true }, { label: "routes" }]}
+    gap={40}
+  />
+);
+
+/* Custom: what one `adhar up` does on hosts you own. */
+const CustomSequence = () => (
+  <Ladder
+    width={880}
+    boxW={250}
+    heading={["stage", "what happens"]}
+    label="The custom provider sequence: SSH and root checks on every host; node preparation on each host in turn; kubeadm init on the one control-plane host with kube-proxy skipped; kubeadm join on each worker; the local-path provisioner installed as the default StorageClass; the platform bootstrap with a host-network Gateway; and the GitOps sync."
+    caption="Every stage is safe to repeat: prepared hosts, an initialised control plane and joined workers are skipped."
+    rungs={[
+      {
+        name: "SSH + root checks",
+        detail: "every host, port 22",
+        tone: "primary",
+        adds: ["passphrase-less key; id -u must print 0 (root or passwordless sudo)"],
+      },
+      {
+        name: "node prep",
+        detail: "one host at a time",
+        adds: ["containerd, pinned kubeadm stream, swap off, sysctls, resolver"],
+      },
+      {
+        name: "kubeadm init",
+        detail: "masterIPs[0]",
+        adds: ["kube-proxy skipped; no CNI yet, so nodes stay NotReady"],
+      },
+      { name: "kubeadm join", detail: "workerIPs", adds: ["hosts already in the node list are skipped"] },
+      {
+        name: "storage",
+        detail: "local-path provisioner",
+        adds: ["StorageClass local-path, marked default; node-local, not replicated"],
+      },
+      {
+        name: "platform bootstrap",
+        adds: ["Cilium → host-network Gateway (:80/:443 on every host) →", "ArgoCD → Gitea → Crossplane → seed platform/stack"],
+      },
+      { name: "GitOps sync", detail: "ArgoCD", tone: "accent", adds: ["packages converge to Synced + Healthy"] },
+    ]}
+  />
+);
+
+/** New diagrams from the docs rewrite. Every key is prefixed "npb-". */
+
+/* ------------------------------------------------------------------ *
+ * AWS
+ * ------------------------------------------------------------------ */
+
+/* AWS: the request path from a browser to the EC2 nodes. */
+const AwsTopology = () => (
+  <Flow
+    label="AWS topology in compute mode: a browser resolves console.<defaultHost> in the Route 53 public hosted zone, whose records external-dns writes. The record points at an ELB or NLB created by the in-cluster aws-cloud-controller-manager, which forwards to the Gateway node ports on the EC2 workers. The control plane and workers sit in the public subnet 10.0.1.0/24 of one VPC, 10.0.0.0/16, behind one security group, with an internet gateway and no NAT gateway."
+    caption="One VPC (10.0.0.0/16), one public subnet, one security group. Nodes take a public IP on launch: no NAT gateway, no Elastic IP."
+    nodes={[
+      { title: "browser", lines: ["https://console.", "<defaultHost>"] },
+      { title: "Route 53 zone", lines: ["you create and delegate it", "records by external-dns"] },
+      { title: "ELB or NLB", lines: ["created by the in-cluster", "cloud-controller-manager"], tone: "accent" },
+      { title: "EC2 workers", lines: ["Gateway node ports", "minWorkers…maxWorkers"], tone: "primary" },
+      { title: "EC2 control plane", lines: ["kubeadm · Ubuntu 24.04", "256 GiB gp3 root"] },
+    ]}
+    edges={[{ label: "DNS" }, { label: "record → LB" }, { label: "80 / 443" }, { label: "kubeadm join", dashed: true }]}
+  />
+);
+
+/* AWS: what one `adhar up` does, in order. */
+const AwsSequence = () => (
+  <Ladder
+    width={880}
+    boxW={250}
+    heading={["stage", "what happens"]}
+    label="The AWS provisioning sequence in compute mode: a preflight of EC2 permissions, vCPU quota, instance-type availability and ELB access; the VPC, subnets, internet gateway, security group and key pair; EC2 instances joined with kubeadm; the AWS cloud-controller-manager, EBS CSI driver and adhar-block StorageClass installed over SSH; the platform bootstrap; and the GitOps sync of the package catalogue."
+    caption="A failed preflight stops the run before the first create call."
+    rungs={[
+      {
+        name: "preflight",
+        detail: "before any create call",
+        tone: "primary",
+        adds: ["EC2 permissions · vCPU quota L-1216C47A · instance type offered · ELB access", "✖ any fail → stop; nothing was created"],
+      },
+      { name: "network", detail: "VPC · subnets · IGW", adds: ["VPC 10.0.0.0/16, public + private subnet, 0.0.0.0/0 route,", "one security group, one key pair"] },
+      { name: "EC2 instances", detail: "kubeadm init / join", adds: ["Ubuntu 24.04, containerd; nodes stay NotReady until Cilium arrives"] },
+      {
+        name: "cloud integration",
+        detail: "installed over SSH",
+        adds: ["aws-cloud-controller-manager + aws-ebs-csi-driver (kube-system/aws-secret),", "adhar-block gp3 StorageClass"],
+      },
+      { name: "platform bootstrap", adds: ["Gateway API CRDs → Cilium → Gateway → ArgoCD → Gitea → Crossplane"] },
+      { name: "GitOps sync", detail: "ArgoCD", tone: "accent", adds: ["packages converge to Synced + Healthy; the autoscaler adds workers"] },
+    ]}
+  />
+);
+
+/* ------------------------------------------------------------------ *
+ * Azure
+ * ------------------------------------------------------------------ */
+
+/* Azure: the request path from a browser to the VMs. */
+const AzureTopology = () => (
+  <Flow
+    label="Azure topology in compute mode: a browser resolves console.<defaultHost> in the Azure DNS zone, whose records external-dns writes. The record points at a Standard load balancer created by the in-cluster cloud-provider-azure, which forwards to the Gateway node ports on the worker VMs. The control-plane VM and the worker VMs each have a NIC, a public IP and a 256 GiB OS disk, and share one VNet, subnet and network security group inside one resource group."
+    caption="Everything the cluster owns lives in one resource group: VNet 10.30.0.0/16, subnet 10.30.1.0/24, one NSG, a NIC and public IP per VM."
+    nodes={[
+      { title: "browser", lines: ["https://console.", "<defaultHost>"] },
+      { title: "Azure DNS zone", lines: ["in config.dnsResourceGroup", "records by external-dns"] },
+      { title: "Standard load balancer", lines: ["created by the in-cluster", "cloud-provider-azure"], tone: "accent" },
+      { title: "worker VMs", lines: ["clusterConfig.machineType", "Gateway node ports"], tone: "primary" },
+      { title: "control-plane VM", lines: ["config.vmSize", "kubeadm · 256 GiB OS disk"] },
+    ]}
+    edges={[{ label: "DNS" }, { label: "A → LB IP" }, { label: "80 / 443" }, { label: "kubeadm join", dashed: true }]}
+  />
+);
+
+/* Azure: one service principal, used on both sides. */
+const AzureCredentials = () => (
+  <Split
+    width={820}
+    label="How Azure credentials are used. On your machine, adhar up provisions as the service principal when clientId, tenantId and a client secret are all set, and falls back to the az login session otherwise. Inside the cluster, cloud-provider-azure and the Azure Disk CSI driver read the same principal from azure.json, and external-dns and the cert-manager DNS-01 solver use it to write records in the Azure DNS zone. The az login session never reaches the cluster."
+    caption="One service principal does both jobs. Give it Contributor on the cluster's resource group and access to the DNS zone."
+    left={{
+      heading: "your machine — adhar up",
+      tone: "primary",
+      items: [
+        "complete service principal → provisions with it",
+        "otherwise → the az login session",
+        "creates VNet, NSG, NICs, public IPs, VMs",
+        "needs Contributor on the resource group",
+      ],
+      note: "compute mode refuses to start without a principal",
+    }}
+    right={{
+      heading: "inside the cluster",
+      tone: "accent",
+      items: [
+        "cloud-provider-azure → the load balancer",
+        "Azure Disk CSI → adhar-block disks",
+        "  both read azure.json (the principal)",
+        "external-dns + cert-manager DNS-01 → the zone",
+      ],
+      note: "the az login session never reaches the cluster",
+    }}
+  />
+);
+
+/* Azure: what one `adhar up` does, in order. */
+const AzureSequence = () => (
+  <Ladder
+    width={880}
+    boxW={250}
+    heading={["stage", "what happens"]}
+    label="The Azure provisioning sequence in compute mode: a preflight of the resource group, the service-principal credential, resource-provider registration, VM size availability and the regional vCPU quota; a VM-family quota check at the start of the create; the VNet, subnet, network security group, NICs, public IPs and VMs; kubeadm init and join; cloud-provider-azure, the Azure Disk CSI driver and the storage classes; the platform bootstrap; and the GitOps sync of the package catalogue."
+    caption="Every check runs before the first resource exists."
+    rungs={[
+      {
+        name: "preflight",
+        detail: "before any create call",
+        tone: "primary",
+        adds: ["resource group · service principal · resource providers · VM size · regional vCPU", "✖ any fail → stop; nothing was created"],
+      },
+      { name: "family quota", detail: "start of the create", adds: ["the VM family's vCPU quota, still before any resource exists"] },
+      { name: "network + VMs", detail: "one resource group", adds: ["VNet, subnet, NSG; a NIC, public IP and 256 GiB OS disk per VM"] },
+      { name: "kubeadm init / join", adds: ["Ubuntu, containerd; nodes stay NotReady until Cilium arrives"] },
+      {
+        name: "cloud integration",
+        adds: ["cloud-provider-azure (azure.json) + Azure Disk CSI,", "adhar-block StorageClass, adhar-local as the default"],
+      },
+      { name: "platform bootstrap", adds: ["Gateway API CRDs → Cilium → Gateway → ArgoCD → Gitea → Crossplane"] },
+      { name: "GitOps sync", detail: "ArgoCD", tone: "accent", adds: ["packages converge to Synced + Healthy; the autoscaler adds workers"] },
+    ]}
+  />
+);
+
+/* ------------------------------------------------------------------ *
+ * Google Cloud
+ * ------------------------------------------------------------------ */
+
+/* GCP: what one `adhar up` does, in order. */
+const GcpSequence = () => (
+  <Ladder
+    width={880}
+    boxW={250}
+    heading={["stage", "what happens"]}
+    label="The Google Cloud provisioning sequence in compute mode: a credentials and API-access preflight; the provider's quota check of CPUS, CPUS_ALL_REGIONS and the disk quota against the starting node count; the VPC, subnet and firewall rules; Compute Engine instances joined with kubeadm; cloud-provider-gcp, the Persistent Disk CSI driver and the adhar-block StorageClass; the platform bootstrap; and the GitOps sync of the package catalogue."
+    caption="The quota check counts the starting nodes, not maxWorkers. Size quotas for the full cluster yourself."
+    rungs={[
+      {
+        name: "preflight",
+        detail: "credentials, API access",
+        tone: "primary",
+        adds: ["the project is set and the provider answers", "✖ fail → stop; nothing was created"],
+      },
+      {
+        name: "quota check",
+        detail: "starting nodes only",
+        adds: ["CPUS · CPUS_ALL_REGIONS · SSD_TOTAL_GB or DISKS_TOTAL_GB", "a shortfall stops the run and names the metric"],
+      },
+      { name: "network", detail: "VPC · subnet · firewall", adds: ["rules built from subnet_cidr, including Google's health-check ranges"] },
+      { name: "GCE instances", detail: "kubeadm init / join", adds: ["ephemeral external IP each; nodes stay NotReady until Cilium arrives"] },
+      {
+        name: "cloud integration",
+        adds: ["cloud-provider-gcp + Persistent Disk CSI (gce-pd-csi-driver/cloud-sa),", "adhar-block StorageClass"],
+      },
+      { name: "platform bootstrap", adds: ["Gateway API CRDs → Cilium → Gateway → ArgoCD → Gitea → Crossplane"] },
+      { name: "GitOps sync", detail: "ArgoCD", tone: "accent", adds: ["packages converge to Synced + Healthy; the autoscaler adds workers"] },
+    ]}
+  />
+);
+
+/* ------------------------------------------------------------------ *
+ * CLI reference
+ * ------------------------------------------------------------------ */
+
+/* CLI: the command groups, exactly as `adhar --help` prints them. */
+const CliMap = () => (
+  <Stack
+    width={900}
+    label="The adhar command map, grouped as adhar --help groups it. Develop: ai, application, batch, bucket, cache, database, environment, function, gitops, pipeline, project, routes, storage. Observe: events, get, health, logs, metrics, network, traces. Operate: backup, cluster, restore, scale, upgrade. Administer: auth, compliance, config, controller, cost, down, fleet, policy, secrets, security, stack, up, webhook. Utilities: completion, dev, help, push, version."
+    caption="adhar <command> --help is authoritative for flags. The binary also answers to a and ad."
+    layers={[
+      {
+        name: "Develop — build, ship, self-serve",
+        items: "ai · application · batch · bucket · cache · database · environment · function · gitops · pipeline · project · routes · storage",
+        tone: "primary",
+      },
+      { name: "Observe — health, logs, metrics, traces", items: "events · get · health · logs · metrics · network · traces" },
+      { name: "Operate — day-2 operations", items: "backup · cluster · restore · scale · upgrade", tone: "accent" },
+      {
+        name: "Administer — lifecycle and governance",
+        items: "auth · compliance · config · controller · cost · down · fleet · policy · secrets · security · stack · up · webhook",
+      },
+      { name: "Utilities — tooling", items: "completion · dev · help · push · version", tone: "muted" },
+    ]}
+  />
+);
+
+/* CLI: how a package change travels from an edit to the cluster. */
+const StackChangeFlow = () => (
+  <Flow
+    label="How a platform package change reaches the cluster: adhar stack enable or disable edits the ApplicationSet and environment config in the platform stack directory; adhar upgrade --diff-only shows what would change; adhar upgrade --yes converges the foundation and force-pushes the stack to the Gitea packages repository; ArgoCD then syncs the change into the cluster."
+    caption="adhar stack only edits files. Nothing reaches the cluster until adhar upgrade pushes."
+    nodes={[
+      { title: "adhar stack enable", lines: ["edits files in", "platform/stack"], tone: "primary" },
+      { title: "adhar upgrade --diff-only", lines: ["shows the stack diff", "changes nothing"] },
+      { title: "adhar upgrade --yes", lines: ["converges the foundation", "pushes the stack"], tone: "primary" },
+      { title: "Gitea", lines: ["adhar/packages"] },
+      { title: "ArgoCD", lines: ["syncs the cluster"], tone: "accent" },
+    ]}
+    edges={[{ label: "review" }, { label: "apply" }, { label: "force-push" }, { label: "sync" }]}
+  />
+);
+
 export const deep_providers = {
   "dp-kind-topology": KindTopology,
   "dp-digitalocean-topology": DigitalOceanTopology,
   "dp-gcp-topology": GcpTopology,
   "dp-civo-topology": CivoTopology,
   "dp-cluster-modes": ClusterModes,
+  "npa-provider-boundary": ProviderBoundary,
+  "npa-kind-image-cache": KindImageCache,
+  "npa-digitalocean-sequence": DigitalOceanSequence,
+  "npa-civo-sequence": CivoSequence,
+  "npa-custom-topology": CustomTopology,
+  "npa-custom-sequence": CustomSequence,
+  "npb-aws-topology": AwsTopology,
+  "npb-aws-sequence": AwsSequence,
+  "npb-azure-topology": AzureTopology,
+  "npb-azure-credentials": AzureCredentials,
+  "npb-azure-sequence": AzureSequence,
+  "npb-gcp-sequence": GcpSequence,
+  "npb-cli-map": CliMap,
+  "npb-stack-change-flow": StackChangeFlow,
 } as Record<string, ComponentType>;

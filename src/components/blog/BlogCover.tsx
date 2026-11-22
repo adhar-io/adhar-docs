@@ -480,6 +480,14 @@ const CUSTOM_COVER_ART: Record<string, string> = {
 const BlogCover = ({ slug, category, title, className, size = "default" }: BlogCoverProps) => {
   const uid = useId().replace(/:/g, "");
   const customCover = CUSTOM_COVER_ART[slug];
+  // Hooks run before the early return below, so their order never changes when a
+  // post gains or loses a custom cover (React requires the same hooks every render).
+  const scene = useMemo(() => (SCENES[slug] ?? CATEGORY_SCENE[category] ?? platformScene)(), [slug, category]);
+
+  const bg = useMemo(() => {
+    const r = rng(slug);
+    return { discRight: r() > 0.5, waveLift: r() * 70 };
+  }, [slug]);
 
   if (customCover) {
     return (
@@ -495,12 +503,6 @@ const BlogCover = ({ slug, category, title, className, size = "default" }: BlogC
 
   const lg = size === "lg";
   const accent = ACCENTS[category] ?? "#6366F1";
-  const scene = useMemo(() => (SCENES[slug] ?? CATEGORY_SCENE[category] ?? platformScene)(), [slug, category]);
-
-  const bg = useMemo(() => {
-    const r = rng(slug);
-    return { discRight: r() > 0.5, waveLift: r() * 70 };
-  }, [slug]);
 
   const cx = W / 2 + (scene.dx ?? 0);
   const cy = 430 + (scene.dy ?? 0);
