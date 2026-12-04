@@ -57,6 +57,7 @@ The foundation is ready-made YAML, built into the `adhar` binary and applied wit
 | **Argo CD** | GitOps engine |
 | **Gitea** | The Git server inside the cluster: the source of truth |
 | **Crossplane** | Self-service infrastructure APIs that teams use in their own namespaces |
+| **CloudNativePG** (HA mode only) | Runs Gitea's database as a two-instance PostgreSQL cluster. Without HA mode it arrives later, from the stack |
 
 Cilium is the whole network layer. It connects pods, routes outside traffic in through Gateway API (there is no separate ingress controller), shows traffic flows (Hubble) and enforces network policy. WireGuard encryption is available but **not** turned on by the shipped configuration; see [Security Best Practices](/docs/security/security-best-practices). Nothing can run until Cilium is installed, so it goes first.
 
@@ -140,12 +141,12 @@ The same controller code runs in two places:
 
 | When | Where it runs | What it does |
 |---|---|---|
-| During `adhar up` | Inside the `adhar` CLI process | Uses the platform stack built into the binary and runs the full loop. Exits when everything is up, or when `--apps-timeout` runs out (default `15m` locally, `45m` on a cloud). Argo CD keeps working on packages after it exits |
+| During `adhar up` | Inside the `adhar` CLI process | Uses the platform stack built into the binary and runs the full loop. Exits when everything is up, or when `--apps-timeout` runs out (default `30m` locally, `45m` on a cloud). Argo CD keeps working on packages after it exits |
 | After `adhar up` | An in-cluster controller manager (a Deployment running `adhar controller`, with leader election) | Keeps the foundation of a running platform healthy. It has no stack, so it skips step 5 |
 
 On a cloud or on-prem provider, the CLI always installs the in-cluster manager. On Kind, it does so only with `adhar up --in-cluster`; otherwise, re-run `adhar up` to fix the foundation.
 
-The in-cluster manager never applies the stack, so stack changes reach the cluster through `adhar upgrade`.
+The in-cluster manager never applies the stack, so stack changes reach the cluster through `adhar upgrade`. `adhar upgrade` also leaves the manager's own image alone. When you move to a new release, point the `adhar-controller-manager` Deployment at the matching image yourself, as [Upgrade the Platform](/docs/guides/upgrade-the-platform) shows.
 
 ## The GitOps write path
 
@@ -274,6 +275,27 @@ spec:
 Crossplane turns it into an Argo CD `Application` in `adhar-system`. Because that is a different namespace, the Argo CD object is wrapped in a provider-kubernetes `Object` and labelled with the source namespace, so the platform can trace it back. From there, the same GitOps loop that delivers platform packages delivers your app.
 
 > **Note:** Argo CD also has a kind called `Application`. Use the full name on the command line: `kubectl get applications.platform.adhar.io -A`.
+
+Long-running work follows the same rule. Runbooks, approvals and game days run on Argo Workflows; work that must wait for days or survive restarts can run on Temporal, which is opt-in. See [Workflows](/docs/core-concepts/workflows).
+
+## Tenants: organisations, teams and projects
+
+A **tenant** is a customer of the platform whose code and data must stay apart from everyone else's. In Adhar the tenant is the **organisation**. Three request objects build the hierarchy. `Organisation` and `Team` requests live in `adhar-system`, where the Console creates them:
+
+| Object | What it gives the tenant |
+|---|---|
+| `Organisation` | A home namespace with a quota and default-deny ingress, a Gitea organisation, a private Harbor project, an object-store identity for buckets named `<org>.*`, a message-queue vhost, and a `ClusterSecretStore` named `tenant-<org>` that serves only the organisation's namespaces |
+| `Team` | Keycloak group `ws-team-<org>.<team>` and a matching Gitea team |
+| `Project` | Namespaces per environment, RBAC for its team, an Argo CD AppProject and a Kargo project |
+
+The organisation is carried everywhere as the namespace label `adhar.io/organisation`, which only the platform writes. Everything else reads it from there:
+
+- **Names belong to one organisation.** A `Project`, `Environment` or `Organisation` refuses a namespace that another organisation already holds. System names such as `adhar-system` and `kube-system` are refused outright.
+- **A project waits for its owners.** Until its `Organisation` and `Team` exist and agree, a `Project` reports `TenancyReady=False` with reason `OrganisationNotFound` or `TeamNotFound`.
+- **Telemetry is split by organisation.** Metrics, logs and traces are stored per organisation in Mimir, Loki and Tempo, and each organisation gets its own Grafana organisation. See [Observability](/docs/operations/observability#tenancy-who-sees-which-data).
+- **Quotas are per team.** The `adhar-tenant-quotas` package (production profile) caps a team's total use, keyed `<org>.<team>`.
+
+The platform itself is the organisation `adhar`. It owns `adhar-system`, the `dev`, `test` and `prod` namespaces that `adhar up` creates, and every namespace with no organisation label. [Onboard a Team](/docs/guides/onboard-a-team) walks through creating all three objects.
 
 ## Control plane and data plane
 

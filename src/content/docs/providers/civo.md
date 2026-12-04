@@ -11,7 +11,7 @@ Run Adhar on Civo, a low-cost cloud that suits dev and staging clusters. You cre
 
 Civo differs from the other clouds in one way: **Civo's cloud-controller-manager (CCM) only works on Civo's own managed Kubernetes.** The CCM is what gives the platform a public load balancer. So Civo is the one cloud whose shipped config uses `clusterMode: managed`.
 
-> **Status:** `status:in-progress`. The provider is built and passes config validation and `--dry-run`, but has not yet been run end to end. Treat a first deployment as a bring-up exercise, and use [DigitalOcean](/docs/providers/digitalocean) as the reference for everything that is not Civo-specific.
+> **Note:** This provider is `status:in-progress`. It is built and passes config validation and `--dry-run`, but has not yet run end to end. Treat a first run as a bring-up exercise, and use [DigitalOcean](/docs/providers/digitalocean) as the reference for everything that is not Civo-specific.
 
 ## At a glance
 
@@ -219,7 +219,7 @@ environments:                           # dev, test, prod: namespaces on ONE clu
 |---|---|
 | `clusterMode` | `managed` (shipped), `compute` or `provided`. The old value `k3s` is **rejected** with a message naming `managed`. |
 | `size` / `nodeSize` | Provider default and per-environment value; the environment value wins. It must come from the family your mode uses. |
-| `controlPlaneMachineType` | Compute mode only; ignored under managed, where Civo runs the control plane. Use `g3.large` (4 vCPU / 8 GB), **not** `g3.medium`: etcd and the API server run out of RAM on a smaller control plane once Argo CD reconciles the full set. |
+| `controlPlaneMachineType` | Compute mode only; ignored under managed, where Civo runs the control plane. Use at least `g3.large` (4 vCPU / 8 GB), **never** `g3.medium`: etcd and the API server run out of RAM on a smaller control plane once Argo CD reconciles the full set. `adhar config validate` still warns about `g3.large`, because a control plane should have 32 GB; `g3.2xlarge` clears it. |
 | `network_label` | Compute mode reuses the network with this label, or creates it. Accounts limit networks, so reuse helps. Clusters you mesh must share a network. |
 | `nodeCount` | Workers at creation. (`default_node_count` is recorded but not used.) |
 | `autoscaling` | Acts in compute mode only; a managed node pool is Civo's to size. |
@@ -276,11 +276,13 @@ adhar get status
 
 ## Sign in
 
-Open `https://console.<defaultHost>`. Your username is your email. Get the platform passwords:
+Get the platform passwords:
 
 ```bash
 adhar get secrets
 ```
+
+A cloud platform has **no test users**. Sign in to `https://keycloak.<defaultHost>/admin/` as `adhar-admin`, create your own user in the `adhar` realm and add it to the `platform-admin` group (see [DigitalOcean](/docs/providers/digitalocean#sign-in)). Then open `https://console.<defaultHost>`. Your username is your email.
 
 The kubeconfig is at `~/.adhar/clusters/adhar/kubeconfig`, also merged into `~/.kube/config` as context `adhar`. Login, groups and roles are the same on every cloud; see [Accessing the Platform](/docs/operations/accessing-the-platform).
 
@@ -294,7 +296,7 @@ The shipped shape is three `g4s.kube.large` workers. Memory and pod count run ou
 - **Compute mode:** the autoscaler adds and removes instances between `minWorkers` and `maxWorkers` from `config.yaml`. To set a count by hand:
 
   ```bash
-  adhar cluster scale adhar --workers 5 -p civo -f config.yaml
+  adhar cluster scale adhar --workers 5 --env dev -f config.yaml
   ```
 
 Too few workers shows up like this, in this order:

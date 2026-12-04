@@ -68,7 +68,12 @@ spec:
     createRepository: true          # make a Gitea repo for the project
 ```
 
-The `Project` request lives in a namespace, and nothing creates `team-payments` for you. Create it (or put a `Namespace` object at the top of `project.yaml`), apply the file, then check the request and the guardrails it made:
+Two things must exist first:
+
+- **The namespace the request lives in.** Nothing creates `team-payments` for you. Create it, or put a `Namespace` object at the top of `project.yaml`.
+- **Its owners.** The `Organisation` `acme` and the `Team` `payments` must exist in `adhar-system`. Until they do, the project reports `TenancyReady=False` and waits. The Console creates both when an organisation signs up; [Onboard a Team](/docs/guides/onboard-a-team) walks through it.
+
+Apply the file, then check the request and the guardrails it made:
 
 ```bash
 kubectl create namespace team-payments
@@ -102,9 +107,9 @@ Design turns needs into a plan you can build: the parts, the security model, whe
 
 Adhar turns **design rules into code**. Instead of a review that a service passes or fails, the platform enforces the decision:
 
-- A self-service infrastructure contract is a Crossplane **XRD** (an API definition). Each way of fulfilling it is a **Composition**. The control plane ships 41 XRDs and 63 Compositions (`kubectl get xrd` lists them on your cluster). See [Control Plane](/docs/core-concepts/control-plane).
-- An architecture rule is a **Kyverno** policy. In the production profile, `adhar-kyverno-policies` holds the baseline (the Pod Security Standards Baseline rules, in Audit mode). `adhar-policy-packs` holds more packs you can turn on, and is off by default. When an Enforce-mode policy rejects a workload, the message names the policy.
-- A limit between teams is a quota. `adhar-tenant-quotas` (production profile) caps a team's total across its projects.
+- A self-service infrastructure contract is a Crossplane **XRD** (an API definition). Each way of fulfilling it is a **Composition**. The control plane ships more than 40 XRDs (`kubectl get xrd` lists them on your cluster). See [Control Plane](/docs/core-concepts/control-plane).
+- An architecture rule is a **Kyverno** policy. Policies are Kyverno's CEL types, such as `ValidatingPolicy`. In the production profile, `adhar-kyverno-policies` holds the baseline (the Pod Security Standards Baseline rules, in Audit mode). `adhar-policy-packs` holds more packs you can turn on, and is off by default. When an Enforce-mode policy rejects a workload, the message names the policy.
+- A limit between teams is a quota. `adhar-tenant-quotas` (production profile) caps a team's total across its projects. Each limit is keyed `<organisation>.<team>`, such as `acme.payments`.
 
 A rule written this way is a normal manifest. The `CompliancePolicy` API offers Kyverno rules, in audit or enforce mode, the same way you request a database. Its default Composition is `compliancepolicy-local`, and `examples/compliance-policy.yaml` in the platform repo is a working request. Look at the API before you write one:
 

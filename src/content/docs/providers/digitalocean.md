@@ -172,7 +172,9 @@ environments:                           # dev, test, prod: namespaces on ONE clu
 | `primary` | Only this cloud's Crossplane packages install. All clouds together are about 3000 CRDs, enough to make one control plane time out. |
 | `clusterMode` | `compute`, `managed` or `provided`. The old `useManagedK8s` and `cluster_mode: doks` spellings are **rejected**, not converted. |
 | `vpc_cidr` | The private address range of the VPC Adhar creates for the cluster (`adhar-<cluster>-vpc`). If it overlaps another network in your account, Adhar tries `10.20.0.0/16` to `10.27.0.0/16` instead. |
-| `vpc_uuid` | Put the cluster in an existing VPC instead of creating one. Use it to place two clusters you will mesh in the same VPC. `adhar down` never deletes a VPC you named here. |
+| `vpc_uuid` | Put the cluster in an existing VPC instead of creating one. This is how you place two clusters you will mesh in the same VPC. `adhar down` only deletes a VPC named `adhar-<cluster>-vpc`, so it leaves yours alone. |
+| `reuse_existing_vpc` | The shipped example sets it, but Adhar reads it and does nothing with it. To share a VPC, set `vpc_uuid`. |
+| `droplet_size`, `nodeSize` | `nodeSize` (in the environment) sizes the workers. `droplet_size` is the older single size: it sizes any droplet nothing more specific sizes. To size each role on its own, set `controlPlaneMachineType` and `workerMachineType`. |
 | `isolation` | `namespace` (default) puts the environment in a namespace on one shared cluster; `cluster` gives it its own cluster and platform. |
 | `nodeCount` | Workers at **creation**. With autoscaling on, only the starting point. With `--env dev` the cluster starts at 2 workers; without `--env` it is sized from `prod` and starts at 4. |
 | `kubeVersion` (in `clusterConfig`) | Pins Kubernetes for this environment. `--kube-version` wins over it; the built-in default is v1.37.0. |
@@ -278,14 +280,20 @@ adhar get status                                        # platform + per-package
 
 ## Sign in
 
-Open `https://console.platform.example.com`. Get the platform passwords:
+A cloud platform has **no test users**. The `user1@noreply.com` and `user2@noreply.com` accounts exist only on a local Kind platform, because a known admin name with a stored password is too risky on a public cluster. So first make yourself a real account:
 
-```bash
-adhar get secrets              # all platform credentials
-adhar get secrets -p argocd    # one package
-```
+1. Get the Keycloak admin password, from the **Keycloak (admin)** row:
 
-**Your username is your email** (`user1@noreply.com`, not `user1`), because the realm sets `registrationEmailAsUsername: true`. Signing in as `user1` fails with "Invalid username or password".
+   ```bash
+   adhar get secrets              # sign-in credentials
+   adhar get secrets -p argocd    # one package
+   ```
+
+2. Open `https://keycloak.platform.example.com/admin/` and sign in as `adhar-admin`.
+3. In the `adhar` realm, create your user and add it to the `platform-admin` group. **The username is your email address**, because the realm sets `registrationEmailAsUsername: true`.
+4. Open `https://console.platform.example.com` and sign in. Every other UI (`argocd.`, `gitea.`, `grafana.`, …) uses the same single sign-on (SSO).
+
+Other ways in: sign up on the console and have an existing admin add you to a group, or connect your company's identity provider to Keycloak.
 
 Keycloak groups map to Kubernetes roles:
 
@@ -294,8 +302,9 @@ Keycloak groups map to Kubernetes roles:
 | `platform-admin` / `platform-engineer` | `cluster-admin` |
 | `platform-developer` | `edit` |
 | `platform-viewer` | `view` |
+| `application-admin`, `application-developer` | Nothing cluster-wide |
 
-App teams get no cluster-wide role. Onboarding a team gives its `oidc:ws-team-<organisation>.<team>` group `admin` in that team's own namespaces only. See [Accessing the Platform](/docs/operations/accessing-the-platform).
+App teams get no cluster-wide role. Onboarding a team gives its `oidc:ws-team-<organisation>.<team>` group (and the `oidc:org-<organisation>-admin` group) `admin` in that team's own namespaces only. See [Accessing the Platform](/docs/operations/accessing-the-platform).
 
 ## Scale, upgrade and tear down
 
@@ -310,10 +319,10 @@ adhar cluster list --file config.yaml
 With `autoscaling.enabled: true` in `config.yaml`, workers come and go by themselves between `minWorkers` and `maxWorkers`. To set a count by hand:
 
 ```bash
-adhar cluster scale adhar --workers 8 -p digitalocean -f config.yaml    # join or drain workers
+adhar cluster scale adhar --workers 8 --env prod -f config.yaml    # join or drain workers
 ```
 
-A new worker takes its Kubernetes version from the running control plane, so a newer CLI cannot cause a version mismatch.
+A new worker copies the size of the workers already there. `--env` names the environment that built the cluster, so the command also reads that environment's settings (region, sizes, batch pool) the way `adhar up` did. Pass it whenever several environments share one cluster, which is the default; otherwise only the provider block counts. A new worker takes its Kubernetes version from the running control plane, so a newer CLI cannot cause a version mismatch.
 
 Size for **memory and pod count**, not CPU:
 
@@ -329,6 +338,8 @@ Too few workers shows up like this, in this order:
 - SystemOOM (out of memory). The eBPF agents (Beyla, Tetragon, Pixie) are killed first when a node fills up. The node flips to `NotReady` and takes down whatever stateful pod lives there.
 
 The fix every time is more workers, not bigger ones. Raise `autoscaling.maxWorkers` **before** you turn on the full set.
+
+The **control plane** is the exception: it needs at least 4 vCPU and 32 GiB, because the API server's memory grows with every resource the platform stores. The shipped `s-8vcpu-16gb` has 16 GiB, so `adhar config validate config.yaml` prints a warning. To clear it, set `controlPlaneMachineType: g-8vcpu-32gb` (or the cheaper `m-4vcpu-32gb`).
 
 **Autoscaler.** See its decisions in `.status.autoscaling` on the `AdharPlatform`: `workers`, `lastScaleUp`, `lastScaleDown`, `underutilizedSince`, `lastReason`. Pause it before a manual capacity test. Otherwise it sees an empty new node on a quiet cluster as spare and drains it after the scale-down delay (10 minutes by default):
 
@@ -408,6 +419,8 @@ What changes the bill most, in order:
 | StatefulSets `Pending` on `exceed max volume count` | Something asked for `adhar-block`; 7 volumes per droplet | Raise `maxWorkers`, or leave those PVCs on `adhar-local` |
 | `422` on droplet create | Account droplet limit, or a size that does not exist in the region | Ask DigitalOcean to raise the limit; check the size |
 | `--workers <current>` does nothing and billing continues | A droplet was created but never joined, so the provider's count and `kubectl get nodes` disagree | Compare `adhar cluster status` with `kubectl get nodes`; delete the stray |
+| Two clusters you meant to share a VPC each got their own | `reuse_existing_vpc` is read but has no effect | Set `vpc_uuid` to the existing VPC's ID on both |
+| `Invalid username or password` on the console | No test users on a cloud, or you typed a short name | Create your own user in Keycloak (see [Sign in](#sign-in)); the username is the email |
 | Browser shows a stranger's certificate after a recreate | A hand-made `*.<host>` wildcard record hides hostnames and points at a reused load balancer IP | Never keep a hand-made wildcard in the platform zone |
 
 ## Next steps

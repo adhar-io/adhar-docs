@@ -19,7 +19,7 @@ Use it on any service that Prometheus scrapes, or that pushes metrics over OTLP.
 | Turn on/off | `adhar.metrics.enabled` (default `true`) removes the module and its default settings. `adhar.kit.modules.metrics` (default `true`) controls `adhar.getMetrics()`; when `false`, that call throws `IllegalStateException` |
 | Facade | `adhar.getMetrics()` → `MetricsFacade` (also `MetricsFacade.getInstance()`). Beans you can inject: `SloRecorder`, `TagCardinalityLimiter`, `MetricsUtils`, `AdharMetrics`, `PlatformMetrics`, `HttpMetricsFilter` |
 | Dependencies | Required: `adhar-kit-commons`, `micrometer-core`. Optional (add them yourself): `spring-boot-starter-actuator`, `spring-boot-starter-aspectj` (annotations), `spring-boot-starter-webmvc` (HTTP filter), `micrometer-registry-prometheus`, `micrometer-registry-otlp`, `opentelemetry-api` (trace ids and exemplars) |
-| Frameworks | Spring Boot: everything. Quarkus, Micronaut, Helidon, Vert.x: `MetricsFacade` adapters only |
+| Frameworks | Spring Boot: everything. Quarkus (4.0+), Micronaut, Helidon, Vert.x: `MetricsFacade` adapters only |
 
 ## Use it
 

@@ -357,13 +357,30 @@ const FleetTelemetry = () => (
   />
 );
 
+/* Observability: how telemetry is filed under the organisation that owns it. */
+const ObservabilityTenancy = () => (
+  <Flow
+    label="Observability tenancy: a pod runs in a namespace labelled adhar.io/organisation, for example acme. Alloy reads the organisation from that namespace label, removes any organisation the data itself claims, and stamps the real one. The tenant routers, mimir-tenant-router for metrics and tempo-tenant-router for traces, and Alloy's own Loki step for logs, write each organisation's data into its own tenant in Mimir, Loki and Tempo. Each organisation's Grafana organisation reads only that tenant; platform staff read every tenant from Grafana's main organisation."
+    caption="The organisation always comes from the namespace label, which only the platform writes."
+    nodes={[
+      { title: "pod in acme-dev", lines: ["namespace label", "organisation=acme"], tone: "primary" },
+      { title: "Alloy", lines: ["drops claimed org,", "stamps the real one"] },
+      { title: "tenant routers", lines: ["metrics · logs · traces", "split by organisation"] },
+      { title: "Mimir · Loki · Tempo", lines: ["tenant acme,", "kept apart"] },
+      { title: "Grafana org acme", lines: ["org-acme members;", "staff see all"], tone: "accent" },
+    ]}
+    edges={[{ label: "OTLP · logs · /metrics" }, {}, { label: "X-Scope-OrgID" }, { label: "reads" }]}
+    gap={30}
+  />
+);
+
 /* Observability: the route an alert takes from a rule to a person. */
 const AlertRouting = () => (
   <Flow
-    label="Alert routing: a PrometheusRule in any namespace is picked up by Prometheus, which evaluates it. Firing alerts go to Alertmanager, which groups them by namespace and alert name and applies severity inhibition, then delivers them over an authenticated webhook to the Console's Notification Center. The Watchdog heartbeat is routed to null. Grafana OnCall is installed in production but receives nothing until you add a receiver for it."
+    label="Alert routing: a PrometheusRule in any namespace is picked up by Prometheus, which evaluates it against that namespace's series only. Firing alerts go to Alertmanager, which groups them by namespace and alert name and applies severity inhibition, then delivers them over an authenticated webhook to the Console's Notification Center. The Watchdog heartbeat is routed to null. Grafana OnCall is installed in production but receives nothing until you add a receiver for it."
     caption="Grafana OnCall is not on this path by default: add an integration and an Alertmanager receiver to page through it."
     nodes={[
-      { title: "PrometheusRule", lines: ["any namespace,", "no extra label"], tone: "primary" },
+      { title: "PrometheusRule", lines: ["any namespace; sees", "only its own"], tone: "primary" },
       { title: "Prometheus", lines: ["evaluates expr", "and for:"] },
       { title: "Alertmanager", lines: ["groups by namespace", "+ alertname, inhibits"] },
       { title: "Notification Center", lines: ["Console,", "authenticated webhook"], tone: "accent" },
@@ -423,17 +440,16 @@ const Autoscaler = () => (
 /* Security: which ClusterSecretStore reaches what, and which namespaces it serves. */
 const SecretStores = () => (
   <Ladder
-    label="The secret-store boundary. ClusterSecretStore vault reaches every OpenBao path and serves only adhar-system. The stores platform, keycloak and argocd reach Secrets in adhar-system and serve only adhar-system. The store gitea serves adhar-system and adhar-environments. platform-object-storage reaches only root-creds and platform-delivery reaches only gitea-ci-creds and harbor-push; both serve namespaces labelled adhar.io/plane workload or preview. A tenant's own namespaced SecretStore logs in with role tenant and reaches only secret/tenants/<namespace>."
+    label="The secret-store boundary. ClusterSecretStore vault reaches every OpenBao path and serves only adhar-system. The stores platform, keycloak and argocd reach Secrets in adhar-system and serve only adhar-system. The store gitea serves adhar-system and adhar-environments. Each organisation's store tenant-<org> reaches only that organisation's own delivery Secret and serves only that organisation's namespaces; no shared store serves team namespaces. A tenant's own namespaced SecretStore logs in with role tenant and reaches only secret/tenants/<namespace>."
     heading={["store", "reaches → serves"]}
     width={820}
     boxW={252}
-    caption="Platform stores match namespaces by name or by the adhar.io/plane label; a tenant reads only its own path."
+    caption="Platform stores serve platform namespaces by name; each organisation reads only through its own store."
     rungs={[
       { name: "vault", detail: "ClusterSecretStore", adds: ["every OpenBao path, break-glass credentials included", "→ adhar-system only"], tone: "primary" },
       { name: "platform · keycloak · argocd", detail: "ClusterSecretStore", adds: ["Secrets in adhar-system", "→ adhar-system only"] },
       { name: "gitea", detail: "ClusterSecretStore", adds: ["Secrets in adhar-system", "→ adhar-system, adhar-environments"] },
-      { name: "platform-object-storage", detail: "narrow ClusterSecretStore", adds: ["root-creds only (RBAC resourceNames)", "→ namespaces labelled adhar.io/plane: workload | preview"] },
-      { name: "platform-delivery", detail: "narrow ClusterSecretStore", adds: ["gitea-ci-creds and harbor-push only", "→ namespaces labelled adhar.io/plane: workload | preview"] },
+      { name: "tenant-<org>", detail: "ClusterSecretStore per organisation", adds: ["tenant-<org>-delivery only: Git bot, registry robot, scoped storage and queue users", "→ that organisation's namespaces only"] },
       { name: "openbao (your SecretStore)", detail: "SA adhar-secrets, role tenant", adds: ["secret/tenants/<namespace>/* only", "→ the namespace it lives in"], tone: "accent" },
     ]}
   />
@@ -470,6 +486,7 @@ export const deep_ops = {
   "nop-stack-enable": StackEnable,
   "nop-fleet-telemetry": FleetTelemetry,
   "nop-alert-routing": AlertRouting,
+  "nop-observability-tenancy": ObservabilityTenancy,
   "nop-ha-flag": HaFlag,
   "nop-autoscaler": Autoscaler,
   "nop-secret-stores": SecretStores,

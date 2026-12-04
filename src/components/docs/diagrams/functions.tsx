@@ -164,7 +164,7 @@ const BatchBusinessDate = () => (
 /* What the batch observer reads and what it produces. */
 const BatchObserver = () => (
   <Ladder
-    label="The batch observer runs in the platform's long-running controller manager. It watches every run (Jobs and Volcano Jobs labelled adhar.io/workload=batch), their pods' termination summaries and the BatchJobs. It has four duties: it publishes each run transition as an adhar.batch CloudEvent on the event bus, which keeps 90 days; it starts the runs dependsOn asks for, deciding from Kubernetes objects rather than the bus; it forecasts each run's end against sla.finishBy and exposes two deadline gauges; and it records what it has said in ConfigMap <batchjob>-observer so each transition is published once, across restarts."
+    label="The batch observer runs in the platform's long-running controller manager. It watches every run (Jobs and Volcano Jobs labelled adhar.io/workload=batch), their pods' termination summaries and the BatchJobs. It has five duties: it publishes each run transition as an adhar.batch CloudEvent on the event bus, which keeps 90 days; it starts the runs dependsOn asks for, deciding from Kubernetes objects rather than the bus; it forecasts each run's end against sla.finishBy and exposes two deadline gauges; it saves each finished run's final event to the adhar-batch-archive bucket for history beyond 90 days; and it records what it has said in ConfigMap <batchjob>-observer so each transition is published once, across restarts."
     heading={["duty", "what it does"]}
     width={820}
     boxW={190}
@@ -173,6 +173,7 @@ const BatchObserver = () => (
       { name: "Events", detail: "adhar.batch topic", adds: ["each run transition as a CloudEvent, kept 90 days;", "read by adhar batch history and dlq"], tone: "primary" },
       { name: "Dependencies", detail: "dependsOn", adds: ["starts a dependency run once its upstream jobs succeeded;", "decided from cluster objects, so it works without the bus"] },
       { name: "Deadlines", detail: "sla.finishBy", adds: ["forecast = start + p90 of the last 20 runs;", "deadline.endangered before, deadline.missed after; two gauges"] },
+      { name: "Archive", detail: "adhar-batch-archive", adds: ["each finished run's final event, one file per run;", "history beyond the bus's 90 days"] },
       { name: "Record", detail: "<batchjob>-observer", adds: ["what has been published, written first:", "each transition is said once, never twice"], tone: "accent" },
     ]}
   />

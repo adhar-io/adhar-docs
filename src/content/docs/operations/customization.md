@@ -109,7 +109,7 @@ The local profile must stay a subset of production. So enabling a package locall
 
 ```bash
 adhar stack status velero            # declared on, live Synced + Healthy
-adhar get apps | grep velero
+kubectl -n adhar-system get applications.argoproj.io velero   # SYNC Synced, HEALTH Healthy
 ```
 
 Other `adhar stack` commands you will use:
@@ -221,7 +221,7 @@ This example runs cert-manager with two replicas and a stricter DNS-01 lookup. c
    adhar upgrade                 # update the foundation, push the stack, refresh ArgoCD
    ```
 
-**Check:** `adhar get apps` shows cert-manager back at `Synced` and `Healthy`.
+**Check:** `adhar stack status cert-manager` shows it back at `Synced` and `Healthy`.
 
 > **Warning:** Two rules apply to every `generate-manifests.sh`:
 >

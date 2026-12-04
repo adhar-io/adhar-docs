@@ -258,10 +258,12 @@ adhar batch backfill importer --env test --from 2026-11-01 --to 2026-11-07 --par
 | `kubectl get batchjobs` shows `SYNCED False` | The platform refused the definition | Read the message: `kubectl -n dev describe batchjobs.platform.adhar.io importer`. The [reference](/docs/reference/batch-job-api#validation) lists every refusal |
 | `PrerequisitesReady=False`, `PriorityClassMissing` | `adhar-batch` is not installed | `adhar stack status adhar-batch` |
 | A run exits `2` | Bad request: a parameter failed validation, or the job name is unknown | `adhar batch logs <run>` names the parameter. A scheduled run needs its `businessDate` to come from the schedule |
-| A manual run is refused when it starts | The run differs from the run template | Start runs with `adhar batch run` or the Console, never by editing a Job |
+| A restart exits `2` with reason `definition-changed` | The new image no longer has a step the failed run ran | Restart on the old image, or `adhar batch abandon <run>` and run the date again. See [Safe restarts](/adhar-kit/modules/batch#safe-restarts-after-a-code-change) |
+| A run exits `3` with reason `control-totals` | A step's counts do not add up | `adhar batch runs importer -o json` shows the summary with the counts. Fix the input or the job, then restart |
+| A manual run is refused when it starts | The run differs from the run template | Start runs with `adhar batch run` or the Console, never by editing a Job. The message lists the fields that differ |
 | A run stays `pending` | The environment's quota or the cluster has no room | `kubectl -n dev describe resourcequota`; `BatchRunStuckPending` fires after 15 minutes |
 | The smoke run never appears in test | `smoke` is not set on the BatchJob, or the new image has not reached the run template yet | `adhar batch describe importer --env test`; the check waits until the template has the new image |
-| `adhar batch history` shows only archived runs, or says the archive was not read | Locally there is no event bus, so history is the run-summary archive alone. Reading the archive needs read access to `adhar-system/root-creds` | Use `adhar batch runs` for recent runs, or ask a platform admin for archive access |
+| `adhar batch history` is empty, or says the archive was not read | Locally there is no event bus, so history is the run-summary archive alone. The batch observer fills the archive only when the platform runs its controller manager in the cluster (`adhar up --in-cluster`). Reading it needs read access to `adhar-system/root-creds` | Use `adhar batch runs` for recent runs, or ask a platform admin for archive access |
 
 ## Clean up
 

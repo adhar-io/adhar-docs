@@ -25,7 +25,7 @@ hb-preview-lifecycle
 ## Prerequisites
 
 - The `adhar-preview-environments` package on. It is on in the production and gitops profiles and **off** in the local core. Check: `kubectl -n adhar-system get applicationset preview-environments`.
-- The guardrail package `adhar-preview-environments-kyverno` on. It needs `kyverno` and is on in production. Check: `kubectl get clusterpolicy preview-namespace-guardrails`.
+- The guardrail package `adhar-preview-environments-kyverno` on. It needs `kyverno` and is on in production. Check: `kubectl get generatingpolicy preview-namespace-guardrails`.
 - The standard CI (`adhar-supply-chain`), which builds PR heads. Check: `kubectl -n adhar-system get eventlistener app-ci`.
 - A service repository in the Gitea org `adhar`, ideally made from a golden path (see [Your First Service](/docs/getting-started/first-service)).
 
@@ -120,7 +120,7 @@ So the image the preview runs is the one built from this PR. A preview never qui
 ngb-preview-guardrails
 ```
 
-Previews must not eat the cluster. The Kyverno ClusterPolicy `preview-namespace-guardrails` matches every Namespace labelled `adhar.io/preview: "true"`. It creates two objects there: a ResourceQuota (a cap for the whole namespace) and a LimitRange (defaults and a cap per container).
+Previews must not eat the cluster. The Kyverno `GeneratingPolicy` `preview-namespace-guardrails` matches every Namespace labelled `adhar.io/preview: "true"`. It creates two objects there: a ResourceQuota (a cap for the whole namespace) and a LimitRange (defaults and a cap per container).
 
 | ResourceQuota `preview-quota` | | LimitRange `preview-limits` (per container) | cpu | memory |
 |---|---|---|---|---|
@@ -132,10 +132,12 @@ Previews must not eat the cluster. The Kyverno ClusterPolicy `preview-namespace-
 | `persistentvolumeclaims` | `2` | | | |
 | `services.nodeports` / `services.loadbalancers` | `0` | | | |
 
-Both rules set:
+The policy turns on two settings:
 
-- `synchronize: true`, so a PR author cannot loosen them by editing the overlay.
-- `generateExisting: true`, so previews that already exist when the policy arrives get them too.
+- `synchronize`: Kyverno keeps both objects matching the policy and recreates them if they are deleted. If the namespace loses the preview label, they are removed.
+- `generateExisting`: previews that already exist when the policy arrives get them too.
+
+> **Note:** Kyverno acts only on its CEL policy kinds (`ValidatingPolicy`, `GeneratingPolicy` and the like). It refuses a new legacy `ClusterPolicy`, and enforces nothing for one that already exists. Write extra preview rules as CEL policies.
 
 > **Warning:** The gitops profile turns on the preview ApplicationSet but not the guardrails. Without `adhar-preview-environments-kyverno`, previews run with no quota.
 
@@ -282,7 +284,7 @@ kubectl get namespace preview-orders-api-42                        # NotFound, o
 | Login on preview URLs | On purpose (Step 5); keep previews internal |
 | Previews for fork PRs | The build cannot clone a fork's branch; push the branch into the org repository |
 | vcluster-backed previews | Previews are namespaces only |
-| Network policy, TTL labels or Pod Security labels on preview namespaces | The guardrail policy adds exactly a ResourceQuota and a LimitRange. Add more through your own Kyverno rules |
+| Network policy, TTL labels or Pod Security labels on preview namespaces | The guardrail policy adds exactly a ResourceQuota and a LimitRange. Add more through your own Kyverno CEL policies |
 | Previews for the platform's own repos | `app-ci` ignores `adhar`, `adhar-ui`, `adhar-kit`, `packages`, `environments`, `templates`, `adhar-templates` and `performance-tests` |
 
 ## Troubleshooting
@@ -296,7 +298,7 @@ kubectl get namespace preview-orders-api-42                        # NotFound, o
 | The preview runs but has no URL | No HTTPRoute in the overlay's resources | Add the route to `../manifests` or the overlay |
 | Namespace left behind after close | The overlay does not include the Namespace, so Argo CD never owned it | Include it as a resource; delete the leftover by hand once |
 | Preview shows old code after a push | The ApplicationSet has not polled yet, or the build is still running | Wait one 60-second poll after the build finishes; check the `preview-head-sha` annotation |
-| No ResourceQuota in the preview namespace | `adhar-preview-environments-kyverno` or `kyverno` is off (the gitops profile leaves out the guardrails) | Turn both packages on |
+| No ResourceQuota in the preview namespace | `adhar-preview-environments-kyverno` or `kyverno` is off (the gitops profile leaves out the guardrails), or the policy is not Ready | Turn both packages on; `kubectl get generatingpolicy preview-namespace-guardrails` |
 | Many previews `Pending` | Previews use real capacity: N previews × the quota must fit the cluster | Close stale PRs; add nodes |
 
 ## Next steps

@@ -109,11 +109,11 @@ Adhar keeps ownership with the product team and removes the reasons to hand it b
 
 | Instead of | Adhar gives you | Read more |
 |---|---|---|
-| A ticket for infrastructure | Databases, caches, buckets and clusters as Kubernetes resources a team writes in YAML in its own namespace. Crossplane builds them, under normal Kubernetes permissions (RBAC) | [Control Plane](/docs/core-concepts/control-plane) |
+| A ticket for infrastructure | Databases, caches, buckets, repositories and clusters as Kubernetes resources a team writes in YAML in its own namespace. Crossplane builds them, under normal Kubernetes permissions (RBAC) | [Control Plane](/docs/core-concepts/control-plane) |
 | A review gate for compliance | A Tekton pipeline builds with Cloud Native Buildpacks, scans, signs with Cosign and pushes to Harbor. Kyverno refuses unsigned images from Harbor's `library/*` project in workload namespaces | [The Paved Road](/docs/platform-engineering/paved-road) |
 | Manual changes that drift | Argo CD keeps the platform matching an in-cluster Gitea, with self-heal on. A `kubectl edit` on a managed object is put back. A Git commit is the only lasting change | [Architecture](/docs/core-concepts/architecture) |
 | Every team setting up monitoring | The platform installs the monitoring stack, so SRE work has data from day one | [Observability](/docs/operations/observability) |
-| A hand-off to onboard a team | Each team gets its own namespace, permissions and a default-deny rule for incoming traffic | [Onboard a Team](/docs/guides/onboard-a-team) |
+| A hand-off to onboard a team | Each organisation gets its own Git organisation, registry project, buckets, secret store and telemetry. Each team gets its own namespaces, permissions and a default-deny rule for incoming traffic | [Onboard a Team](/docs/guides/onboard-a-team) |
 
 ## Next steps
 

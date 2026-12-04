@@ -353,11 +353,11 @@ const PreviewOverrides = () => (
 /* The Kyverno policy that bounds every preview namespace. */
 const PreviewGuardrails = () => (
   <Flow
-    label="Preview guardrails: every Namespace labelled adhar.io/preview=true matches the Kyverno ClusterPolicy preview-namespace-guardrails, which generates a ResourceQuota named preview-quota and a LimitRange named preview-limits in it. Kyverno keeps both synchronised, so edits are reverted, and both are deleted with the namespace."
-    caption="synchronize: true reverts edits, so a pull request cannot widen its own limits."
+    label="Preview guardrails: every Namespace labelled adhar.io/preview=true matches the Kyverno GeneratingPolicy preview-namespace-guardrails, which generates a ResourceQuota named preview-quota and a LimitRange named preview-limits in it. Kyverno keeps both synchronised with the policy, recreates them if deleted, and both are deleted with the namespace."
+    caption="synchronize keeps both objects in line with the policy, not with the pull request."
     nodes={[
       { title: "Namespace", lines: ["adhar.io/preview:", "\"true\""], tone: "primary" },
-      { title: "ClusterPolicy", lines: ["preview-namespace-", "guardrails"] },
+      { title: "GeneratingPolicy", lines: ["preview-namespace-", "guardrails"] },
       { title: "ResourceQuota", lines: ["preview-quota"], tone: "accent" },
       { title: "LimitRange", lines: ["preview-limits"], tone: "accent" },
     ]}
@@ -436,7 +436,52 @@ const AccessToken = () => (
   />
 );
 
+/* ------------------------------------------------------------------ *
+ * Build a Durable Workflow
+ * ------------------------------------------------------------------ */
+
+/* The guide's workflow: three tasks in a row, and an exit handler. */
+const WfOrderReview = () => (
+  <Flow
+    label="The order-review workflow. prepare is a container step that writes a ticket and returns it as the output parameter ticket. approve waits for a DurableApproval from one of the approver groups. ship is a script step that receives the ticket as PARAM_TICKET. say-done is the exit handler, which runs at the end whether the run succeeded, failed or was cancelled."
+    caption="If approve is rejected or times out, ship never starts, and say-done still runs."
+    nodes={[
+      { title: "prepare", lines: ["container", "output: ticket"], tone: "primary" },
+      { title: "approve", lines: ["waits for a", "DurableApproval"] },
+      { title: "ship", lines: ["script", "$PARAM_TICKET"] },
+      { title: "say-done", lines: ["onExit", "always runs"], tone: "accent" },
+    ]}
+    edges={[{ label: "then" }, { label: "approved" }, { label: "at the end", dashed: true }]}
+    gap={52}
+  />
+);
+
+/* The four objects of the guide, in the order you create them. */
+const WfRequestLoop = () => (
+  <Ladder
+    label="The objects of the guide, in order. You apply the DurableWorkflow in dev, which also brings up the namespace's interpreter. You create a DurableRun; Kyverno checks that its actor is you, and the interpreter sets it to Accepted with the run's workflow ID. The prepare step runs as a Job in dev and the run waits at approve. You create a DurableApproval; the interpreter checks it against the approvers and marks it Accepted, Recorded. ship and say-done run, and the DurableRun ends Done, Succeeded. A DurableRunAction can signal, cancel, terminate or reset a run at any time."
+    heading={["you create", "what the platform does"]}
+    caption="Each object is checked when you create it, and the interpreter writes its status."
+    width={760}
+    boxW={220}
+    rungs={[
+      { name: "DurableWorkflow", detail: "kubectl apply", tone: "primary",
+        adds: ["saved in dev; brings up the", "namespace's interpreter"] },
+      { name: "DurableRun", detail: "kubectl create",
+        adds: ["Kyverno: the actor is you;", "status Accepted + workflowId"] },
+      { name: "(step Jobs)", detail: "made by the interpreter",
+        adds: ["prepare runs in dev;", "the run waits at approve"] },
+      { name: "DurableApproval", detail: "kubectl create",
+        adds: ["checked against the approvers;", "status Accepted, Recorded"] },
+      { name: "(run ends)", detail: "ship, then say-done", tone: "accent",
+        adds: ["DurableRun: Done, Succeeded"] },
+    ]}
+  />
+);
+
 export const howto_b: Record<string, ComponentType> = {
+  "ngb-wf-order-review": WfOrderReview,
+  "ngb-wf-request-loop": WfRequestLoop,
   "hb-backup-coverage": BackupCoverage,
   "hb-restore-drill": RestoreDrill,
   "hb-cnpg-recovery": CnpgRecovery,

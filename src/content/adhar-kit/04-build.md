@@ -41,7 +41,9 @@ cd adhar-kit
 
 **Check:** `ls ~/.m2/repository/com/adhar/kit/` lists `adhar-kit-starter`, `adhar-kit-bom` and the other artifacts at `0.1.0`. A service can now use them, as in the [Quick Start](/adhar-kit/quickstart).
 
-The first build downloads a lot: the Spring Boot 4.1, Quarkus and Micronaut platform BOMs, Helidon, Vert.x, OpenTelemetry, gRPC and the AWS and Google Cloud SDKs.
+The first build downloads a lot: the Spring Boot 4.2, Quarkus 4 and Micronaut platform BOMs, Helidon, Vert.x, OpenTelemetry, gRPC and the AWS and Google Cloud SDKs.
+
+> **Note:** A module that imports both Spring Boot's and Quarkus's BOMs must import `spring-boot-dependencies` first. Maven takes the first imported BOM that names a library. With Quarkus first, Spring Framework and Micrometer fall back to the older, vulnerable versions Quarkus manages. The cache, health, metrics, resilience, starter, logging and tracing modules all follow this order. `quarkus.version` is set once, in `adhar-kit-parent`.
 
 While you work on one module, build only that module and what it needs:
 
@@ -54,7 +56,7 @@ While you work on one module, build only that module and what it needs:
 
 ## The reactor layout
 
-The root `pom.xml` (`com.adhar.kit:adhar-kit:0.1.0`) lists the modules but is not their parent. Every module inherits `adhar-kit-parent`. That parent inherits `spring-boot-starter-parent` and holds the Java version, plugin settings, Enforcer rules and the coverage rule.
+The root `pom.xml` (`com.adhar.kit:adhar-kit:0.1.0`) lists the modules but is not their parent. Every module inherits `adhar-kit-parent`. That parent inherits `spring-boot-starter-parent` and holds the Java version, plugin settings, Enforcer rules and the coverage rule. Plugins that Spring Boot already manages (compiler, Surefire, Failsafe, Enforcer, source, Javadoc, deploy) take Boot's versions; the parent only versions the rest, such as JaCoCo and the release and GPG plugins.
 
 ```text
 adhar-kit/                     reactor root: <modules> list, release and coverage profiles

@@ -230,7 +230,7 @@ The platform accepts the object but cannot build it, and reports a reconcile err
 
 `adhar function` (aliases `fn`, `functions`) creates and inspects Function objects directly. It runs an image you already have. It does not create a repository, a build or promotion. For a function delivered through dev, test and prod, create it from a template in the Console instead.
 
-**The YAML way does the same, and more.** Writing a `Function` file and running `kubectl apply -f function.yaml` gives the same result as `adhar function create`, and lets you set every field. Use the CLI as a shortcut for a quick try.
+**The YAML way does the same, and more.** A `Function` file applied with `kubectl apply -f function.yaml` gives the same result as `adhar function create`, and lets you set every field. Use the CLI for a quick try.
 
 | Command | What it does | Notes |
 |---|---|---|
@@ -269,7 +269,7 @@ adhar fn delete echo -n dev
 ```
 
 - **Fields with no flag** (`triggers`, `visibility`, `hostname`, `env`, `dapr`, `containerConcurrency`, `imagePullSecrets`, `labels`): write the YAML and apply it with `kubectl apply -f`.
-- **If a Function created with the CLI never builds:** the CLI picks the composition by `provider: $ADHAR_PROVIDER` (or `local`), and the Function composition is labelled `provider: local`. Apply the Function as YAML without a composition selector instead, so the XRD's default composition is used.
+- **If a Function created with the CLI never builds:** the CLI asks for the composition labelled `provider: $ADHAR_PROVIDER` (default `local`). The only Function composition is labelled `provider: local`, so with `ADHAR_PROVIDER` set to a cloud such as `aws`, the request matches nothing. Unset `ADHAR_PROVIDER`, or apply the Function as YAML without a composition selector so the default composition is used.
 
 ## Permissions
 

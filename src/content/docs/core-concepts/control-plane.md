@@ -183,7 +183,7 @@ adhar database status payments-db --namespace team-payments
 
 ## A cache and a bucket
 
-The same pattern works for other services. These are trimmed from `examples/cache.yaml` and `examples/bucket.yaml`. Neither needs a selector: each has one default implementation.
+The same pattern works for other services. These are trimmed from `examples/cache.yaml` and `examples/bucket.yaml`. Neither needs a selector: each has one implementation, used on every provider.
 
 A **cache** is fast, temporary key-value storage. This gives your team its own Valkey (a Redis-compatible server):
 
@@ -202,7 +202,7 @@ spec:
     environment: dev        # dev | test | prod
 ```
 
-For a cache shared with other teams, use the platform's `adhar-cache` with a key prefix instead. `adhar cache create` is not a shortcut for `Cache`: it makes a `Database` with a cache engine.
+`adhar cache create payments-cache -n team-payments` makes the same `Cache` object. For a cache shared with other teams, use the platform's `adhar-cache` with a key prefix instead.
 
 A **bucket** is a folder in the S3 object store (RustFS) for files such as uploads or reports:
 
@@ -214,7 +214,6 @@ metadata:
   namespace: team-payments
 spec:
   parameters:
-    bucketName: payments-invoices   # S3 name: lower case, no underscores (defaults to metadata.name)
     versioning: true                # keep old copies when a file is overwritten
     quotaGB: 50                     # hard size limit
     expireAfterDays: 365            # delete files a year after they are written
@@ -222,7 +221,13 @@ spec:
 
 > **Warning:** Set `quotaGB` and `expireAfterDays`. A bucket with neither can grow until the store's disk is full, and that takes down the **whole** object store, not just your bucket.
 
-`adhar bucket create` does not make a `Bucket`. It makes the lower-level `Storage` object (`type: object`), which also gives you a RustFS bucket and a `<name>-bucket` Secret. Either way, the Secret carries the store's root credential, so use a bucket for one team only.
+Three things to know about buckets:
+
+- **The name carries the organisation.** In a team's namespace, the S3 bucket is `<organisation>.<name>`, here `acme.payments-invoices` if the namespace belongs to `acme`. If you set `bucketName` yourself, it must start with `<organisation>.`, or the request fails.
+- **The keys reach only your organisation's buckets.** A team bucket's Secret points at the organisation's own object-store identity, not the store's root login. Only a bucket in `adhar-system` uses the root login.
+- **Deleting the request keeps the data.** `deletionPolicy` defaults to `Orphan` for buckets, unlike every other kind. Set it to `Delete` to remove the bucket and its files with the request.
+
+`adhar bucket create payments-invoices -n team-payments` makes the same `Bucket`. A bucket that an older release made with that command is a `Storage` object instead; `adhar storage list` shows it.
 
 ## Connection Secrets
 
@@ -231,10 +236,10 @@ Your app needs a host, a port and a password to connect. Each Composition writes
 | Request | Secret | Written by | Keys |
 |---|---|---|---|
 | `Database`, local PostgreSQL | `<name>-app` | The CNPG operator, from the composed `Cluster` | CNPG's standard set, including `uri`, `host`, `port`, `username`, `password` |
-| `Database`, local Valkey (what `adhar cache create` makes) | `<name>-app` | The Composition, as a composed `Secret` | `uri`, `host`, `port`, `engine` |
+| `Database`, local Valkey or Redis | `<name>-app` | The Composition, as a composed `Secret` | `uri`, `host`, `port`, `engine` |
 | `Database` on AWS, GCP or Azure | `<name>-db` (change it with `spec.writeConnectionSecretToRef.name`) | The managed resource, via `writeConnectionSecretToRef` | The provider's connection details |
-| `Cache` (local Valkey, the `Cache` kind) | `<name>-cache` | The Composition, as a composed `Secret` | `host`, `port`, `engine`, `uri`; with `password: true`, also `passwordSecret` and `passwordKey`, which name the operator's own Secret |
-| `Bucket` (local RustFS) | `<name>-bucket` (for a bucket made with `adhar bucket create`, `adhar bucket credentials <name>` prints the name and keys) | The Composition, as a composed `Secret` | `endpoint`, `bucket`, `region` (always `us-east-1`), and `credentialsSecret`, which names the store's credential Secret (`root-creds`) rather than copying it |
+| `Cache` (also what `adhar cache create` makes) | `<name>-cache` | The Composition, as a composed `Secret` | `host`, `port`, `engine`, `uri`; with `password: true`, also `passwordSecret` and `passwordKey`, which name the operator's own Secret |
+| `Bucket` (also what `adhar bucket create` makes) | `<name>-bucket` (`adhar bucket credentials <name>` prints the name and keys) | The Composition, as a composed `Secret` | `endpoint`, `bucket`, `region` (always `us-east-1`), and `credentialsSecret`, `accessKeyKey` and `secretKeyKey`, which name where the keys live rather than copying them. In a team namespace that is `<name>-bucket-s3`, filled from the organisation's own store |
 
 To give the Secret to your app, load it as environment variables in your Deployment:
 
@@ -252,11 +257,12 @@ To give the Secret to your app, load it as environment variables in your Deploym
 adhar application bind payments-api payments-db --namespace team-payments
 # on a cloud, the Secret is <name>-db, so name it:
 adhar application bind payments-api payments-db --secret payments-db-db --namespace team-payments
-# a bucket's Secret is <name>-bucket, so a bucket always needs --secret:
-adhar application bind payments-api payments-files --secret payments-files-bucket --namespace team-payments
+# caches and buckets name their Secrets differently, so they always need --secret:
+adhar application bind payments-api payments-cache --secret payments-cache-cache --namespace team-payments
+adhar application bind payments-api payments-invoices --secret payments-invoices-bucket --namespace team-payments
 ```
 
-Without `--secret`, `bind` looks for `<name>-app`. That is right for a local PostgreSQL or Valkey `Database`, and wrong for everything else in the table.
+Without `--secret`, `bind` looks for `<name>-app`. That is right for a local PostgreSQL `Database`, and wrong for a cloud database, a `Cache` or a `Bucket`.
 
 > **Warning:** Do not set `credentialsSecret` on a database whose apps read `<name>-app`. If you give CNPG your own bootstrap Secret, it stops writing the generated one, and every app that reads `<name>-app` loses it.
 
@@ -279,27 +285,29 @@ Deleting a request deletes what it built. Whether the *real* resource (the cloud
 
 ## Every self-service API the platform ships
 
-The control plane ships **41 XRDs and 63 Compositions**. The numbers grow, so list what your cluster has with `kubectl get xrd` and `kubectl get compositions --show-labels`. Every kind below has a working example under `examples/` in the platform repo.
+The control plane ships more than 40 XRDs and 60 Compositions, and the numbers grow. List what your cluster has with `kubectl get xrd` and `kubectl get compositions --show-labels`. Every kind below has a working example under `examples/` in the platform repo.
 
-In the tables, *default* marks the Composition a request gets when it has no selector.
+Every kind has a default Composition, so a request with no selector works the same from the CLI, the Console or a bare manifest. Where a kind has several, *default* marks the one a request gets when it has no selector.
 
 ### Tenancy and delivery
 
 | Kind | What you get | Implementations (Composition → selector) |
 |---|---|---|
-| `Organisation` | The top of a tenant: home namespace, Keycloak group, Gitea organisation | `organisation-local` |
-| `Team` | The unit you onboard and isolate, with its Keycloak and Gitea groups | `team-local` |
-| `Project` | A namespace with guardrails (quota, LimitRange, deny-by-default network policy), RBAC for the team's group, Gitea repo, AppProject, Kargo project | `project-local` |
-| `Environment` | A dev/test/prod environment with quotas and deny-by-default network policy | `environment-local`, `environment-kubernetes` |
+| `Organisation` | The top of a tenant: a home namespace with quota, a Gitea organisation, a private Harbor project, an object-store identity, a RabbitMQ vhost and the `tenant-<org>` secret store. See [Tenants](/docs/core-concepts/architecture#tenants-organisations-teams-and-projects) | `organisation-local` |
+| `Team` | The unit you onboard and isolate, with its Keycloak group and Gitea team | `team-local` |
+| `Project` | A namespace per environment with guardrails (quota, LimitRange, deny-by-default network policy), RBAC for the team's group, Gitea repo, AppProject, Kargo project. Waits (`TenancyReady=False`) until its `Organisation` and `Team` exist | `project-local` |
+| `Environment` | A dev/test/prod environment with quotas and deny-by-default network policy | `environment-local` (default), `environment-kubernetes` |
 | `Application` | An Argo CD Application (plus Kargo Warehouse and Stages in the multi-environment shape) | `application-local-argocd` (`provider=local`), `application-multienv` (default), `application-argocd` |
-| `Release` | One promotion of one piece of freight into one environment | `release-kargo` |
-| `Repository` | A Gitea repository with its Harbor project and Nexus repositories | `repository-local` |
+| `Release` | One promotion of one piece of freight into one environment. `adhar release` makes one | `release-kargo` |
+| `Repository` | A private Gitea repository in the namespace's organisation, with its CI webhook, Harbor project and optional Nexus repositories. `adhar repo` makes one | `repository-local` |
 | `Pipeline` | A CI pipeline (clone → build → scan → sign → deploy) | `pipeline-local` (default), `pipeline-tekton` |
 | `Function` | An HTTP handler on Knative that scales to zero, with cron, CloudEvent and topic triggers. See [Functions](/docs/core-concepts/functions) | `function-local-knative` |
 | `BatchJob` | A Spring Batch job, scheduled or on demand, with its run template, roles and alerts. See [Batch Jobs](/docs/core-concepts/batch) | `batchjob-kubernetes` |
 | `GitOps` | An Argo CD AppProject and the ApplicationSets that fill it | `gitops-argocd` |
 | `Service`, `Scale`, `Webhook` | A Service with its ServiceMonitor; an HPA; platform events sent to your endpoint | `service-k8s`, `scale-hpa`, `webhook-k8s` |
 | `AgentWorkload` | A governed AI agent: namespace, quota, egress policy, allowed models and MCP tools | `agentworkload-kubernetes` |
+| `DurableWorker` | A team's Temporal worker or client: its credential, connection settings, metrics and network access. Needs the opt-in `temporal` package. See [Workflows](/docs/core-concepts/workflows) | `durableworker-local` |
+| `TemporalNamespace` | The Temporal namespaces for one Kubernetes namespace. Only the `Project` composition creates these, once the `temporal` package is on | `temporalnamespace-local` |
 
 ### Backing services
 
@@ -308,14 +316,14 @@ In the tables, *default* marks the Composition a request gets when it has no sel
 | `Database` | PostgreSQL (CNPG locally; RDS, Cloud SQL on a cloud), Valkey or Redis | `database-local-cnpg` (default), `database-local-valkey`, `database-local-redis`, `database-aws-rds-postgresql`, `database-gcp-cloudsql`, `database-azure-sql` |
 | `Cache` | A team Valkey through the valkey-operator, with exporter and ServiceMonitor | `cache-local-valkey` |
 | `Bucket` | An S3 bucket on RustFS with versioning, quota and lifecycle rule | `bucket-local-rustfs` |
-| `Storage` | Object storage (`type: object`, RustFS) or a PersistentVolume | `storage-local-rustfs`, `storage-pv` |
+| `Storage` | A PersistentVolume, or object storage (`type: object`, RustFS) as older releases made it | `storage-pv` (default), `storage-local-rustfs` |
 | `NoSqlDatabase` | A MongoDB replica set with metrics, alerts, PDB and nightly dumps | `nosql-mongodb` |
 | `GraphDatabase` | A Neo4j server with APOC, metrics and a nightly export | `graph-neo4j` |
 | `Search` | An OpenSearch cluster with credentials, ISM policy and snapshots | `search-opensearch` |
 | `Vector` | A Qdrant vector store with API keys and declared collections | `vector-qdrant` |
 | `Messaging`, `Topic`, `Queue` | A Strimzi Kafka cluster; a topic on the shared cluster; a RabbitMQ queue with DLQ | `messaging-local-strimzi`, `topic-local-strimzi`, `queue-local-rabbitmq` |
 | `Table` | An Iceberg table in the lakehouse, created with Trino DDL | `table-local-iceberg` |
-| `Secret`, `SecretRotation` | A secret pulled from OpenBao by External Secrets; scheduled rotation | `secrets-external`, `secret-local`; `secretrotation-local`, `secretrotation-aws` |
+| `Secret`, `SecretRotation` | A secret held in the request, or read from a store by External Secrets (`type: external`, through `tenant-<org>`); scheduled rotation | `secret-local` (default), `secrets-external`; `secretrotation-local` (default), `secretrotation-aws` |
 
 ### Clusters, observability and governance
 
@@ -325,12 +333,10 @@ In the tables, *default* marks the Composition a request gets when it has no sel
 | `Network` | A cloud VPC/VNet with subnets and flow logs | `network-aws-vpc` (default), `network-gcp-vpc`, `network-azure-vnet` |
 | `Logging`, `Metrics`, `Trace`, `Health` | A Loki stack; scrape targets and alerts; a trace pipeline; synthetic checks | `logging-loki`, `metrics-prometheus`, `traces-jaeger`, `health-probe` |
 | `CostTracker` | Cost per namespace with budget alerts | `costtracker-opencost` |
-| `CompliancePolicy` | Kyverno (or Gatekeeper) guardrails in audit or enforce mode | `compliancepolicy-local` (default), `policy-kyverno`, `policy-opa-gatekeeper` |
+| `CompliancePolicy` | Kyverno guardrails (CEL `ValidatingPolicy` objects), or Gatekeeper, in audit or enforce mode | `compliancepolicy-local` (default), `policy-kyverno`, `policy-opa-gatekeeper` |
 | `BackupPolicy`, `Restore` | A Velero schedule with retention; a restore from it | `backuppolicy-velero`, `restore-velero` |
 | `AuthStack` | Your own Keycloak realm: clients, groups, federation, policies | `authstack-keycloak` |
 | `PlatformConfig` | Platform-wide settings published for workloads to read | `platformconfig-default` |
-
-Kinds with no default (`Storage`, `Secret`, `Service`, `Restore` and a few others) must have a selector. The platform does not guess between implementations.
 
 ## Anatomy of an XRD
 
@@ -581,7 +587,7 @@ kubectl get clusterproviderconfigs.aws.m.upbound.io             # on AWS: expect
 kubectl get providers,functions                                 # all should be HEALTHY
 ```
 
-If the first two return "No resources found", provisioning is broken. A provider showing **0 replicas** is fine: Crossplane 2.4 provider runtimes scale to zero until one of their CRDs is used.
+If the first two return "No resources found", provisioning is broken. A provider showing **0 replicas** is fine: Crossplane runs provider runtimes at zero replicas until one of their CRDs is used.
 
 Look at a stuck request from the top down:
 
@@ -598,12 +604,14 @@ kubectl -n adhar-system logs deploy/crossplane | grep payments-db           # co
 |---|---|---|
 | `no matches for kind "CompositeDatabase"` | The `Composite*` kinds were renamed and have no aliases | Use `kind: Database` (and likewise `Application`, `Project`, …) |
 | Request accepted but nothing is built; events say no Composition matched | The labels match nothing, e.g. `engine: postgresql` on Azure, whose Composition is labelled `engine=mssql` | `kubectl get compositions -l feature=database --show-labels` and fix the labels |
-| `adhar cache create` on a cloud fails to match | There is no managed-cache Composition yet | Leave `adhar cache` on its default `--provider local` |
+| A `Bucket` fails with `must be named <org>.<name>` | `bucketName` in a team namespace lacks the organisation prefix | Drop `bucketName` (the default adds the prefix), or start it with `<organisation>.` |
+| A `Project` stays not Ready with `TenancyReady=False` | Its `Organisation` or `Team` does not exist in `adhar-system`, or the team belongs to another organisation | Create them, or fix `organisation` / `team` on the project. Nothing else is held back while it waits |
+| `adhar cache list` or `adhar bucket list` misses an old cache or bucket | Older releases made caches as `Database` and buckets as `Storage` | `adhar database list`, `adhar storage list` |
 | `kubectl get database payments-db` returns the wrong object or nothing | `Database` also exists in `postgresql.cnpg.io` | Use the full name: `databases.platform.adhar.io` |
 | A field in your request has no effect | It is not in the XRD, so the API server dropped it | `kubectl explain databases.platform.adhar.io.spec.parameters`; fix the spelling |
 | A composed MR fails with "field not declared in schema" | A Composition set `deletionPolicy` on a namespaced MR | Use `managementPolicies` without `Delete` |
 | Every local request fails with "cannot patch resource … forbidden" | Composition RBAC did not apply | Check `status.crossplane.controlPlaneApplied` on the `AdharPlatform`; re-run `adhar up` |
-| App cannot find `<name>-app` on a cloud | Cloud Compositions write `<name>-db` | `adhar application bind … --secret <name>-db` |
+| `bind` says the `<name>-app` Secret is not found | Only a local PostgreSQL `Database` writes `<name>-app` | Pass `--secret`: `<name>-db` (cloud database), `<name>-cache` or `<name>-bucket` |
 | Local database runs, but its backups fail | The CNPG Composition reads object-store keys from a Secret named `root-creds` in the request's own namespace | Make `root-creds` available in that namespace (for example with an `ExternalSecret`), or set `enableBackup: false` for throwaway databases |
 | Backup runs at the wrong time of day | A five-field cron in CNPG's six-field `backupSchedule` | Add seconds first: `"0 30 1 * * *"` |
 

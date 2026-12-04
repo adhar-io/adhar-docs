@@ -84,8 +84,8 @@ Commit the file to your repository's `deploy/` folder and Argo CD applies it.
 | `image` | string | — | **Required.** The application image. Kargo replaces it with the exact digest in `deploy/envs/<env>` |
 | `imagePullSecrets` | list of strings | `[harbor-dockercfg]` | Secrets used to download the image. An empty list names none |
 | `serviceAccountName` | string | the created `<name>-batch` | Run as an existing ServiceAccount instead. It is still bound to the job's Role |
-| `mode` | `single`, `partitioned` or `chunked` | `single` | `single` runs the job in one pod. `partitioned` runs one manager and `workers` workers that share the input's parts through the JobRepository database. `chunked` keeps one reader, the manager, and sends chunks to `workers` workers over two RabbitMQ queues; see [Remote chunking](#remote-chunking) |
-| `workers` | integer, `1`–`64` | `2` | Worker pods in a partitioned or chunked run, besides the manager. Ignored in single mode. Two fit a default run (3 CPU, 3 × 1536Mi) inside an environment's default 4 CPU / 8Gi quota |
+| `mode` | `single`, `partitioned` or `chunked` | `single` | `single` runs the job in one pod. `partitioned` runs one manager and `workers` workers that share the input's parts through the JobRepository database. `chunked` is accepted, but its runs do not execute yet: see [Remote chunking](#remote-chunking) |
+| `workers` | integer, `1`–`64` | `2` | Worker pods in a partitioned or chunked run, besides the manager. Ignored in single mode. A default partitioned run (1 manager and 2 workers) asks for 3 CPU and 3 × 1536Mi at once |
 | `gridSize` | integer, `1`–`1024` | 4 × `workers` | How many parts the manager splits a partitioned run into. Refused with `mode: chunked` |
 | `scheduler` | `auto`, `kubernetes` or `volcano` | `auto` | `kubernetes` is plain Kubernetes. `auto` uses Volcano where it is installed and the team's queue is open, and plain Kubernetes otherwise. `volcano` insists: without Volcano or the queue, the job reports `PrerequisitesReady=False` and its schedule is paused |
 
@@ -161,10 +161,10 @@ Leave `schedule` out for a job that runs only when started.
 |---|---|---|---|
 | `database.secretRef` | string | — | **Required.** The Secret holding `jdbc-uri`, `username` and `password` for Spring Batch's JobRepository. Usually the CNPG Secret of the application's own `Database` |
 | `database.schema` | string, matching `^[a-z_][a-z0-9_]*$` | `batch` | The database schema of the JobRepository's tables |
-| `env` | map of strings | — | Extra environment variables. The runner's own names are refused: anything starting with `ADHAR_BATCH_`, plus `ADHAR_ENVIRONMENT`, `POD_NAME`, `POD_UID`, `NODE_NAME`, `JOB_COMPLETION_INDEX` and `SPRING_DATASOURCE_URL`, `_USERNAME`, `_PASSWORD` |
-| `envFrom` | list | — | Secrets and ConfigMaps given to the run as environment variables, as on any container. A `prefix` that could produce an `ADHAR_BATCH_` name, or `OPENLINEAGE_` while lineage is on, is refused |
-| `bucket` | string, a DNS label | — | A `Bucket` in the job's namespace. Every run pod gets its endpoint, region, bucket name and credential as `ADHAR_S3_*`, which the kit turns into Spring Cloud AWS settings. `ADHAR_S3_` names in `env` are then refused |
-| `lineage.enabled` | boolean | `false` | Gives every run pod the OpenLineage client's settings, so it reports which data it read and wrote |
+| `env` | map of strings | — | Extra environment variables. The runner's own names are refused: anything starting with `ADHAR_BATCH_`, plus `ADHAR_ENVIRONMENT`, `POD_NAME`, `POD_UID`, `NODE_NAME`, `JOB_COMPLETION_INDEX` and `SPRING_DATASOURCE_URL`, `_USERNAME`, `_PASSWORD`. `OPENLINEAGE_*` names are refused while lineage is on |
+| `envFrom` | list | — | Secrets and ConfigMaps given to the run as environment variables, as on any container. A `prefix` that could produce an `ADHAR_BATCH_` name (such as `ADHAR_`), or `OPENLINEAGE_` while lineage is on, is refused |
+| `bucket` | string, a DNS label | — | A `Bucket` in the job's namespace. Every run pod gets its endpoint, region, bucket name and key as `ADHAR_S3_*`, which the kit turns into Spring Cloud AWS settings. The key is the organisation's own and reaches only its buckets, whose real names are `<organisation>.<name>`. `ADHAR_S3_` names in `env` are then refused |
+| `lineage.enabled` | boolean | `false` | Gives every run pod the OpenLineage client's settings. **The kit sends nothing yet**: the variables are set, and `status.message` says "lineage emission is not in the kit; no events are sent" |
 | `lineage.url` | string, `http(s)://…` | the platform's OpenMetadata | Send lineage to another OpenLineage receiver |
 | `lineage.endpoint` | string, a path | `/api/v1/openlineage/lineage` with the default receiver | The receiver's path |
 | `lineage.credentialsSecretRef.name`, `.key` | string | key `token` | The Secret holding the receiver's API key, passed as `OPENLINEAGE_API_KEY` |
@@ -237,14 +237,20 @@ A promotion into a test environment passes only once `<name>-smoke-<sha7>` succe
 
 ### Remote chunking
 
+`status:planned`
+
+The platform accepts and builds a chunked job, but **the kit does not run it yet**. Every pod of a chunked run exits `2` with reason `unsupported-distribution` before any step runs. `status.message`, `adhar batch describe` and the Console say "remote chunking needs a kit with KIT-4.1; this kit refuses the run with exit 2 unsupported-distribution". Use `mode: partitioned` instead.
+
 With `mode: chunked`, `chunking` names two `Queue` objects (`platform.adhar.io`) in the job's namespace, one per direction:
 
 | Field | Type | What it does |
 |---|---|---|
-| `chunking.requestQueue` | string, a DNS label | **Required.** The Queue the manager sends chunks on, and the workers read |
-| `chunking.replyQueue` | string, a DNS label | **Required.** The Queue the workers answer on, and the manager reads. Must differ from `requestQueue` |
+| `chunking.requestQueue` | string, a DNS label | **Required.** The Queue the manager would send chunks on, and the workers read |
+| `chunking.replyQueue` | string, a DNS label | **Required.** The Queue the workers would answer on, and the manager reads. Must differ from `requestQueue` |
 
-`chunking` without `mode: chunked` is refused. A missing Queue reports `PrerequisitesReady=False` (`ChunkQueueUnavailable`) and pauses the schedule.
+- **Shape.** A chunked run has the partitioned shape: one manager plus `workers` pods, with the same quota check. `gridSize` is refused, and `workers` must be at least 1.
+- **Queues.** `chunking` without `mode: chunked` is refused. A missing Queue reports `PrerequisitesReady=False` (`ChunkQueueUnavailable`) and pauses the schedule.
+- **Credentials.** The broker password reaches the run from ExternalSecret `<name>-batch-broker`. It is the organisation's own RabbitMQ user, which reaches only the organisation's virtual host.
 
 ## Holds
 
@@ -272,7 +278,7 @@ metadata:
 | `lastScheduleTime`, `lastSuccessfulTime` | From the CronJob |
 | `activeRuns` | The names of the runs in progress, from the CronJob |
 | `held.reason`, `held.since` | Present while the job is held. `since` is set once and kept |
-| `message` | A one-line summary: `on demand`, `scheduled "<cron>" in <zone>`, `held: <reason>` or a missing prerequisite, followed by any notes |
+| `message` | A one-line summary: `on demand`, `scheduled "<cron>" in <zone>`, `held: <reason>` or a missing prerequisite, followed by any warnings: a queue that does not fit, a scheduler change that waits, a missing lineage receiver, and the notes for `mode: chunked` and `lineage.enabled` |
 
 ### Conditions
 
@@ -334,6 +340,8 @@ These are the objects the platform creates for a BatchJob, all in its namespace.
 | CronJob | `<name>` | With `schedule` | `schedule`, `timeZone`, `startingDeadlineSeconds`, `concurrencyPolicy`, the history limits, and `suspend` when the schedule is paused in Git, the job is held or a prerequisite is missing. Its job template is the run template's Job, with the trigger `schedule`. A partitioned job on Volcano gets a `batch.volcano.sh/v1alpha1` CronJob instead |
 | PrometheusRule | `<name>-batch` | `alerts.enabled` | The [alerts](#alerts) |
 | ConfigMap | `<name>-calendar` | `schedule.calendar` is found | A copy of the calendar, annotated `adhar.io/batch-calendar-source: <namespace>/<name>`. Kept while its source is missing |
+| ExternalSecret | `<name>-s3` | `bucket` | Makes Secret `<name>-s3` with `ADHAR_S3_ACCESS_KEY` and `ADHAR_S3_SECRET_KEY`: the organisation's object-store key, through the organisation's secret store `tenant-<organisation>` |
+| ExternalSecret | `<name>-batch-broker` | `mode: chunked` | Makes Secret `<name>-batch-broker` with the organisation's RabbitMQ password, through the same store |
 
 The batch observer also writes ConfigMap `<name>-observer`, owned by the BatchJob. It records what the observer has already published, so each change is announced once. It is internal; do not edit it.
 
@@ -343,9 +351,10 @@ The ConfigMap `<name>-run` holds:
 
 | Key | Contents |
 |---|---|
-| `template.yaml` | The complete run object, with no name and the trigger `manual` |
+| `template.yaml` | The complete run object, with no name and the trigger `manual`. People and the CLI read this one |
+| `template.json` | The same object as JSON. The run-integrity policies read this one |
 | `parameters.json` | The declared parameters, with every default filled in |
-| `kind` | `Job` for `mode: single`. For `mode: partitioned`, `IndexedJob` on plain Kubernetes or `VolcanoJob` on Volcano |
+| `kind` | `Job` for `mode: single`. For `mode: partitioned` or `chunked`, `IndexedJob` on plain Kubernetes or `VolcanoJob` on Volcano |
 | `naming` | `v1`: the Console names a run `<name>-` plus the first eight hex characters of a SHA-256 hash of the identifying parameters' canonical JSON |
 
 A run made from it may change only its name, its `adhar.io/batch-trigger` label, `spec.suspend`, and the variables `ADHAR_BATCH_PARAMS`, `ADHAR_BATCH_TRIGGER`, `ADHAR_BATCH_RESTART_OF`, `ADHAR_BATCH_COMMAND` and `ADHAR_BATCH_EXECUTION_ID`.
@@ -397,9 +406,9 @@ The container's environment:
 | `ADHAR_BATCH_RESTART_OF`, `ADHAR_BATCH_COMMAND`, `ADHAR_BATCH_EXECUTION_ID` | Set by a client on a restart or an ops run |
 | `ADHAR_S3_ENDPOINT`, `ADHAR_S3_REGION`, `ADHAR_S3_BUCKET` | With `bucket`: from the Bucket's Secret `<bucket>-bucket` |
 | `ADHAR_S3_ACCESS_KEY`, `ADHAR_S3_SECRET_KEY` | With `bucket`: from the Secret `<name>-s3`, which the platform creates |
-| `ADHAR_BATCH_DISTRIBUTION`, `ADHAR_BATCH_CHUNKING_TIMEOUT` | Chunked runs: `chunked`, and the longest a chunk's round trip may take. A chunked run gets no `ADHAR_BATCH_PARTITION_*` |
+| `ADHAR_BATCH_DISTRIBUTION`, `ADHAR_BATCH_CHUNKING_TIMEOUT` | Chunked runs: `chunked`, and the longest a chunk's round trip may take. A chunked run gets no `ADHAR_BATCH_PARTITION_*`. The kit refuses a pod with `ADHAR_BATCH_DISTRIBUTION=chunked` (exit `2`) |
 | `ADHAR_BATCH_CHUNKING_REQUESTS_*`, `ADHAR_BATCH_CHUNKING_REPLIES_*`, `ADHAR_BATCH_CHUNKING_PASSWORD` | Chunked runs: each Queue's connection Secret, and the broker password |
-| `OPENLINEAGE_URL`, `OPENLINEAGE_ENDPOINT`, `OPENLINEAGE_NAMESPACE`, `OPENLINEAGE_API_KEY` | With `lineage.enabled`. The namespace is `adhar/<organisation>/<team>[/<project>]/<environment>` |
+| `OPENLINEAGE_URL`, `OPENLINEAGE_ENDPOINT`, `OPENLINEAGE_NAMESPACE`, `OPENLINEAGE_API_KEY` | With `lineage.enabled`. The namespace is `adhar/<organisation>/<team>[/<project>]/<environment>`. The kit logs one line naming them and sends nothing |
 | `ADHAR_BATCH_SHUTDOWN_TIMEOUT` | The grace period minus 30 seconds, at least 10 seconds: `90s` by default |
 | `ADHAR_BATCH_K8S_JOB` | The Job's name, from the label `batch.kubernetes.io/job-name` |
 | `ADHAR_BATCH_ACTOR` | The user who created the run, from the annotation `adhar.io/batch-actor` |
@@ -452,8 +461,8 @@ The CLI, the Console, the kit and the observer all work out the same name from t
 |---|---|---|
 | `0` | Completed, or skipped: `already-complete`, `duplicate` or `calendar` | — |
 | `1` | The JVM failed before the run started | Yes |
-| `2` | Invalid request | No: the run fails at once |
-| `3` | Failed, and retrying will not help | No: the run fails at once |
+| `2` | Invalid request. Reasons include `parameters`, `unknown-job`, `business-date`, `calendar-file` (the calendar cannot be read), `definition-changed` (a restart into steps the new image no longer has), `unsupported-distribution` (a chunked run) and `owner-alive` (an ops command on an execution still held by its pod) | No: the run fails at once |
+| `3` | Failed, and retrying will not help: a non-retryable error, a skip limit, `control-totals` (a step's counts do not add up), or `rejected` (a dead-letter replay left items unprocessed) | No: the run fails at once |
 | `4` | Stopped on request | No: the run fails at once |
 | `5` | Failed, and a retry may work | Yes |
 | `6` | Abandoned | No: the run fails at once |
@@ -485,6 +494,8 @@ The platform refuses to build these. The BatchJob reports `Synced=False` with th
 | `smoke.parameters` naming a parameter the job does not declare | The message names the parameter |
 | `mode: chunked` without `chunking`, with `gridSize`, or with the same Queue twice; `chunking` without `mode: chunked` | The message names the rule |
 | An `env` name starting `ADHAR_S3_` next to `bucket` | The message names the variable |
+| An `env` name starting `OPENLINEAGE_` while `lineage.enabled` is on | The message names the variable |
+| An `envFrom` prefix that could produce an `ADHAR_BATCH_` name, or `OPENLINEAGE_` while lineage is on | The message names the prefix |
 | `dependsOn` naming the job itself | The message names the job |
 | `dependsOn` on a job with no business-date parameter | `dependsOn …: the batch observer starts this job for a business date, and the job declares no businessDate parameter …` |
 | A smoke or dependency run that cannot fill a required parameter: one with no default, one from the schedule that is not a date, or a value outside `allowed` or of the wrong `type` | The message names the parameter |
@@ -507,7 +518,7 @@ The PrometheusRule `<name>-batch` labels each alert with `severity`, `team`, `ad
 - **Where the data comes from.** These alerts read run labels from kube-state-metrics, which the platform's `kube-prometheus` package is set up to export.
 - **Partitioned jobs on Volcano** also get `BatchGangQueueRejected` (the queue has not admitted the run for 30m) and `BatchGangPending` (admitted, but the cluster has had no room for all its pods for 30m). They get no `BatchScheduleMissed`.
 
-Five alerts read data that exists only in Mimir: the kit's OTLP metrics and the batch observer's deadline gauges. They are loaded into the Mimir ruler once, for the whole cluster, in the production profile. They go through the platform Alertmanager like the rest:
+Five alerts read data that exists only in Mimir: the kit's OTLP metrics and the batch observer's deadline gauges. They are in the `observability/mimir` package's PrometheusRule `adhar-batch-app`, in the production profile. Each organisation has its own Mimir tenant, and a run's metrics go to its organisation's tenant. So the rules are loaded into every organisation's tenant, and the platform's, each copy labelled with its organisation. They go through the platform Alertmanager like the rest:
 
 | Alert | Fires when | For |
 |---|---|---|
@@ -582,35 +593,64 @@ The Observability → Cost dashboard shows them in its Batch row.
 |---|---|---|
 | `adhar-batch-view` | get, list, watch `batchjobs`; Volcano `jobs`, `cronjobs` and `podgroups` | Added to `view`, `edit`, `admin` |
 | `adhar-batch-edit` | patch `batchjobs`; create, delete, patch Volcano `jobs`; create Volcano `commands` | Added to `edit`, `admin` |
-| `adhar-batch-operator` | get, list, watch, patch `batchjobs`; get, list, watch, create, delete, patch `batch` `jobs`; get `pods/log` and `configmaps`; create Volcano `jobs` and `commands`; read Volcano `cronjobs` and `podgroups` | RoleBinding `<env>-team-batch-operator` to the group `oidc:ws-team-<org>.<team>`, in each prod environment |
+| `adhar-batch-operator` | get, list, watch, patch `batchjobs`; get, list, watch, create, delete, patch `batch` `jobs`; get `pods/log` and `configmaps`; get, list, watch, create Volcano `jobs`; create Volcano `commands`; read Volcano `cronjobs` and `podgroups` | RoleBinding `<env>-team-batch-operator` to the group `oidc:ws-team-<org>.<team>`, in each prod environment |
 
 `batchOperations` on a `Project` or an `Environment` (`team` by default, or `none`) decides whether a prod environment gets the operator binding.
 
+`core/adhar-batch` also gives Kyverno's admission controller read access to nodes (`adhar-batch-kyverno-nodes`), so `adhar-batch-node-pool` can see whether a pool node exists. Where Volcano is on, Kyverno's reports controller may read Volcano Jobs and CronJobs (`adhar-batch-kyverno-volcano-reports`).
+
 ### Policies
 
-Each policy either **enforces** (refuses what breaks the rule) or **mutates** (fills something in). "Fails closed" means it refuses when Kyverno cannot check; "fails open" means it allows.
+Every batch policy is a Kyverno **CEL policy** (`policies.kyverno.io/v1`): a `ValidatingPolicy` that enforces (refuses what breaks the rule), or a `MutatingPolicy` that fills something in. "Fails closed" means it refuses when Kyverno cannot check; "fails open" means it allows.
 
-| Policy | Mode | Rule |
+When an object breaks several rules of one policy, the refusal names the first. Fix it and try again to see the next.
+
+| Policy | Kind | Rule |
 |---|---|---|
-| `adhar-batch-run-integrity` | Enforce, fails closed | A `batch/v1` Job labelled `adhar.io/batch-job`, created by anyone but the CronJob controller, must match `<batch-job>-run`, apart from the fields a run may change. An image pinned to a digest is accepted |
-| `adhar-batch-prod-jobs-name-a-batchjob` | Enforce | In prod, a Job a person creates must carry `adhar.io/batch-job`. Cluster admins are exempt |
-| `adhar-batch-actor` | Mutate | Writes the creating user into `adhar.io/batch-actor` on the Job and its pod template |
-| `adhar-batch-critical-prod-only` | Enforce | `adhar-batch-critical`, `adhar-batch-volcano-critical` and `adhar.io/scale-up: "true"` only in prod namespaces |
-| `adhar-batch-volcano-classes` | Enforce | The two Volcano priority classes only on pods that set `schedulerName: volcano` |
-| `adhar-batch-hold-only` | Enforce | Anyone but Argo CD and Crossplane may change only `adhar.io/batch-hold` on a BatchJob |
-| `adhar-batch-node-pool` | Mutate | While a node labelled `adhar.io/node-pool=batch` exists, gives every run pod the pool's toleration and a preference for it |
-| `adhar-batch-pod-standards` | Enforce, fails open | Memory request equals limit, `restartPolicy: Never`, a batch PriorityClass, no PVC, a deadline and a TTL. Checked on Jobs, and on CronJobs whose job template is a run, so a bad schedule is refused when it is defined. Runs let in before enforcement can still be stopped and resumed |
+| `adhar-batch-run-integrity` | Validating, fails closed | A `batch/v1` Job labelled `adhar.io/batch-job`, created by anyone but the CronJob controller, must match `<batch-job>-run`, apart from the fields a run may change. The message lists the fields that differ. An image pinned to a digest is accepted |
+| `adhar-batch-prod-jobs-name-a-batchjob` | Validating, fails open | In prod, a Job a person creates must carry `adhar.io/batch-job`. Anyone bound to the `cluster-admin` ClusterRole is exempt |
+| `adhar-batch-actor` | Mutating, fails open | Writes the creating user into `adhar.io/batch-actor` on the Job and its pod template |
+| `adhar-batch-critical-prod-only` | Validating, fails open | `adhar-batch-critical`, `adhar-batch-volcano-critical` and `adhar.io/scale-up: "true"` only in prod namespaces |
+| `adhar-batch-volcano-classes` | Validating, fails open | The two Volcano priority classes only on pods that set `schedulerName: volcano` |
+| `adhar-batch-hold-only` | Validating, fails open | Anyone but Argo CD and Crossplane may change only `adhar.io/batch-hold` on a BatchJob |
+| `adhar-batch-node-pool` | Mutating, fails open | While a node labelled `adhar.io/node-pool=batch` exists, gives every run pod the pool's toleration and a preference for it |
+| `adhar-batch-pod-standards` | Validating, fails open | Memory request equals limit, `restartPolicy: Never`, a batch PriorityClass, no PVC, a deadline and a TTL. Checked on Jobs, and on CronJobs whose job template is a run, so a bad schedule is refused when it is defined. An update is refused only when it makes an object that followed the rules stop following them, so runs let in earlier can still be stopped and resumed |
 
 The `adhar-batch-volcano` package adds the Volcano versions, where Volcano is enabled:
 
-| Policy | Mode | Rule |
+| Policy | Kind | Rule |
 |---|---|---|
-| `adhar-batch-queue-default` | Mutate | Puts a Volcano run on its namespace's queue, `<organisation>-<team>-<tier>` |
-| `adhar-batch-queue-binding` | Enforce, fails closed | Refuses any other queue, another team's queue, and any Volcano Job plugin except `env` |
-| `adhar-batch-run-integrity-volcano` | Enforce, fails closed | A Volcano Job labelled `adhar.io/batch-job` and created by a person must match the run template in every task |
-| `adhar-batch-volcano-prod-jobs-name-a-batchjob` | Enforce | In prod, a Volcano Job a person creates must name a BatchJob |
-| `adhar-batch-volcano-prod-only` | Enforce | `adhar.io/scale-up: "true"` and `adhar-batch-volcano-critical` only in prod namespaces |
-| `adhar-batch-volcano-pod-standards` | Enforce, fails open | Holds Volcano runs and Volcano CronJobs to the pod standards and the Volcano classes |
+| `adhar-batch-queue-default` | Mutating | Puts a Volcano run on its namespace's queue, `<organisation>-<team>-<tier>` |
+| `adhar-batch-queue-binding` | Validating, fails closed | Refuses any other queue, another team's queue, and any Volcano Job plugin except `env` |
+| `adhar-batch-run-integrity-volcano` | Validating, fails closed | A Volcano Job labelled `adhar.io/batch-job` and created by a person must match the run template in every task |
+| `adhar-batch-volcano-prod-jobs-name-a-batchjob` | Validating, fails open | In prod, a Volcano Job a person creates must name a BatchJob |
+| `adhar-batch-volcano-prod-only` | Validating, fails open | `adhar.io/scale-up: "true"` and `adhar-batch-volcano-critical` only in prod namespaces |
+| `adhar-batch-volcano-pod-standards` | Validating, fails open | Holds Volcano runs and Volcano CronJobs to the pod standards and the Volcano classes |
+
+## Batch node pool
+
+A batch node pool is set in the platform's `config.yaml`, not on the BatchJob. It goes under `environments.<name>.batchPool`, or under `environmentTemplates.<name>.batchPool` for every environment that uses the template. An environment's own block replaces its template's.
+
+| Field | Type | Default | What it does |
+|---|---|---|---|
+| `machineType` | string | The provider's worker size | The instance type, VM size or droplet size of pool nodes |
+| `minNodes` | integer, at least `1` | — | The pool's floor, and how many nodes it starts with |
+| `maxNodes` | integer, at least `minNodes` | — | The most nodes the autoscaler may add |
+
+- **What it builds.** A node group named `batch`. Its nodes carry the label `adhar.io/node-pool: batch` and the taint `adhar.io/batch=true:NoSchedule`. `nodeGroups` may not use the name `batch`.
+- **When it grows.** Only when the environment's `autoscaling.enabled` is `true`. The node autoscaler then adds pool nodes for waiting runs that may add nodes (`scaleUp: true` in prod, or their Volcano gang), and removes idle ones down to `minNodes`. Without autoscaling, the pool stays at `minNodes`.
+- **Refused** on the `kind` and `custom` providers, and with `clusterMode: provided`.
+- **Status.** `status.autoscaling.batchPool` on the `AdharPlatform`, and the **Node Autoscaling** section of `adhar get status`.
+
+`adhar cluster scale <cluster>` resizes the pool by hand:
+
+| Flag | Default | What it does |
+|---|---|---|
+| `--workers` | — | **Required.** The node count to scale to |
+| `--node-group` | `workers` | The node group. Use `batch` for the pool |
+| `-f/--file` | — | The platform's `config.yaml` |
+| `-e/--env` | The one environment whose cluster has this name | The environment whose `batchPool.machineType` sizes new nodes when the pool has none left |
+| `-p/--provider` | Every configured provider is searched | The provider hosting the cluster |
 
 ## Command line
 
@@ -622,9 +662,9 @@ The job's definition belongs in Git: change the BatchJob file and commit it. The
 
 | Command | What it does | Flags |
 |---|---|---|
-| `list` (alias `ls`) | Lists BatchJobs: `NAME`, `APPLICATION`, `SCHEDULE`, `NEXT RUN`, `LAST RUN`, `LAST SUCCESS`, `HELD`, `STATUS` | `-A/--all-namespaces` |
-| `describe <job>` | Shows a job's definition, parameters, schedule, conditions and last runs | |
-| `runs <job>` | Lists a job's runs with trigger, actor, business date and exit code | `--status` (`pending`, `running`, `stopping`, `stopped`, `succeeded`, `failed`), `--limit` (default `20`, `0` for all) |
+| `list` (alias `ls`) | Lists BatchJobs: `NAME`, `APPLICATION`, `MODE`, `SCHEDULE`, `NEXT RUN`, `LAST RUN`, `LAST SUCCESS`, `HELD`, `STATUS`. `-A` adds `NAMESPACE` | `-A/--all-namespaces` |
+| `describe <job>` | Shows a job's definition, parameters, schedule, conditions and last runs. The mode shows its workers and queues. A `note` line says when the kit will not run something the job declares (`mode: chunked`, `lineage.enabled`); `-o json` has them as `notes` | |
+| `runs <job>` | Lists a job's runs: `RUN`, `STATUS`, `TRIGGER`, `ACTOR`, `BUSINESS DATE`, `STARTED`, `DURATION`, `EXIT`, `OUTCOME`. A `MODE` column appears for partitioned or chunked runs, and a `GANG` column for Volcano gangs | `--status` (`pending`, `running`, `stopping`, `stopped`, `succeeded`, `failed`), `--limit` (default `20`, `0` for all) |
 | `logs <run>` | Prints the run's pod logs | `-f/--follow`, `--role` (`manager`, `worker`), `--index` |
 | `history <job>` | The job's events from `adhar.batch` and the run-summary archive together. An event both hold is shown once, and archived rows are marked `archive`. Without a bus, the archive alone | `--since` (`30d`, `12h`, `90m`), `--limit` (default `200`, `0` for all), `--archive` (default `true`; needs read access to `adhar-system/root-creds`), `--archive-url`, `--bridge` |
 | `queues` | Lists the Volcano queues with their share and usage | `--team <org>-<team>` |
@@ -688,7 +728,25 @@ kubectl -n prod get jobs -l adhar.io/batch-job=importer        # its runs
 
 ### From a workflow
 
-The `ClusterWorkflowTemplate` `adhar-batch-steps`, template `run`, starts a run from an Argo Workflows step and waits for it. It takes two inputs: `batchJob`, and `parameters` (a JSON object of the job's parameters). It runs exactly `adhar batch run <batchJob> -n <namespace> --wait -o json`:
+The `ClusterWorkflowTemplate` `adhar-batch-steps`, template `run`, starts a run from an Argo Workflows step and waits for it. It runs exactly `adhar batch run <batchJob> -n <namespace> --wait -o json`, from the platform's own image.
+
+| Input | Default | What it does |
+|---|---|---|
+| `batchJob` | — | The BatchJob to run |
+| `namespace` | The workflow's namespace | The BatchJob's namespace |
+| `parameters` | `{}` | The job's parameters, as a JSON object such as `{"businessDate":"2026-11-03"}` |
+| `wait` | `"true"` | `"false"` only starts the run and does not wait |
+| `timeout` | `0s` | How long to wait. `0s` means the job's `activeDeadlineSeconds` plus ten minutes. The run itself keeps going |
+
+| Output | Contents |
+|---|---|
+| `run` | The run's name: `<batchJob>-<hash8>`, or its `-r<n>` restart |
+| `status` | `Succeeded`, `Failed` or `Stopped` (`Running` when `wait` is `"false"`) |
+| `exitCode` | The run's exit code |
+| `executionId` | The Spring Batch execution id, when the run reported one |
+| `summary` | The run's termination summary, as JSON |
+
+What the step does with the run of that name:
 
 | The run of that name | The step |
 |---|---|
@@ -697,9 +755,10 @@ The `ClusterWorkflowTemplate` `adhar-batch-steps`, template `run`, starts a run 
 | Failed | Restarts it as the next `-r<n>`. A retry of the step itself reports the failure, instead of restarting a run this workflow started |
 | Stopped | Fails, exit `4` |
 
-- **Output.** The step's exit code is the run's, and its stdout is the `-o json` document (`outputs.result`).
+- **Exit code.** The step's exit code is the run's, and its stdout is the `-o json` document (`outputs.result`).
+- **Retries.** Argo retries the step up to twice, only when its pod is lost. A run's exit code is never retried.
 - **Identity.** It runs as the workflow's ServiceAccount (`adhar-workflow` by default). That account needs create, get, list, watch and delete on `jobs`, and get on `batchjobs`, `configmaps` and `pods`, in the job's namespace.
-- **Timeout.** `--timeout` is the job's `activeDeadlineSeconds` plus ten minutes. The workflow's own deadline still applies.
+- **Deadline.** The workflow's own deadline still applies. A job that runs longer needs a longer workflow deadline.
 
 ## Next steps
 

@@ -9,7 +9,11 @@ path: "/adhar-kit/modules/batch"
 
 `adhar-kit-batch` helps you write Spring Batch jobs that run safely on Adhar. A **batch job** is a program that works through a lot of data and then stops, such as "import yesterday's records". The module declares a job's parameters, builds steps that can restart where they left off, and stores job progress in your own PostgreSQL. It runs the job in a Kubernetes pod the way the platform's [BatchJob](/docs/core-concepts/batch) expects: one run, one exit code, one summary at the end.
 
+Why use it instead of plain Spring Batch? A run on the platform must never do the same work twice, must carry on after a crash, and must tell the platform clearly how it ended. The kit does that part for you.
+
 Use it for any Spring Batch job you deploy as a BatchJob, or for a small job that runs inside a service on the built-in scheduler. Underneath it is plain Spring Batch: your jobs, steps, readers and writers are ordinary beans.
+
+> **Status:** `status:complete` — declared parameters, restart-safe steps, readers and writers, partitioning, the Kubernetes runner, calendars, control totals, safe restarts, clean-up, ops commands and the in-service scheduler. Remote chunking and lineage reporting are `status:planned`: see [Not in the kit yet](#not-in-the-kit-yet).
 
 ## At a glance
 
@@ -108,7 +112,7 @@ Step importStep(AdharSteps steps, ItemReader<InputRecord> reader,
 }
 ```
 
-`AdharSteps` also builds `tasklet(name, tasklet)` steps (a single piece of work, not chunked) and gives you a plain `step(name)` builder.
+`AdharSteps` also builds `tasklet(name, tasklet)` steps (a single piece of work, not chunked) and gives you a plain `step(name)` builder. A chunk step can also check its [control totals](#control-totals).
 
 ### Fault tolerance
 
@@ -191,8 +195,23 @@ Step importStep(AdharSteps steps, JdbcPagingItemReader<Record> rangeReader, Item
 
 - **`SqlKeyRangePartitioner`** splits a table into key ranges. It can split by equal row counts (`NTILE`, the default) or by equal-width number ranges (`MIN_MAX`). It always makes exactly `gridSize` parts, so their names stay the same across a restart. Each part's context carries `minKey` and `maxKey`.
 - **`ObjectPrefixPartitioner`** makes one part per "folder" under an S3 prefix (or per object, with `perObject()`). Here the input decides the number of parts, not the grid size. `AdharRangePartitioner` splits a plain number range.
-- **The role** comes from `ADHAR_BATCH_ROLE` (`single`, `manager`, `worker` or `indexed`). `@ConditionalOnBatchRole` creates a bean only in that role. The platform sets the role and the grid size; you do not.
+- **The role** comes from `ADHAR_BATCH_ROLE` (`single`, `manager`, `worker` or `indexed`). `@ConditionalOnBatchRole` creates a bean only in that role. The platform sets the role, the grid size and the manager's timeout; you do not.
+- **Add two dependencies** for remote partitioning: `org.springframework.batch:spring-batch-integration` and `org.springframework.integration:spring-integration-jdbc`. A worker without them exits `2` with reason `unsupported`.
+- **A worker that dies does not hold up the run.** The manager notices the worker's pod is gone, marks its part failed and lets the others finish. The run then exits `5`, and the retry runs only that part again, from its last commit.
+- **The plan is kept.** The first attempt records how the input was split. Every restart reuses that split, so a part is never lost or read twice.
 - **On the platform**, set `mode: partitioned` and `workers` on the BatchJob. It runs as a Volcano gang (all pods start together) in the production profile, and as an Indexed Job on plain Kubernetes. See [Volcano and partitioned jobs](/docs/core-concepts/batch#volcano-and-partitioned-jobs).
+
+**In one pod.** To run parts at the same time inside a single pod, use `LocalPartitioning.of(gridSize, threads)`:
+
+```java
+@Bean
+Step importManager(JobRepository jobRepository, DataSource dataSource, Step importStep) {
+    return LocalPartitioning.of(8, 4).step("importManager", jobRepository,
+        SqlKeyRangePartitioner.of(dataSource, "public.inbound_records", "id").build(), importStep);
+}
+```
+
+It makes 8 parts and runs 4 at a time. A restart re-runs only the parts that did not finish.
 
 ## Run in a service
 
@@ -224,7 +243,14 @@ adhar:
 
 With `quartz`, a trigger can name a business calendar (the same `calendar.yaml` the platform mounts into a BatchJob's runs). It then never fires on a day the calendar excludes. The service writes its schedules to the ConfigMap `<scheduler-name>-batch-schedules` in its namespace, where `adhar batch schedules` and the Console read them.
 
-Both engines name a time slot the same way the platform does. So a job keeps its JobInstances, restart points and run names if it changes engine or moves to a BatchJob. With `engine: quartz`, `adhar.batch.scheduler.lock` must stay `jdbc`.
+Both engines name a time slot the same way the platform does. So a job keeps its JobInstances, restart points and run names if it changes engine or moves to a BatchJob.
+
+With `engine: quartz`:
+
+- **`spring.application.name` must be set.** It is the scheduler's owner. Two services that share one scheduler name on one database refuse to start, so they never run or delete each other's jobs.
+- **`adhar.batch.scheduler.lock` must stay `jdbc`.**
+- **Your `simple` cron schedules still work.** They are converted to Quartz and checked at start. A conversion that would fire at different times fails the start. A schedule in an hour that a clock change repeats or skips, such as 01:30 in London, starts with one warning instead.
+- **`BatchTriggers`** starts a run from your own code: `fireNow(job, params)` or `fireAt(job, instant, params)`. Asking twice for the same parameters runs once.
 
 From code, the facade schedules and inspects jobs in embedded mode:
 
@@ -245,6 +271,85 @@ BatchJobStats stats = batch.getJobStats("nightlyReport");
 
 The runner's exit codes are the platform's: see [Exit codes](/docs/reference/batch-job-api#exit-codes).
 
+## Safety checks
+
+Around your job, the runner makes a few checks. Each one either lets the job run as written, or stops it with an exit code that says why:
+
+```diagram
+nkc-batch-safety-checks
+```
+
+### Business calendars
+
+When the BatchJob names a `schedule.calendar`, the platform mounts it and sets `ADHAR_BATCH_CALENDAR` (`adhar.batch.calendar`). Then:
+
+- **A run for a day off does nothing.** If the business date is not a business day, a run started by the `schedule`, a `dependency` or a `backfill` exits `0` as skipped, with reason `calendar`.
+- **A person's run always runs.** A `manual`, `restart` or `smoke` run never reads the calendar.
+- **A broken calendar fails loudly.** A missing or invalid file exits `2` with reason `calendar-file`. A calendar run with no business date exits `2` with reason `business-date`.
+
+### Control totals
+
+**Control totals** check that a step's counts add up when it ends. Add them to a chunk step:
+
+```java
+steps.<InputRecord, Record>chunk("importStep")
+    .reader(reader).processor(processor).writer(writer)
+    .controlTotals(ControlTotals.balanced()                      // every item read was written, filtered or skipped
+        .expectRead(step -> step.getExecutionContext().getLong("trailer.records")))   // and the file's trailer agrees
+    .build();
+```
+
+- **`balanced()`** checks that every item read was written, filtered or skipped.
+- **`expect(count, …)`, `expectRead(…)` and `expectWritten(…)`** compare a count with a number the job knows, such as a record count in the file's last line.
+- **A mismatch fails the run** with exit `3`, reason `control-totals`. The summary says which count was wrong.
+- **Restarts are counted in full.** The totals cover everything the job instance did, across restarts. A chunk that was rolled back is never counted.
+- **Partitioned steps** check each part on its own counts.
+
+### Safe restarts after a code change
+
+Spring Batch restarts a failed run by step name. If a new image renamed or removed a step, a restart would skip work or start a step from scratch. So before a restart, the runner checks that every step the earlier execution ran still exists.
+
+- **If one is missing**, the run exits `2` with reason `definition-changed`. It names the missing steps and both image digests, and changes nothing.
+- **What to do:** restart on the image that ran it, or [abandon](#ops-commands) the execution and run the identity anew.
+- **To restart anyway**, set `adhar.batch.restart.definition-check: warn`. The runner then logs a warning and restarts.
+
+### Clean-up of the JobRepository
+
+After a completed run, the runner deletes old records from the JobRepository. The platform passes the BatchJob's `retention` as `ADHAR_BATCH_RETENTION_DAYS` and `ADHAR_BATCH_RETENTION_KEEP_LAST`.
+
+- It deletes job instances whose last activity is older than `days`.
+- It keeps the newest `keep-last` instances, the newest `FAILED` or `STOPPED` one that can be restarted, and anything still running.
+- Dead letters are kept.
+- A clean-up that fails is logged and counted (`adhar.batch.housekeeping`), and never changes the run's exit code.
+
+## Ops commands
+
+An **ops command** acts on one execution in the job's own JobRepository, with the job's own credentials. The platform starts one when `ADHAR_BATCH_COMMAND` and `ADHAR_BATCH_EXECUTION_ID` are set on a run. You use them through `adhar batch abandon`, `recover` and `dlq --replay`, never by setting the variables yourself.
+
+| Command | What it does | Exit and reason |
+|---|---|---|
+| `abandon` | Marks an ended execution `ABANDONED`. Its identity can then run anew | `0` `abandoned` or `already-abandoned` |
+| `recover` | Marks an execution that a dead pod left `STARTED` as `FAILED`, so it can run or restart | `0` `recovered` or `nothing-to-recover` |
+| `stop` | Asks a running execution to stop at its next chunk boundary | `0` `stopped`, `stop-requested` or `not-running` |
+| `status` | Reports the execution, changing nothing | `0`, with the status |
+| `housekeeping` | Runs the [clean-up](#clean-up-of-the-jobrepository) now | `0` `housekept`; `5` when it fails |
+| `dlq-replay` | Sends that execution's dead letters through their step's processor and writer again, each in its own transaction | `0` `replayed` or `nothing-to-replay`; `3` `rejected` while any remain |
+
+- **Only one pod acts.** In a partitioned run, only the manager does the work; a worker exits `0`.
+- **A live owner is never touched.** If the pod that holds the execution may still be running, the command exits `2` with reason `owner-alive`.
+- **Each item is written once.** A restart can set the same item aside twice, under two executions. A replay writes it once and counts the other as a duplicate.
+
+## Not in the kit yet
+
+`status:planned`
+
+The platform's BatchJob accepts two things the kit does not do yet. The kit says so instead of doing something else:
+
+- **Remote chunking.** A pod with `ADHAR_BATCH_DISTRIBUTION=chunked` (a BatchJob with `mode: chunked`) exits `2` with reason `unsupported-distribution` before any step runs. No pod runs the job on its own instead. Use `mode: partitioned`.
+- **Lineage.** With `OPENLINEAGE_*` variables set (a BatchJob with `lineage.enabled`), the runner logs one line naming them and sends nothing. The run's outcome is unchanged.
+
+The partition channel is always `jdbc`. `kafka` and `amqp` are reserved: a run that names one exits `2` with reason `unsupported`.
+
 ## Observability
 
 Spring Batch's own meters (`spring.batch.job`, `spring.batch.step`, `spring.batch.item.read`, `spring.batch.chunk.write` and others) stay. The kit adds only what they do not tell you:
@@ -255,7 +360,9 @@ Spring Batch's own meters (`spring.batch.job`, `spring.batch.step`, `spring.batc
 | `adhar.batch.last.commit` | Gauge | `job`, `step` | Time of the step's last committed chunk, in epoch seconds. A stuck step is a gauge that stops moving |
 | `adhar.batch.items.dead.lettered` | Counter | `job`, `step` | Items the step dead-lettered |
 
-On the platform, run pods push these over OTLP, and the `BatchNoProgress` and `BatchDeadLetterGrowing` alerts read them. Every log line of a run carries the job, instance, execution, step, partition, business date and Kubernetes Job in its MDC. That includes your own log lines and the partition workers'. A failed execution also publishes a Spring `BatchJobFailedEvent` you can listen for.
+On the platform, run pods push these over OTLP, and the `BatchNoProgress` and `BatchDeadLetterGrowing` alerts read them. Every log line of a run carries the job, instance, execution, step, partition, business date and Kubernetes Job in its MDC. That includes your own log lines and the partition workers'.
+
+**Events inside your application.** The kit publishes a Spring `BatchRunEvent` at each point of a run: `Started`, `Completed`, `Failed`, `Stopped`, `Skipped` and `Recovered`. Listen for them with `@EventListener`, for example to send a business notification when a run fails. They stay inside the JVM. The platform's `adhar.batch` events come from the batch observer instead, so they are sent even when a pod dies without a word. `BatchJobFailedEvent` is still published, for older listeners.
 
 ## Configuration
 
@@ -286,20 +393,29 @@ adhar:
 | `adhar.batch.recovery.max-wait` | `10m` | How long a run waits for an owner pod that is shutting down |
 | `adhar.batch.shutdown.timeout` | `90s` | Time to stop a running job cleanly on shutdown |
 | `adhar.batch.exit.already-complete` | `success` | `success` (exit 0) or `fail` (exit 3) |
+| `adhar.batch.calendar` | `ADHAR_BATCH_CALENDAR` | The calendar file. Unset, every day is a business day |
+| `adhar.batch.restart.definition-check` | `refuse` | `refuse` (exit 2, `definition-changed`) or `warn` |
+| `adhar.batch.retention.days`, `keep-last` | `ADHAR_BATCH_RETENTION_DAYS`, `_KEEP_LAST` (`30`) | Clean-up after a completed run. Unset `days`, no clean-up |
 | `adhar.batch.chunk.size` | `100` | Chunk size for `AdharSteps.chunk(name)` |
 | `adhar.batch.page.size` | `500` | Page size for the kit's paging readers |
 | `adhar.batch.retry.max-attempts` | `3` | `FaultTolerance` retry presets |
 | `adhar.batch.retry.initial-backoff`, `max-backoff` | `1s`, `30s` | |
 | `adhar.batch.dead-letter.enabled` | `true` | `deadLetter()` writes to the JDBC table |
 | `adhar.batch.telemetry.trace-items` | `false` | One span per item. Off by default: a million items would be a million spans |
-| `adhar.batch.partition.transport` | `jdbc` | The partition channel |
+| `adhar.batch.partition.transport` | `jdbc` | The partition channel. `kafka` and `amqp` are reserved and refused |
+| `adhar.batch.partition.grid-size` | `ADHAR_BATCH_PARTITION_GRIDSIZE` (`4`) | Parts per run. The platform passes 4 × `workers` |
+| `adhar.batch.partition.timeout` | `ADHAR_BATCH_PARTITION_TIMEOUT` | How long the manager waits for every part. The platform passes the deadline minus 5 minutes, or half the deadline if that is longer |
 | `adhar.batch.partition.poll-interval` | `5s` | How often the manager and idle workers check the repository |
+| `adhar.batch.distribution` | `ADHAR_BATCH_DISTRIBUTION` (`partitioned`) | `chunked` is [not in the kit yet](#not-in-the-kit-yet) |
 | `adhar.batch.scheduler.enabled` | `false` | The built-in scheduler |
-| `adhar.batch.scheduler.engine` | `simple` | `simple` or `quartz` |
+| `adhar.batch.scheduler.engine` | `simple` | `simple` or `quartz` (needs `spring-boot-starter-quartz`) |
 | `adhar.batch.scheduler.time-zone` | `UTC` | |
 | `adhar.batch.scheduler.lock` | `jdbc` | `jdbc` or `none`; `none` is refused with `quartz` |
+| `adhar.batch.quartz.scheduler-name` | `${spring.application.name}` | One per service. With `quartz`, `spring.application.name` is required |
+| `adhar.batch.quartz.misfire`, `max-catch-up` | `latest`, `24` | What happens to missed slots after downtime |
+| `adhar.batch.quartz.calendars.<name>.file` | — | A `calendar.yaml`, re-read every `adhar.batch.quartz.calendars.refresh-interval` (`5m`) |
 
-In `kubernetes` mode, the platform passes the job, role, parameters, partition settings and the JobRepository's connection through environment variables. Do not set them yourself.
+In `kubernetes` mode, the platform passes the job, role, parameters, partition settings, calendar, retention and the JobRepository's connection through environment variables. Do not set them yourself.
 
 ## Test it
 
@@ -322,7 +438,12 @@ It checks three things in `deploy/base/batchjob.yaml`: it declares exactly the p
 | Not provided | What to do instead |
 |---|---|
 | An in-memory JobRepository outside tests | Use PostgreSQL. Without `adhar.batch.repository.allow-in-memory: true`, the application refuses to start, and the runner exits with `2` |
-| Kafka or AMQP partition channels; Iceberg and Parquet readers and writers | `status:planned` |
+| Remote chunking and lineage reporting | See [Not in the kit yet](#not-in-the-kit-yet) |
+| Kafka or AMQP partition channels | The `jdbc` channel |
+| Staged S3 writes (write to a staging prefix, then publish) | Use object keys that are safe to write twice. Let readers wait for the run to succeed |
+| Kafka, fixed-width and XML reader and writer presets | Configure Spring Batch's own classes in the job |
+| Iceberg and Parquet readers and writers | Write files to the job's bucket with the S3 writers, and load them with Trino |
+| Starting a BatchJob run from your service's code | `adhar batch run`, the Console, a workflow step, or an in-service trigger with `BatchTriggers` |
 
 ## Next steps
 

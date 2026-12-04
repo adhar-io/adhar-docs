@@ -36,6 +36,8 @@ path: "/adhar-kit/modules/graphql"
 </dependency>
 ```
 
+> **Note:** `adhar-kit-parent` sets `graphql-java.version` to 26.2, above the 26.1 that Spring Boot 4.2 picks. Older graphql-java releases carry a copy of Guava with a HIGH CVE that fails the platform's image scan. `adhar-kit-bom` does not set it. Without the kit parent, set `<graphql-java.version>26.2</graphql-java.version>` if your parent is `spring-boot-starter-parent`, or manage `com.graphql-java:graphql-java` 26.2 in your `<dependencyManagement>`.
+
 **2. Set the limits in `application.yaml`.**
 
 ```yaml

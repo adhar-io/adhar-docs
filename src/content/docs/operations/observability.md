@@ -17,6 +17,7 @@ Observability means you can see what your services are doing: their numbers (met
 | **Storage** | Prometheus (10d, inside the pod), Mimir (long-term), Loki, Tempo, Pyroscope (opt-in) |
 | **Where you look** | Grafana: metrics, logs, traces, profiles and cost, linked to each other |
 | **Alert delivery** | Alertmanager sends to the Console's Notification Center. Grafana OnCall ships for schedules and paging, but Alertmanager does not send to it by default |
+| **Tenancy** | One tenant per organisation in Mimir, Loki and Tempo, and one Grafana organisation each. Platform staff see everything |
 | **Fleet (T3)** | Hub-and-spoke: workload clusters send data through Alloy and keep no stores of their own |
 | **For your apps** | Free: pod logs, network flows, Kubernetes state. You add: a `ServiceMonitor` or an OTLP exporter |
 | **Cost** | OpenCost for who-spends-what; `adhar-cost-governance` records `adhar:namespace_cost_usd:*` from resource requests |
@@ -43,10 +44,10 @@ The addresses in the diagram are not built in. Alloy reads them from the `observ
 |---|---|
 | `HUB_MIMIR_URL` | `http://mimir-gateway.adhar-system.svc.cluster.local:8080/api/v1/push` |
 | `HUB_LOKI_URL` | `http://loki.adhar-system.svc.cluster.local:3100/loki/api/v1/push` |
-| `HUB_TEMPO_URL` | `http://tempo.adhar-system.svc.cluster.local:4318` |
+| `HUB_TEMPO_URL` | `http://tempo-tenant-router.adhar-system.svc.cluster.local:4318` |
 | `HUB_CLUSTER_NAME` | `management` |
 
-> **Warning:** Inside the cluster, metrics must go through `mimir-gateway`, never straight to the distributor. Mimir keeps each tenant's data apart, and the distributor answers `401 no org id` to any push without an `X-Scope-OrgID` header. Alloy sends no such header; the gateway adds it. Grafana reads through the same gateway, so it looks healthy even when every push is being refused.
+> **Warning:** Inside the cluster, metrics must go through `mimir-gateway`, never straight to the distributor. The gateway hands every push to `mimir-tenant-router`, which files each series under its organisation (see [Tenancy](#tenancy-who-sees-which-data)). The distributor answers `401 no org id` to a push with no `X-Scope-OrgID` header, and Alloy sends none. Grafana reads through the gateway, so it looks healthy even when every push is being refused.
 
 ### Shipping from a workload cluster
 
@@ -74,7 +75,38 @@ data:
 kubectl apply --server-side --field-manager=adhar -f observability-hub.yaml
 ```
 
-The hub's routes sit behind a Keycloak oauth2-proxy in bearer mode. So a spoke must send an access token. It gets one with `client_credentials` from the `mimir`, `loki` or `tempo` Keycloak client.
+The hub's routes sit behind a Keycloak oauth2-proxy in bearer mode, so a spoke must send an access token. It gets one with `client_credentials` from the `mimir`, `loki` or `tempo` Keycloak client. The proxies admit only tokens whose groups include `platform-admin`, `platform-engineer` or `platform-telemetry-writer`; the Keycloak setup puts those three clients' service accounts in `platform-telemetry-writer`.
+
+## Tenancy: who sees which data
+
+The platform is shared by several **organisations** (see [Tenants](/docs/core-concepts/architecture#tenants-organisations-teams-and-projects)). Each one must see only its own telemetry. So every metric, log line and trace is filed under the organisation that owns the namespace it came from. The platform's own organisation is `adhar`, which also owns `adhar-system` and every namespace with no organisation label.
+
+```diagram
+nop-observability-tenancy
+```
+
+The organisation always comes from the **namespace label**, never from the data. Only the platform writes namespace labels, so a workload cannot claim to be another organisation by setting a label, an OTLP attribute or an `X-Scope-OrgID` header. Those are removed or overwritten before the data is stored.
+
+| Signal | How it is split |
+|---|---|
+| **Metrics** | Alloy stamps each series with `adhar_organisation`. `mimir-tenant-router` removes the label and pushes each organisation's series to its own Mimir tenant |
+| **OTLP** | Alloy's collector deletes any organisation the sender claimed, then sets it from the sending pod's namespace |
+| **Logs** | Alloy picks the Loki tenant per stream. Loki refuses any request that names no tenant (`401 no org id`) |
+| **Traces** | `tempo-tenant-router` sends each organisation's spans to its own Tempo tenant. Spans of a brand-new organisation are dropped for about the first minute, never filed under `adhar` |
+| **Rules and alerts** | A `PrometheusRule` in a team namespace only ever sees that namespace: Prometheus pins every selector, and the alert's `namespace` label, to the rule's own namespace. A rule labelled `adhar.io/rules-target: mimir` is loaded into its organisation's Mimir tenant and can query only that tenant |
+
+Who reads what:
+
+| Reader | Sees |
+|---|---|
+| Platform staff (`platform-admin`, `platform-engineer`, `platform-developer`, `platform-viewer`, `super-admin`) | Grafana's main organisation, whose data sources read every tenant at once. The in-cluster Prometheus is for staff only |
+| Members of `org-<org>` (Viewer) and `org-<org>-admin` (Editor) | Only their organisation's Grafana organisation, whose `mimir`, `loki` and `tempo` data sources read only their tenant. Dashboards are provisioned into the main organisation only, so a member starts with Explore |
+| Anyone else | Grafana refuses the sign-in |
+| Pods outside `adhar-system` | No direct connection to Prometheus, Alertmanager, Mimir, Loki or Tempo. Cilium network policies admit only `adhar-system`, the API server's service proxy and node probes |
+
+Inside an organisation, teams are not separated in Grafana. The Console keeps the team boundary: it limits each person's queries to their team's namespaces.
+
+> **Note:** Data stored before the split stays in the old shared tenants (`anonymous` in Mimir, `fake` in Loki, `single-tenant` in Tempo), readable by staff only. Loki's and Tempo's copies age out with their normal retention.
 
 ## What ships enabled
 
@@ -174,8 +206,10 @@ Check from the reading side, with a query that must return data. A config that l
 
    ```bash
    kubectl -n adhar-system port-forward svc/tempo 3200:3200 &
-   adhar traces search --tags 'service.name=checkout' --tempo-url http://localhost:3200
+   adhar traces search --tags 'service.name=checkout' --tempo-url http://localhost:3200 --tenant acme
    ```
+
+   `--tenant` names the organisation that owns the `checkout` namespace (here `acme`). It defaults to `$ADHAR_TRACES_TENANT`, then `adhar`. Staff can search several at once: `--tenant 'adhar|acme'`.
 
    **Check:** at least one trace for `checkout`. None usually means `OTEL_EXPORTER_OTLP_ENDPOINT` points somewhere other than Alloy on 4318.
 
@@ -218,7 +252,7 @@ adhar get status                 # platform conditions + per-package health
 adhar metrics list               # every ServiceMonitor the cluster knows
 adhar metrics alert              # firing and pending alerts from /api/v1/alerts
 adhar metrics dashboard          # dashboards installed in the cluster
-adhar traces search --tags 'service.name=checkout http.status_code=500' --tempo-url http://localhost:3200
+adhar traces search --tags 'service.name=checkout http.status_code=500' --tempo-url http://localhost:3200 --tenant acme
 adhar logs --namespace checkout --search "timeout" --lines 200
 adhar cost                       # spend per namespace, against declared budgets
 adhar cost breakdown             # split into CPU and memory
@@ -254,7 +288,7 @@ Point each panel at a fixed data source UID: `prometheus`, `mimir`, `loki`, `tem
 
 ## Add an alert
 
-An alert is a `PrometheusRule`. Prometheus picks it up from any namespace. Commit it next to your app.
+An alert is a `PrometheusRule`. Prometheus picks it up from any namespace, and it only sees series from the namespace it lives in. Commit it next to your app.
 
 ```diagram
 nop-alert-routing
@@ -368,9 +402,13 @@ kubectl -n adhar-system get configmap adhar-scorecards \
 | Traces missing although the app sends OTLP | Wrong address, or Alloy's Service does not open 4317/4318 | Use `http://alloy.adhar-system.svc.cluster.local:4318`; check `kubectl -n adhar-system get svc alloy` lists both ports |
 | Spans have no service name | `OTEL_SERVICE_NAME` not set | Set it. Alloy turns `service.name` into the label dashboards use |
 | Grafana shows data, Mimir is empty | Pushed to the distributor, not `mimir-gateway` (`401 no org id`) | Fix `HUB_MIMIR_URL` in the `observability-hub` ConfigMap |
+| A tool reading Loki or Tempo gets `401 no org id` | It sends no tenant | Send `X-Scope-OrgID: <organisation>`; for `adhar traces`, pass `--tenant` |
+| A team's alert never fires | Its rule selects series from another namespace, and Prometheus pins it to its own | Alert on your own namespace's series, or ask platform staff for a rule in `adhar-system` |
+| `adhar traces search` finds nothing for a team's service | It searched the default tenant, `adhar` | Pass `--tenant <organisation>` |
+| An organisation member sees no dashboards | Dashboards are provisioned into Grafana's main organisation only | Use Explore, or ask staff to look in the main organisation |
 | "No Loki datasource configured" | Loki is down, not misconfigured | `kubectl -n adhar-system logs loki-0`; look for `short write`, then grow the PVC |
 | Logs have no `namespace`/`pod` labels | The `discovery.relabel "pod_logs"` rules were removed | Put them back in the Alloy config |
-| Spoke missing in Grafana | `HUB_*` still point in-cluster, or no token on the hub route | Set the ConfigMap; supply a `client_credentials` token for the `mimir`/`loki`/`tempo` client |
+| Spoke missing in Grafana | `HUB_*` still point in-cluster, or the token is missing or lacks `platform-telemetry-writer` | Set the ConfigMap; supply a `client_credentials` token for the `mimir`/`loki`/`tempo` client, whose service account is in that group |
 | Dashboard edit gone after a restart | `allowUiUpdates: false`: the UI is read-only on purpose | Export the JSON, commit it as a `grafana_dashboard: "1"` ConfigMap |
 | Panels show "datasource not found" | The dashboard uses a generated UID | Change it to `prometheus` / `mimir` / `loki` / `tempo` / `pyroscope` |
 | Alerts fire but nobody is told | The route ends at `null`, or the webhook token is missing | Check the route tree and `kubectl -n adhar-system get secret alertmanager-console-webhook` |

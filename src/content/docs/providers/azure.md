@@ -9,7 +9,7 @@ path: "/docs/providers/azure"
 
 Run Adhar on Azure, on Azure virtual machines. Use it when your team already works in Azure. You register resource providers, raise two vCPU quotas, pick a VM size you can launch, delegate an Azure DNS zone, create one service principal, write one `config.yaml` and run `adhar up`. This page then shows how to check, scale, upgrade and tear the cluster down.
 
-> **Status:** `status:in-progress`. The Azure provider is built, passes config validation and `adhar up --dry-run`, and shares its kubeadm steps with the other clouds, but it has not yet been proven end to end. Treat a first run as a bring-up exercise.
+> **Note:** This provider is `status:in-progress`. It is built, passes config validation and `--dry-run`, and shares its kubeadm steps with the other clouds, but has not yet run end to end. Treat a first run as a bring-up exercise.
 
 On Azure, `adhar up` checks more before it starts than on any other cloud: the resource group, the in-cluster credential, resource-provider registration, VM-size availability and both vCPU limits. If a check fails, nothing is created.
 
@@ -226,7 +226,7 @@ environments:                             # dev, test and prod: namespaces on ON
 
 | Field | Meaning |
 |---|---|
-| `config.vmSize` / `clusterConfig.machineType` | Two sizes, set separately: `config.vmSize` is the control plane, `clusterConfig.machineType` is the workers. |
+| `config.vmSize` / `clusterConfig.machineType` | `clusterConfig.machineType` sizes the workers. `config.vmSize` is the older single size: it sizes every VM nothing more specific sizes, which here is the control plane. To size each role by name, set `controlPlaneMachineType` and `workerMachineType` under `config:`. Without any of them the control plane is `Standard_D4s_v5` (16 GiB), which `adhar config validate` warns is under the 32 GiB it needs. |
 | `config.diskSizeGb`, `config.diskType` | Azure reads disk settings from the provider `config:` block only. A `diskSizeGb` in an environment's `clusterConfig` is recorded but never reaches a disk. |
 | `config:` keys | Matched ignoring case and separators. |
 | `clusterMode` | `compute`, `managed` or `provided`. `clusterMode: aks` and `useManagedK8s: true` are **rejected** with a message naming `managed`. |
@@ -350,7 +350,7 @@ adhar get secrets              # all platform credentials
 adhar get secrets -p argocd    # one package
 ```
 
-Your username is your email address, not a short name. For SSO, kubeconfig access and group-to-role mapping, see [Accessing the Platform](/docs/operations/accessing-the-platform).
+A cloud platform has **no test users** (`user1@noreply.com` exists only on Kind). Sign in to `https://keycloak.<defaultHost>/admin/` as `adhar-admin` (the **Keycloak (admin)** row of `adhar get secrets`), create your own user in the `adhar` realm and add it to the `platform-admin` group. Your username is your email address. The [DigitalOcean page](/docs/providers/digitalocean#sign-in) walks through it. For SSO, kubeconfig access and group-to-role mapping, see [Accessing the Platform](/docs/operations/accessing-the-platform).
 
 ## Scale, upgrade and tear down
 
@@ -365,7 +365,7 @@ adhar cluster list --file config.yaml
 With autoscaling on in `config.yaml`, the worker count moves between `minWorkers` and `maxWorkers` by itself. To set a count by hand:
 
 ```bash
-adhar cluster scale adhar --workers 4 -p azure -f config.yaml
+adhar cluster scale adhar --workers 4 --env dev -f config.yaml   # --env: the environment that built it
 ```
 
 Raise `autoscaling.maxWorkers`, and both vCPU quotas with it, before you turn on more of the catalogue.

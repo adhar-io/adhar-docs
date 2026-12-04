@@ -19,7 +19,7 @@ Kubernetes asks each pod two questions: "are you alive?" (*liveness*) and "can y
 | Facade | `HealthFacade` (`adhar.getHealth()`). On Spring Boot, inject `HealthRegistry` or `HealthService` instead (see [Limits](#limits)) |
 | Required dependencies | `adhar-kit-commons` |
 | Optional dependencies | Spring Boot (Actuator, Web MVC for the SSE stream), Quarkus SmallRye Health, Micronaut Management, and the clients for the Redis, Kafka, MongoDB, Elasticsearch and gRPC indicators |
-| Frameworks | Spring Boot is auto-configured. Quarkus and Micronaut have `QuarkusHealthIntegration` / `MicronautHealthIntegration` helpers you call from a producer. Helidon and Vert.x get adapters through `HealthFacade` |
+| Frameworks | Spring Boot is auto-configured. Quarkus and Micronaut have `QuarkusHealthIntegration` / `MicronautHealthIntegration` helpers you call from a producer. On Helidon and Vert.x, `HealthFacade` looks for an adapter, but those adapters are left out of the published jar, so it logs a warning and uses the registry-backed default |
 
 ## Quick start
 
@@ -242,7 +242,7 @@ These keys are accepted but **nothing reads them**: `endpoint`, `liveness-endpoi
 
 ## Limits
 
-- **`HealthFacade` uses its own registry on Spring Boot, Quarkus and Micronaut.** It creates a `RegistryHealthService` over a new, empty `HealthRegistry`. Checks you add through `adhar.getHealth().registerReadinessCheck(...)` do not appear in the auto-configured registry, and your indicator beans do not appear in the facade. On Spring Boot, inject `HealthRegistry` or the `HealthService` bean (a `RegistryHealthService` over the shared registry).
+- **`HealthFacade` uses its own registry on every runtime.** It creates a `RegistryHealthService` over a new, empty `HealthRegistry`. Checks you add through `adhar.getHealth().registerReadinessCheck(...)` do not appear in the auto-configured registry, and your indicator beans do not appear in the facade. On Spring Boot, inject `HealthRegistry` or the `HealthService` bean (a `RegistryHealthService` over the shared registry).
 - The facade's `registerHealthCheck` / `registerLivenessCheck` / `registerReadinessCheck` take a `Supplier<HealthService.HealthStatus>` (`UP`, `DOWN`, `UNKNOWN`).
 - `@HealthIndicator(name, enabled, priority, timeout)` is only a label. None of its attributes are read: the name comes from `getName()`, and indicators are found by bean type.
 - History is one bounded list for all indicators. A noisy indicator can push out another's changes. Raise `history.capacity` if you have many.

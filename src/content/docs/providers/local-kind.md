@@ -149,7 +149,7 @@ $ adhar up
   ⠋  GitOps sync - platform stack  9/20 apps Synced + Healthy
 ```
 
-A spinner marks the running stage, `✓` a finished one, `○` one still waiting, and `✖` a failure. The last stage counts apps as Argo CD brings them to Synced + Healthy. `--apps-timeout` (default 15m) sets how long the CLI waits; Argo CD keeps going after the CLI returns.
+A spinner marks the running stage, `✓` a finished one, `○` one still waiting, and `✖` a failure. The last stage counts apps as Argo CD brings them to Synced + Healthy. `--apps-timeout` (default 30m locally) sets how long the CLI waits; Argo CD keeps going after the CLI returns.
 
 Useful flags:
 
@@ -184,6 +184,8 @@ Get the platform passwords:
 ```bash
 adhar get secrets
 ```
+
+Kind is the only place with ready-made **test users**: `user1@noreply.com` (in `platform-admin`) and `user2@noreply.com` (in `platform-developer`). Sign in with the full email address; `user1` alone fails with "Invalid username or password". A cloud platform has no test users.
 
 The local certificate is the platform's own **self-signed** one. You cannot prove you own `localtest.me`, so Let's Encrypt cannot issue one, and your browser warns on the first visit. To stop the warning, trust the platform's certificate authority (CA):
 

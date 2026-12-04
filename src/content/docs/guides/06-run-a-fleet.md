@@ -23,7 +23,7 @@ hb-fleet-topology
 - Optionally, a Cilium Cluster Mesh between two self-managed Adhar clusters.
 - A clean teardown that leaves nothing you pay for.
 
-> **Status:** `status:complete` on DigitalOcean (DOKS), which the examples use. EKS, GKE, AKS and Civo have the same Argo CD registration step and are `status:in-progress`.
+> **Note:** `status:complete` on DigitalOcean (DOKS), which the examples use. EKS, GKE, AKS and Civo have the same Argo CD registration step and are `status:in-progress`.
 
 ## Prerequisites
 
@@ -209,7 +209,9 @@ data:
 
 > **Warning:** The shipped Alloy configuration does not fetch that token. Add it before you rely on spoke data.
 
-**Check:** in Grafana on the management cluster, open Explore, pick the Mimir data source and filter on the spoke's cluster name. Recent data means it works. No data usually means the `HUB_*` addresses still point in-cluster, or no token is sent.
+**Where the data lands.** The hub keeps each organisation's metrics, logs and traces apart (one *tenant* per organisation). Alloy stamps every series with the organisation from its namespace's `adhar.io/organisation` label; a namespace with no such label belongs to the platform organisation `adhar`. Platform staff read every tenant in Grafana's main organisation. Each organisation's members get a Grafana organisation of their own that reads only their data.
+
+**Check:** in Grafana on the management cluster, as platform staff, open Explore, pick the Mimir data source and filter on the spoke's cluster name. Recent data means it works. No data usually means the `HUB_*` addresses still point in-cluster, or no token is sent.
 
 ## Step 7 (optional) — Join a Cilium Cluster Mesh
 
@@ -336,9 +338,20 @@ ngb-fleet-upgrade-waves
 
 The rollout stops as soon as a plane that **was** Ready stops being Ready.
 
-> **Status:** `status:in-progress` — the wave planner is unit-tested but has not been run across a live multi-cluster fleet. Always dry-run first, and pass `--rollback-on-failure`.
+> **Important:** `status:in-progress` — the wave planner is tested in code, but not yet across a live multi-cluster fleet. Always dry-run first, and pass `--rollback-on-failure`.
 
 **Check:** `adhar fleet list` shows every plane Ready on the new version.
+
+### Add or remove nodes on a self-managed cluster
+
+For a cluster that `adhar up` built (not a managed one like DOKS), `adhar cluster scale` changes the worker count. Scaling up creates instances and joins them; scaling down drains nodes, removes them, then deletes the instances.
+
+```bash
+adhar cluster scale test --workers 4 -f config.yaml                      # the workers pool
+adhar cluster scale test --workers 2 --node-group batch -f config.yaml   # the batch pool
+```
+
+The name is the **environment name** from `config.yaml` (here `test`), as for `adhar cluster upgrade`. The command builds the provider from that environment, as `adhar up` did: same region and cluster settings. So a batch pool that has lost every node grows back with the environment's `batchPool.machineType`. If the name matches more than one environment, pass the environment with `-e/--env`.
 
 ## Step 9 — Tear down
 

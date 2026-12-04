@@ -209,7 +209,7 @@ The `pom.xml` gets Adhar Kit from the platform's Nexus. Each piece gives you som
 
 > **Warning:** Leave the `<exclusions>` and `<dependencyManagement>` blocks in `pom.xml` alone. They hold back or pin a few libraries so the image scan finds no high or critical vulnerabilities. Removing them can stop your build at the scan.
 
-[Adhar Kit Overview](/adhar-kit/overview) and [Quickstart](/adhar-kit/quickstart) explain the kit itself.
+[Adhar Kit Overview](/adhar-kit) and [Quickstart](/adhar-kit/quickstart) explain the kit itself.
 
 ### application.properties
 
@@ -870,7 +870,7 @@ adhar application bind my-app orders-db -n dev
 ds-bind-flow
 ```
 
-It adds the connection Secret (`<service>-app` by default; change it with `--secret`) as `envFrom` on the Deployment's first container. It changes the live Deployment only, so Git does not record it. Template services such as `orders` run as Argo Rollouts and list their Secrets in Git instead, as above.
+It adds the connection Secret (`<service>-app` by default) as `envFrom` on the Deployment's first container. A cache's Secret is `<name>-cache` and a bucket's is `<name>-bucket`, so name those with `--secret`. It changes the live Deployment only, so Git does not record it. Template services such as `orders` run as Argo Rollouts and list their Secrets in Git instead, as above.
 
 **Check:** `kubectl get deploy my-app -n dev -o jsonpath='{.spec.template.spec.containers[0].envFrom}'` names the Secret.
 

@@ -17,8 +17,8 @@ path: "/adhar-kit"
 | Coordinates | `com.adhar.kit:<artifactId>:0.1.0` |
 | Entry point | `com.adhar.kit.starter.AdharFacade`, in `adhar-kit-starter` |
 | Java | 25 or later. The jars are built for Java 25 |
-| Spring Boot | 4.x, `status:complete`. The starter sets everything up for you |
-| Quarkus, Micronaut, Helidon, Vert.x | `status:in-progress`. You get the facade object; see [Framework Support](/adhar-kit/frameworks) |
+| Spring Boot | 4.2 or later, `status:complete`. The starter sets everything up for you |
+| Quarkus 4, Micronaut, Helidon, Vert.x | `status:in-progress`. You get the facade object; see [Framework Support](/adhar-kit/frameworks) |
 | License | Apache 2.0 |
 | Source | [github.com/adhar-io/adhar-kit](https://github.com/adhar-io/adhar-kit) |
 
@@ -51,7 +51,7 @@ public class OrderService {
 }
 ```
 
-`Order`, `OrderRequest` and `queueForLater` are your own code. That one constructor parameter replaces six: a metrics registry, a tracer, a circuit-breaker registry, a repository, a message template and a security helper. `save` and `transactional` need a configured database.
+`Order`, `OrderRequest` and `queueForLater` are your own code. The one constructor parameter replaces six: a metrics registry, a tracer, a circuit-breaker registry, a repository, a message template and a security helper. `save` and `transactional` need a configured database.
 
 ## How it works
 
@@ -61,7 +61,7 @@ kit-facade-layers
 
 - **A facade is a simple front door to a library.** Each module has one: `MetricsFacade`, `CacheFacade`, `SecurityFacade`, `CircuitBreakerFacade` and so on. You can use any module on its own, without the starter.
 - **`AdharFacade` is one front door to all of them.** It has a getter per module (`getMetrics()`, `getCache()`, `getAi()`, …). It also has shortcuts that combine modules, such as `safe(...)` (traced, timed, circuit breaker and fallback) and `cached(...)` (read from the cache, or compute and store).
-- **Modules switch on and off.** On Spring Boot, `adhar.kit.modules.<id>` in `application.yaml` decides which getters work. A module is built the first time you use it. A switched-off module throws an error instead.
+- **Modules switch on and off.** On Spring Boot, `adhar.kit.modules.<id>` in `application.yaml` decides which getters work. A switched-on module is built the first time you use it. A switched-off one throws an error that names the setting.
 - **It works with any framework.** `AdharFacade` is a plain class with no framework annotations. A small adapter per framework hands it to your container.
 
 [Concepts](/adhar-kit/concepts) explains each idea in more detail.
@@ -88,7 +88,7 @@ The [Modules Overview](/adhar-kit/modules/overview) describes each module, its s
 
 ## How it relates to the Adhar Platform
 
-Adhar Kit is a library inside your application. The [Adhar Platform](/docs) is the infrastructure your application can run on. You can use either one without the other. The kit runs on a laptop or on any Kubernetes cluster. The platform's Spring Boot templates already use `adhar-kit-parent` and `adhar-kit-starter`, so a new service from a template starts with the kit set up.
+Adhar Kit is a library inside your application. The [Adhar Platform](/docs) is the infrastructure your application can run on. You can use either one without the other. The kit runs on a laptop or on any Kubernetes cluster. The platform's Spring Boot templates (web, gateway, hexagonal and batch) already use `adhar-kit-parent` and `adhar-kit-starter`, so a new service from one of them starts with the kit set up. The other templates, Quarkus included, do not use the kit.
 
 ## Where to go next
 
@@ -96,7 +96,7 @@ Read the Get Started pages in order:
 
 1. [Quick Start](/adhar-kit/quickstart): a running Spring Boot service that uses `AdharFacade`.
 2. [Concepts](/adhar-kit/concepts): facades, switches, auto-configuration and which setting wins.
-3. [Framework Support](/adhar-kit/frameworks): what you get today on runtimes other than Spring Boot.
+3. [Framework Support](/adhar-kit/frameworks): what you get on runtimes other than Spring Boot.
 4. [Building & Contributing](/adhar-kit/build): build the kit from source and add a module.
 
 Then use the [Modules Overview](/adhar-kit/modules/overview) and the [FAQ](/adhar-kit/faq) as reference.

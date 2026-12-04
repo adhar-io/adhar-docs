@@ -28,7 +28,7 @@ hb-backup-coverage
 - `kubectl` pointed at the platform cluster: `kubectl config current-context`.
 - The `adhar` CLI: `adhar version`.
 - An app namespace to practise on. This guide uses `orders`.
-- A `Database` to practise on. This guide uses `payments-db` in `team-payments`.
+- A `Database` to practise on. This guide uses `payments-db` in `payments-dev`, an environment namespace of the `payments` project in organisation `adhar` (see [Onboard a Team](/docs/guides/onboard-a-team)).
 
 ## What is backed up, and by what
 
@@ -58,11 +58,17 @@ Both write to the `default` backup location with `snapshotVolumes: false`.
 - Crossplane state rebuilds itself from the objects declared in Git.
 - Caches (scanner databases, registry layers, the Prometheus data) are rebuilt.
 
-### One bucket, two prefixes
+### One bucket, separate folders
 
-Both tools share one bucket, `adhar-backups`. Velero uses the folder `velero/`, and CNPG uses `cnpg/<cluster>/`. The folder matters: Velero refuses a store whose top level has folders it did not make (`Backup store contains invalid top-level directories: [cnpg]`).
+Both tools share one bucket, `adhar-backups`, on the in-cluster object store RustFS by default. Each writes to its own folder, with its own login:
 
-By default the bucket is on the in-cluster object store, RustFS. RustFS also publishes the `root-creds` Secret that both tools log in with.
+| Who | Folder | Login |
+|---|---|---|
+| Velero | `velero/` | RustFS's root login (`root-creds`) |
+| Platform databases (in `adhar-system`) | `cnpg/<cluster>/` | `root-creds` |
+| Team databases | `<organisation>/cnpg/<cluster>/` | The organisation's own object-store user, copied in as `<cluster>-backup-s3`. It can write only under its organisation's folder |
+
+The `velero/` folder matters: Velero refuses a store whose top level has folders it did not make (`Backup store contains invalid top-level directories: [cnpg]`).
 
 > **Warning:** In production, point both tools at object storage outside the cluster. A backup kept inside the cluster it protects is lost with that cluster. A full in-cluster store also stops WAL backups for **every** database at once. That fills the PostgreSQL disks and takes single sign-on down. See [Moving backups off-cluster](#moving-backups-off-cluster) and [Production](/docs/operations/production).
 
@@ -223,7 +229,7 @@ Leave the `orders-drill` Backup alone. After its 24-hour `ttl`, Velero deletes b
 
 ## Step 6 — Recover a database to a point in time
 
-Velero can restore a CNPG `Cluster` object and its disks; `adhar restore database <backup> --namespace team-payments` does that. But Velero only restores volume data that was file-copied, and it cannot pick a moment in time. To get **data** back as it was at a given minute, use CNPG's own recovery. It starts from the daily full copy and replays the WAL from the bucket up to the time you choose.
+Velero can restore a CNPG `Cluster` object and its disks; `adhar restore database <backup> --namespace payments-dev` does that. But Velero only restores volume data that was file-copied, and it cannot pick a moment in time. To get **data** back as it was at a given minute, use CNPG's own recovery. It starts from the daily full copy and replays the WAL from the bucket up to the time you choose.
 
 ```diagram
 hb-cnpg-recovery
@@ -234,11 +240,11 @@ hb-cnpg-recovery
 Recovery needs the WAL to be reaching the bucket, so check that first.
 
 ```bash
-kubectl -n team-payments get cluster payments-db \
+kubectl -n payments-dev get clusters.postgresql.cnpg.io payments-db \
   -o jsonpath='{.status.lastSuccessfulBackup}{"\n"}{.status.lastFailedBackup}{"\n"}'
-kubectl -n team-payments get cluster payments-db \
+kubectl -n payments-dev get clusters.postgresql.cnpg.io payments-db \
   -o jsonpath='{.status.conditions[?(@.type=="ContinuousArchiving")].status}{"\n"}'
-kubectl -n team-payments get scheduledbackup,backups.postgresql.cnpg.io
+kubectl -n payments-dev get scheduledbackup,backups.postgresql.cnpg.io
 ```
 
 **Check:** a recent `lastSuccessfulBackup`, no `lastFailedBackup`, and `ContinuousArchiving` is `True`.
@@ -251,7 +257,7 @@ apiVersion: postgresql.cnpg.io/v1
 kind: Backup
 metadata:
   name: payments-db-predrill
-  namespace: team-payments
+  namespace: payments-dev
 spec:
   cluster:
     name: payments-db              # the database to back up
@@ -264,21 +270,21 @@ Apply it with `kubectl apply -f payments-db-predrill.yaml`.
 The marker row shows exactly which moment you got back. The commands assume the `Database` has `databaseName: payments`. If you left the default, the database is called `app`.
 
 ```bash
-kubectl -n team-payments exec payments-db-1 -c postgres -- \
+kubectl -n payments-dev exec payments-db-1 -c postgres -- \
   psql -d payments -c "create table if not exists drill(at timestamptz); insert into drill values (now()); select now();"
 ```
 
 Write down the time it prints. Wait a little, then make the mistake you want to undo:
 
 ```bash
-kubectl -n team-payments exec payments-db-1 -c postgres -- psql -d payments -c "delete from drill;"
+kubectl -n payments-dev exec payments-db-1 -c postgres -- psql -d payments -c "delete from drill;"
 ```
 
 **Check:** `select * from drill;` on `payments-db-1` now returns no rows.
 
 ### 6c. Recover into a new cluster
 
-Create a new database next to the original, with a new name and **no** `backup` section. CNPG refuses to back up into a folder that already holds another database's WAL. The connection details below are the ones the platform's composition uses, so the recovery reads from the same place.
+Create a new database next to the original, with a new name and **no** `backup` section. CNPG refuses to back up into a folder that already holds another database's WAL. The folder and login below are the ones the platform's composition gives a team database, so the recovery reads from the same place.
 
 ```yaml
 # payments-db-restore.yaml
@@ -286,7 +292,7 @@ apiVersion: postgresql.cnpg.io/v1
 kind: Cluster
 metadata:
   name: payments-db-restore
-  namespace: team-payments
+  namespace: payments-dev
 spec:
   instances: 1
   storage:
@@ -295,15 +301,17 @@ spec:
     recovery:
       source: payments-db           # the externalClusters entry below
       recoveryTarget:
-        targetTime: "<timestamp>"   # after the marker, before the delete, e.g. "2026-10-15 09:31:00+00"
+        targetTime: "<timestamp>"   # after the marker, before the delete, in the form "YYYY-MM-DD HH:MM:SS+00"
   externalClusters:
     - name: payments-db             # must be the ORIGINAL database name (the name in the archive)
       barmanObjectStore:
-        destinationPath: s3://adhar-backups/cnpg/payments-db   # where the original's backups are
+        # <bucket>/<organisation>/cnpg/<original name>. A platform database in
+        # adhar-system has no organisation folder: s3://adhar-backups/cnpg/<name>
+        destinationPath: s3://adhar-backups/adhar/cnpg/payments-db
         endpointURL: http://rustfs.adhar-system.svc.cluster.local:9000
-        s3Credentials:
-          accessKeyId: {name: root-creds, key: rootUser}
-          secretAccessKey: {name: root-creds, key: rootPassword}
+        s3Credentials:              # the original's backup login; in adhar-system use root-creds (rootUser / rootPassword)
+          accessKeyId: {name: payments-db-backup-s3, key: accessKey}
+          secretAccessKey: {name: payments-db-backup-s3, key: secretKey}
         wal:
           compression: gzip
 ```
@@ -312,8 +320,8 @@ Leave out `recoveryTarget` to replay all the WAL there is. Do that when the whol
 
 ```bash
 kubectl apply -f payments-db-restore.yaml
-kubectl -n team-payments get cluster payments-db-restore -w
-kubectl -n team-payments exec payments-db-restore-1 -c postgres -- \
+kubectl -n payments-dev get clusters.postgresql.cnpg.io payments-db-restore -w
+kubectl -n payments-dev exec payments-db-restore-1 -c postgres -- \
   psql -d payments -c "select * from drill;"
 ```
 
@@ -322,7 +330,7 @@ kubectl -n team-payments exec payments-db-restore-1 -c postgres -- \
 Delete `payments-db-restore` when the drill is done:
 
 ```bash
-kubectl -n team-payments delete clusters.postgresql.cnpg.io payments-db-restore
+kubectl -n payments-dev delete clusters.postgresql.cnpg.io payments-db-restore
 ```
 
 > **Note:** To move a live app onto a recovered database, change its connection Secret and Service name (`payments-db-restore-rw`). The platform does not do this switch for you, so practise it in staging.

@@ -7,18 +7,20 @@ path: "/adhar-kit/frameworks"
 
 # Framework Support
 
-`AdharFacade` is a plain Java class, so any framework can hand it to your code. `adhar-kit-starter` ships a small adapter for Spring Boot, Quarkus, Micronaut, Helidon and Vert.x. Spring Boot gets the whole kit. The other runtimes get the facade object, but several modules do not work there yet. This page shows what works on each one today.
+`AdharFacade` is a plain Java class, so any framework can hand it to your code. `adhar-kit-starter` ships a small adapter for Spring Boot, Quarkus, Micronaut, Helidon and Vert.x. Spring Boot gets the whole kit. The other runtimes get the facade object, but several modules do not work there yet. This page shows what works on each one.
 
 ## At a glance
 
-| Runtime | Status | How you get `AdharFacade` |
-|---|---|---|
-| Spring Boot 4 | `status:complete` | Constructor injection; set up for you |
-| Quarkus | `status:in-progress` | `@Inject`, from a CDI producer |
-| Micronaut | `status:in-progress` | `@Inject`, from a factory you write |
-| Helidon MP / SE | `status:in-progress` | `@Inject` (MP) or `HelidonSeBootstrap.adhar()` (SE) |
-| Vert.x | `status:in-progress` | `VertxAdharFacadeBootstrap.adhar()` |
-| No container | `status:in-progress` | `AdharFacade.getInstance()` |
+| Runtime | Minimum | Status | How you get `AdharFacade` |
+|---|---|---|---|
+| Spring Boot | 4.2 | `status:complete` | Constructor injection; set up for you |
+| Quarkus | 4.0 | `status:in-progress` | `@Inject`, from a CDI producer |
+| Micronaut | 4.8 | `status:in-progress` | `@Inject`, from a factory you write |
+| Helidon MP / SE | 4.2 | `status:in-progress` | `@Inject` (MP) or `HelidonSeBootstrap.adhar()` (SE) |
+| Vert.x | 4.5 | `status:in-progress` | `VertxAdharFacadeBootstrap.adhar()` |
+| No container | — | `status:in-progress` | `AdharFacade.getInstance()` |
+
+The minimums are the ones the kit declares. The kit itself is built and tested against newer lines: Spring Boot 4.2.0, Quarkus 4.0.1, Micronaut 5.0.2, Helidon 4.5.0 and Vert.x 5.1.2. Only Spring Boot and Quarkus are built on their minimum line. For the others, test on the version you run.
 
 The kit's own tests cover the Spring Boot wiring. The other adapters have no tests in the kit repository.
 
@@ -51,7 +53,7 @@ Tracing and resilience work on Spring Boot because `SpringAdharFacadeConfigurati
 
 ### Modules without the starter
 
-If you add single modules instead of the starter, Spring Boot is not on the classpath unless a module brings it. Then `MetricsFacade`, `TracingFacade`, `CircuitBreakerFacade` and `HealthFacade` pick an adapter for the detected runtime. Several of those adapters exist in the source but are left out of the 0.1.0 jars:
+If you add single modules instead of the starter, Spring Boot is not on the classpath unless a module brings it. Then `MetricsFacade`, `TracingFacade`, `CircuitBreakerFacade` and `HealthFacade` pick an adapter for the detected runtime. Several of those adapters exist in the source but are left out of the published jars:
 
 | Facade | Quarkus | Micronaut | Helidon | Vert.x |
 |---|---|---|---|---|
@@ -95,7 +97,7 @@ public class OrderService {
 
 ### Quarkus
 
-`QuarkusAdharFacadeProducer` is a `@Singleton` class with an `@ApplicationScoped` `@Produces` method. Quarkus's CDI container (ArC) finds it through the `META-INF/beans.xml` in the starter jar.
+You need Quarkus 4.0 or later. `QuarkusAdharFacadeProducer` is a `@Singleton` class with an `@ApplicationScoped` `@Produces` method. Quarkus's CDI container (ArC) finds it through the `META-INF/beans.xml` in the starter jar.
 
 ```java
 @ApplicationScoped
@@ -104,7 +106,9 @@ public class OrderService {
 }
 ```
 
-> **Note:** The same jar also has `HelidonAdharFacadeProducer`, which produces the same type. If ArC reports an ambiguous `AdharFacade` dependency, exclude the Helidon one with `quarkus.arc.exclude-types=com.adhar.kit.starter.helidon.HelidonAdharFacadeProducer`.
+The same jar also has `HelidonAdharFacadeProducer` and `MicronautAdharFacadeFactory`, which make the same type. Both are marked as CDI 5 *reserve* beans (`@Reserve`): a reserve bean steps aside when another bean of the same type exists. So on Quarkus 4 the Quarkus producer wins and `@Inject AdharFacade` is not ambiguous.
+
+> **Note:** Quarkus 3 uses CDI 4, which ignores `@Reserve`. There, `@Inject AdharFacade` fails with `AmbiguousResolutionException`. Move to Quarkus 4; the `quarkus-latest` recipe in [Rewrite](/adhar-kit/modules/rewrite) migrates a 3.x app.
 
 ### Micronaut
 
@@ -188,7 +192,7 @@ Later `getInstance()` calls, including the adapters', return this instance.
 
 Calls on `AdharFacade` do not use framework types. So a move to another framework changes the startup code, the build and the framework's own annotations. It also hits any kit module that does not work yet on the new runtime (see the table above). Framework-specific code, such as Spring Data repositories or Panache entities, still has to be rewritten by hand.
 
-`adhar-kit-rewrite` has OpenRewrite recipes for the simple annotation changes, such as `SpringToQuarkus` and `SpringToMicronaut`. See [Rewrite](/adhar-kit/modules/rewrite).
+`adhar-kit-rewrite` has OpenRewrite recipes for the simple annotation changes, such as `SpringToQuarkus` and `SpringToMicronaut`, and `quarkus-latest` to move a Quarkus 3 app to 4. See [Rewrite](/adhar-kit/modules/rewrite).
 
 ## Next steps
 

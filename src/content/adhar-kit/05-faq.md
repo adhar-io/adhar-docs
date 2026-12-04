@@ -13,7 +13,7 @@ Short answers to common questions, grouped by when you are likely to ask them. E
 
 ### Is Adhar Kit tied to Spring Boot?
 
-`AdharFacade` itself is a plain class, and the starter has adapters for Quarkus, Micronaut, Helidon and Vert.x. But today only Spring Boot gets the whole kit. The module auto-configurations, the `adhar.kit.modules.*` switches and the tracing and resilience wiring only work on Spring Boot. The starter also brings Spring Boot onto every classpath. See [Framework Support](/adhar-kit/frameworks) for what works elsewhere.
+`AdharFacade` itself is a plain class, and the starter has adapters for Quarkus, Micronaut, Helidon and Vert.x. But only Spring Boot gets the whole kit. The module auto-configurations, the `adhar.kit.modules.*` switches and the tracing and resilience wiring only work on Spring Boot. The starter also brings Spring Boot onto every classpath. See [Framework Support](/adhar-kit/frameworks) for what works elsewhere.
 
 ### Do I have to use the whole kit?
 
@@ -22,9 +22,9 @@ No. You can cut it down in two ways:
 - **When you build:** import `adhar-kit-bom` and add only the modules you want. Most modules depend only on `adhar-kit-commons`, so `adhar-kit-metrics` alone works. See [Picking only what you need](/adhar-kit/modules/overview#picking-only-what-you-need).
 - **When it runs:** with the starter, `adhar.kit.modules.<id>` decides which `AdharFacade` getters work. `adhar.<module>.enabled: false` turns off a module's own auto-configuration.
 
-### What Java and Maven versions do I need?
+### What Java, Maven and framework versions do I need?
 
-Java 25 or later, because the jars are built for Java 25. Maven 3.8 or later. `adhar-kit-parent` checks both.
+Java 25 or later, because the jars are built for Java 25. Maven 3.8 or later. `adhar-kit-parent` checks both. On the framework side: Spring Boot 4.2 or later, or Quarkus 4.0 or later. See [Framework Support](/adhar-kit/frameworks#at-a-glance) for the others.
 
 ### Which artifact do I start from?
 
@@ -56,7 +56,7 @@ Yes. `AdharFacade.getInstance()` returns the single instance for the process. Th
 
 ### How do I move a service to another framework?
 
-The `AdharFacade` calls stay the same. The startup code, the build and framework-specific code change. First check the [support table](/adhar-kit/frameworks#what-works-outside-spring-boot) for the new runtime. For the simple annotation changes, [Rewrite](/adhar-kit/modules/rewrite) has `SpringToQuarkus` and `SpringToMicronaut` recipes.
+The `AdharFacade` calls stay the same. The startup code, the build and framework-specific code change. First check the [support table](/adhar-kit/frameworks#what-works-outside-spring-boot) for the new runtime. For the simple annotation changes, [Rewrite](/adhar-kit/modules/rewrite) has `SpringToQuarkus` and `SpringToMicronaut` recipes, and `quarkus-latest` moves a Quarkus 3 app to Quarkus 4.
 
 ### Does it work with GraalVM native image?
 
@@ -142,6 +142,10 @@ The facade has no `CircuitBreakerRegistry` bean to use. Either `adhar.resilience
 ### `getBatch()` says `adhar-kit-batch is not on the classpath`
 
 The starter declares `adhar-kit-batch` optional. Add `com.adhar.kit:adhar-kit-batch` to the service that runs jobs.
+
+### `AmbiguousResolutionException` for `AdharFacade` on Quarkus
+
+You are on Quarkus 3. The starter's Helidon and Micronaut beans step aside only under CDI 5, which arrives with Quarkus 4. Move to Quarkus 4.0 or later; the `quarkus-latest` recipe in [Rewrite](/adhar-kit/modules/rewrite) helps.
 
 ### Compilation fails with `class file has wrong version 69.0`
 

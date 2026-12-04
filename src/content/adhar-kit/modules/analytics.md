@@ -218,7 +218,7 @@ These keys are accepted but **nothing reads them**: `post-hog.personal-api-key`,
 - **The spill file is not a durable queue.** It is one file that only grows. It is trimmed only when the next start resends it, and only when retries are on.
 - **Personal-data matching is exact-key and whole-value only.** Free text that contains an email or phone number passes through. Clean it before you add it as a property.
 - **`@TrackPageView`, `@IdentifyUser`, `@TrackSession` and `@EnableAnalytics` do nothing.** The annotations exist, but no code handles them.
-- **Some extras need a component scan.** `EventAggregator` (counts, funnels, retention over a `List<AnalyticsEvent>` you pass in) is a bean. `ReportGenerator` (CSV and Excel) and `EventPublisher` (Kafka topic `analytics-events`) exist only when scanned, and need POI and OpenCSV, or `spring-kafka`.
+- **Some extras need a component scan.** `EventAggregator` (counts, funnels, retention over a `List<AnalyticsEvent>` you pass in) is a bean. `ReportGenerator` (CSV and Excel) and `EventPublisher` (Kafka topic `analytics-events`) exist only when scanned, and need POI and OpenCSV, or `spring-kafka`. Use OpenCSV 5.12.0 or later (the version the module builds with): older releases bring a `commons-beanutils` with a HIGH CVE.
 
 ## Next steps
 

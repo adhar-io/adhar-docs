@@ -125,7 +125,7 @@ It prints server details, not `Cannot connect to the Docker daemon`. `docker --v
 
 ### Memory, CPU and disk
 
-The local platform runs 23 packages on one node. It needs room.
+The local platform runs 21 packages on one node. It needs room.
 
 | Resource | Minimum | Recommended | Why |
 |---|---|---|---|

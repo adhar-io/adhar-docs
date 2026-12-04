@@ -66,6 +66,22 @@ Each control stops one specific attack. Knowing the attack tells you what a gap 
 
 **Keycloak is the one identity provider.** Argo CD, Gitea, Grafana, the Console, Kargo and every other UI sign in against the `adhar` realm. A package gets single sign-on by shipping one ConfigMap in `adhar-system` labelled `adhar.io/keycloak-client=true`. The Keycloak setup job finds it and registers the client.
 
+### Sign-up
+
+Anyone who can reach Keycloak can create an account in the `adhar` realm. That is safe because a new account lands in the group `base-user`, which grants nothing. Rights come only from an organisation group (`org-<org>`, `org-<org>-admin`) or a team group (`ws-team-<org>.<team>`), which the Console assigns when an invitation is accepted.
+
+The realm setup enforces these on every profile:
+
+| Setting | Value | Why |
+|---|---|---|
+| Username | The email address. One account per address, no renames | Gitea, Argo CD and the Console match people by email |
+| Password policy | At least 12 characters, at most 128, not the username or email | Keycloak has none by default |
+| Brute-force protection | After 10 failures, a wait that grows from 60 seconds to 15 minutes; never a permanent lock | A permanent lock would let anyone lock someone else out |
+| Reserved addresses | `@local.domain` and `*.invalid` are refused | Those addresses belong to Gitea's admin and the delivery bots |
+| Email verification and password reset | On only when mail is set up | Neither works without mail. The Console's Settings → Email writes Secret `adhar-system/adhar-smtp`, and the realm follows it within five minutes |
+
+The test users `user1` and `user2` exist only on the local profile. On any other profile, the Keycloak setup job does not create them, disables any an earlier release left with its first password, and `adhar get secrets` does not print them.
+
 ### Bootstrap credentials
 
 Replace the day-0 passwords as soon as SSO works. The `gitea_admin` and Argo CD `admin` passwords are well known.
@@ -190,11 +206,11 @@ nop-secret-stores
 | `vault` | Every OpenBao path, including `secret/adhar/bootstrap-credentials` | `adhar-system` |
 | `platform`, `keycloak`, `argocd` | Secrets in `adhar-system` | `adhar-system` |
 | `gitea` | Secrets in `adhar-system` | `adhar-system`, `adhar-environments` |
-| `platform-object-storage` | `root-creds` only (RBAC `resourceNames`) | Namespaces labelled `adhar.io/plane` `workload` or `preview` |
-| `platform-delivery` | `gitea-ci-creds` and `harbor-push` only | Namespaces labelled `adhar.io/plane` `workload` or `preview` |
+| `tenant-<org>` | One Secret only: the organisation's own `tenant-<org>-delivery`. It holds a Gitea bot token, a pull-only Harbor robot, a RustFS user limited to `<org>.*` and `adhar-backups/<org>/`, and a RabbitMQ user on the vhost `<org>` | Namespaces of that organisation only |
 
 - **Name-matched stores** (`vault`, `platform`, `keycloak`, `argocd`, `gitea`) match by namespace name. A team cannot create or rename those namespaces. An ExternalSecret anywhere else that names these stores is refused.
-- **Narrow stores** exist for what the platform itself puts in team namespaces: database and pipeline backups to RustFS (the neo4j, MongoDB and OpenSearch compositions and the data-pipeline template), and Kargo's Git and registry logins in a Project namespace. Each reads through a ServiceAccount whose RBAC (`resourceNames`) allows only the listed Secrets. Each serves only namespaces that match `adhar.io/plane In [workload, preview]`.
+- **Organisation stores** (`tenant-<org>`) are created with each `Organisation`. A team `Bucket` or `Secret` of `type: external` reads through its own organisation's store, never another's.
+- **No shared store serves team namespaces.** Backups, Kargo's Git and registry logins, buckets and queues in a team namespace all read through their organisation's `tenant-<org>` store. No team namespace can reach a platform admin login such as RustFS's root or the Gitea and Harbor admins.
 
 The platform sets the `adhar.io/plane` label when it creates a namespace. A namespace-level role cannot change that label, because namespaces are cluster-level objects. But whoever controls the manifests Argo CD applies for a namespace can set it. So treat those repositories as part of the boundary.
 
@@ -271,7 +287,8 @@ Cilium is the network layer in every profile. It runs with `enable-policy: defau
 |---|---|
 | Per-team isolation for Projects | Incoming only: pods in the same namespace and `adhar-system` |
 | Default-deny plus allow-from-Gateway for Environments | Incoming only |
-| Egress (outgoing) policy | None. Nothing that ships limits outgoing traffic |
+| Observability backends | Prometheus, Alertmanager, Mimir, Loki and Tempo accept connections only from `adhar-system`, so a team pod cannot read another organisation's telemetry or post a fake alert. See [Observability](/docs/operations/observability#tenancy-who-sees-which-data) |
+| Egress (outgoing) policy | None. Nothing that ships limits outgoing traffic from team namespaces |
 | WireGuard node-to-node encryption | Off by default |
 | Hubble (production profile) | Shows flows and policy decisions; does not block |
 
@@ -281,7 +298,7 @@ TLS at the edge: local platforms use a self-signed certificate, and production u
 
 ## Supply chain and admission
 
-Kyverno checks each pod against a set of policies before it is admitted to the cluster. The policies differ in what they check and where they are on.
+Kyverno checks each pod against a set of policies before it is admitted to the cluster. Every policy the platform ships is one of Kyverno's **CEL** kinds: `ValidatingPolicy`, `ImageValidatingPolicy`, `MutatingPolicy`, `GeneratingPolicy` or `DeletingPolicy`. CEL is a small expression language that the Kubernetes API server also uses. The policies differ in what they check and where they are on.
 
 ```diagram
 nop-admission-layers
@@ -292,7 +309,14 @@ nop-admission-layers
 | `verify-supply-chain-images` | `adhar-supply-chain` | Every profile | Rejects unsigned images from Harbor's `library/*` project in app namespaces. Images from other registries are not checked |
 | Supply-chain packs (audit and enforce) | `adhar-supply-chain-policies` | Production only | Adds a registry allowlist, a no-`:latest` rule and signature checks for app namespaces |
 | Pod Security Standards (Baseline) | `adhar-kyverno-policies` | Production only | Ships in **Audit** (report only). You move each policy to Enforce (block) |
+| `adhar-tenant-route-hostnames` | `adhar-kyverno-policies` | Production only | Refuses an `HTTPRoute` in a team namespace whose hostname is not its own. A team may use `<app>.<env>.<domain>` for its own environment, never a platform name such as `keycloak.<domain>` |
 | CIS pack (Restricted-level controls) | `adhar-policy-packs` | Off by default | Opt-in |
+
+Three rules of the CEL engine matter when you write or change policies:
+
+- **Old-style policies do nothing.** Kyverno no longer enforces, mutates or reports for a legacy `kyverno.io` `ClusterPolicy` or `Policy`, and refuses to create one. List any left with `kubectl get clusterpolicies.kyverno.io,policies.kyverno.io -A`; migrate each to a CEL kind or delete it. While one is left, the Kyverno upgrade waits.
+- **Exceptions live in `adhar-system` only.** A `PolicyException` (`policies.kyverno.io/v1`) anywhere else is ignored. So every exception is a platform change in one place that a security engineer can read.
+- **One result per policy.** A policy writes one result per resource, and a refusal names only the first check that failed.
 
 Three things to act on:
 
@@ -300,12 +324,14 @@ Three things to act on:
 - **The platform namespace is left out.** The `adhar-supply-chain-policies` pack excludes `adhar-system` twice: by name (in a list of system namespaces) and by the `adhar.io/plane: control` label. `verify-supply-chain-images` excludes it by name only. Keep those exclusions when you edit a policy.
 - **Prove enforcement with the drill.** `hack/verify-supply-chain.sh` (in the platform repository) signs a test image with a throwaway key. It proves an Enforce policy admits the signed image and denies the unsigned one. Production already ships the Enforce pack. On any other profile, enable it only after the drill passes.
 
-To move a Pod Security policy from Audit to Enforce, name it in `stack/packages/security/adhar-kyverno-policies/values.yaml`, re-run `generate-manifests.sh`, then `adhar upgrade`:
+To move a Pod Security policy from Audit to Enforce, name it at the top level of `stack/packages/security/adhar-kyverno-policies/values.yaml`, re-run `generate-manifests.sh`, then `adhar upgrade`:
 
 ```yaml
 validationFailureActionByPolicy:
   disallow-privileged-containers: Enforce   # one policy at a time; read PolicyReports before the next
 ```
+
+**Check:** before `adhar upgrade`, that policy in `manifests/install.yaml` reads `validationActions: [Deny]` instead of `[Audit]`.
 
 Falco and Tetragon (production profile) watch what running containers do. They report, they do not block, so someone needs to review what they find.
 
@@ -328,7 +354,8 @@ Work through this in order; later steps assume earlier ones. You need cluster-ad
 ## Verify
 
 ```bash
-kubectl get clusterpolicy                 # which policies exist, and their action
+kubectl get validatingpolicies,imagevalidatingpolicies   # which policies exist
+kubectl get clusterpolicies.kyverno.io -A  # legacy policies: expect none
 kubectl get policyreport -A               # what they found
 hack/verify-supply-chain.sh               # signature enforcement, end to end (from the platform repository)
 cilium status && cilium connectivity test # network layer
@@ -343,7 +370,7 @@ adhar compliance                          # control status from the PolicyReport
 | A developer reads another team's Secrets | `edit` can read Secrets, and it is bound cluster-wide | Bind a custom role without `secrets` |
 | A team reads a platform password from OpenBao | The platform runs packages from before the store limits: `ClusterSecretStore/vault` has no `conditions` | `adhar upgrade`; check `kubectl get clustersecretstore vault -o jsonpath='{.spec.conditions}'` lists `adhar-system` |
 | A team ExternalSecret against `vault` is refused | The `vault` store serves `adhar-system` only, by design | Use a namespaced `SecretStore` with role `tenant` and paths under `secret/tenants/<namespace>/` |
-| A preview namespace can read `root-creds` | `platform-object-storage` serves every `workload` and `preview` namespace | Known remaining risk; move backups to limited object-storage users |
+| An ExternalSecret in a team namespace names `platform-object-storage` or `platform-delivery` and fails | Those shared stores were removed. Each organisation now has its own store | Point it at `tenant-<org>`, or recreate the object so its composition does that for you |
 | OIDC login works, `kubectl` says `Unauthorized` | The API server has no `--oidc-*` flags | Add them as a day-2 change |
 | An OIDC check passes that should not | `kubectl --token` did not replace the context's client certificate | Test again with a token-only kubeconfig |
 | Provisioning dies at `kubeadm token create` | OIDC flags set at creation, pointing at a Keycloak that does not exist | Never set `oidcAuth` in `clusterConfig` |
@@ -352,6 +379,10 @@ adhar compliance                          # control status from the PolicyReport
 | The signature policy blocks your first deploy | Nothing has built and signed that tag yet | Let CI build and sign once; the writeback pins the signed `:<sha>` |
 | "Default-deny is on" but pods reach everything | `enable-policy: default`: a pod no policy selects is unrestricted | Write explicit policies; having Cilium is not having policy |
 | Rotation job seems to do nothing | The `bootstrap-credentials-rotated` marker exists | Delete the marker to rotate again |
+| A hand-written `ClusterPolicy` has no effect | Kyverno acts only on the CEL kinds now | Rewrite it as a `ValidatingPolicy` (or another CEL kind) |
+| A `PolicyException` has no effect | It is not in `adhar-system` | Move it to `adhar-system`; exceptions elsewhere are ignored |
+| A team's `HTTPRoute` is refused | Its hostname is a platform name or another environment's (production profile) | Use `<app>.<env>.<domain>`, where `<env>` is the namespace's own environment |
+| `user1@noreply.com` cannot sign in on a cloud platform | The test users exist only on the local profile | Sign up, or have the Keycloak admin create an account and add it to a group |
 
 ## Next steps
 

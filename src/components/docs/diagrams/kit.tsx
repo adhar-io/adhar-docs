@@ -1131,6 +1131,25 @@ const NkcTracingPipeline = () => (
   />
 );
 
+/* ---- batch: the runner's safety checks ---- */
+// KEY nkc-batch-safety-checks = NkcBatchSafetyChecks
+const NkcBatchSafetyChecks = () => (
+  <Ladder
+    label="The checks adhar-kit-batch's runner makes around your job in a run pod. Before the job: a run whose business date is not a business day of its calendar, when started by the schedule, a dependency or a backfill, exits 0 as skipped with reason calendar; a restart whose earlier execution ran a step the new image no longer has exits 2 with reason definition-changed. While it runs: the execution's lease is renewed, and SIGTERM stops the job at the next chunk boundary. When a step ends: control totals compare the counts, and a mismatch fails the run with exit 3, reason control-totals. After a completed run: housekeeping deletes old JobRepository records, keeping the newest ones and any run that can still be restarted."
+    heading={["when", "what the runner checks"]}
+    width={820}
+    boxW={170}
+    caption="Each check either lets the job run as written, or stops it with an exit code that says why."
+    rungs={[
+      { name: "Before", detail: "calendar", adds: ["not a business day, for a schedule, dependency or backfill run", "→ exit 0, skipped (calendar)"], tone: "primary" },
+      { name: "Before", detail: "restart guard", adds: ["a restart into steps the new image no longer has", "→ exit 2 (definition-changed), nothing changed"] },
+      { name: "During", detail: "lease + stop", adds: ["the lease is renewed while it runs;", "SIGTERM stops at the next chunk boundary"] },
+      { name: "Step end", detail: "control totals", adds: ["read, written, skipped and filtered must add up", "→ else exit 3 (control-totals)"] },
+      { name: "After", detail: "housekeeping", adds: ["deletes old JobRepository records after a completed run;", "keeps the newest and anything still restartable"], tone: "accent" },
+    ]}
+  />
+);
+
 export const kit = {
   "kit-facade-layers": FacadeLayers,
   "kit-annotation-vs-facade": AnnotationVsFacade,
@@ -1158,6 +1177,7 @@ export const kit = {
   "nkc-security-layers": NkcSecurityLayers,
   "nkc-tracing-pipeline": NkcTracingPipeline,
   "nkc-resilience-chain": NkcResilienceChain,
+  "nkc-batch-safety-checks": NkcBatchSafetyChecks,
   /* ---------------- modules/ai ---------------- */
 
   "nkb-ai-pipeline": () => (

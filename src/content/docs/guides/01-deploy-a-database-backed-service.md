@@ -356,8 +356,9 @@ spec:
       cpu: 100m
       memory: 256Mi
       memoryLimit: 512Mi
-    # Backups need a Secret called `root-creds` in this namespace.
-    # A namespace you made by hand does not have it, so turn backups off.
+    # Backups use your organisation's object-store login, which reaches only
+    # namespaces a Project made. A namespace you made by hand cannot get it,
+    # so turn backups off.
     enableBackup: false
 ```
 
@@ -365,7 +366,9 @@ spec:
 kubectl apply -f database.yaml
 ```
 
-The shortcut `adhar database create --name orders-db --engine postgresql --version 16 --size 5Gi --namespace orders` makes a similar object. It leaves backups on, which fails in a namespace without `root-creds`. Prefer the file: you can commit it. (On `adhar database`, `-n` means `--name`; the namespace flag has no short form.)
+The shortcut `adhar database create --name orders-db --engine postgresql --version 16 --size 5Gi --namespace orders` makes a similar object. It leaves backups on, which fails in a hand-made namespace. Prefer the file: you can commit it. (On `adhar database`, `-n` means `--name`; the namespace flag has no short form.)
+
+> **Note:** In a Project's environment namespace, such as `payments-dev`, leave backups on. The platform copies the organisation's object-store keys into the Secret `<name>-backup-s3` and backs up under `adhar-backups/<organisation>/cnpg/<name>`. See [Backup and Restore](/docs/guides/backup-and-restore).
 
 **Check:**
 
@@ -538,7 +541,7 @@ Your own manifests:
 | `namespaces "orders" not found` on create | The namespace does not exist; nothing creates it for you | Create it, or create a Project |
 | `no matches for kind "CompositeDatabase"` | The old kind name | Use `kind: Database` |
 | `Database` `SYNCED=False` | The composition could not be picked, or one of its steps failed | `kubectl -n orders describe databases.platform.adhar.io orders-db`; the events say which part |
-| `READY=False`, database never healthy, events mention `root-creds` | Backups are on, and their Secret is not in this namespace | Set `enableBackup: false`, or provide backup credentials on purpose |
+| `READY=False`, database never healthy, events mention `orders-db-backup-s3` | Backups are on, and the namespace is not a Project environment, so the organisation's store does not serve it | Set `enableBackup: false`, or create the database in a Project's environment namespace |
 | `secret "orders-db-app" not found` | `credentialsSecret` is set, the Deployment is in another namespace, or the database is not ready yet | Unset `credentialsSecret`; check `metadata.namespace`; wait for `READY=True` |
 | `argo CD project "adhar" does not allow namespace "orders"` | The deploy used the default `--project adhar`, which allows only the platform project's namespaces | Use `project: default` (`--project default`), or your team's project |
 | `adhar application bind` says the deployment was not found | `bind` looks for a Deployment named after the app, in `-n` (default `dev`) | Pass `-n orders`; check `kubectl -n orders get deploy` |

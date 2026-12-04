@@ -114,32 +114,51 @@ Then take a Velero backup. A backup is one small object:
 apiVersion: velero.io/v1
 kind: Backup
 metadata:
-  name: pre-upgrade-20261122        # pre-upgrade-<today>
+  name: pre-upgrade                 # use a new name for each upgrade
   namespace: adhar-system           # Velero's namespace on this platform
 spec:
   ttl: 720h0m0s                     # keep it 30 days, then Velero deletes it
 ```
 
-Apply it with `kubectl apply -f pre-upgrade-backup.yaml`. The shortcut `adhar backup create pre-upgrade-20261122 --ttl 720h` makes the same object. Then confirm it finished:
+Apply it with `kubectl apply -f pre-upgrade-backup.yaml`. The shortcut `adhar backup create pre-upgrade --ttl 720h` makes the same object. Then confirm it finished:
 
 ```bash
-adhar backup verify pre-upgrade-20261122
+adhar backup verify pre-upgrade
 ```
+
+Some components change their database schema when the new version first starts, and cannot go back without a restore. The release notes name them. Back up each one's database separately before you start. Harbor's database, for example, is on a node-local volume that nothing else backs up:
+
+```bash
+kubectl -n adhar-system exec harbor-database-0 -c database -- pg_dumpall -U postgres > harbor-db-backup.sql
+```
+
+**List any legacy Kyverno policies.** The platform's policies use Kyverno's CEL kinds (`ValidatingPolicy`, `MutatingPolicy`, `GeneratingPolicy` and the like). The Kyverno engine the platform installs ignores the old `kyverno.io` `ClusterPolicy` and `Policy` objects, and its upgrade waits while any are left (see [Step 5](#step-5--wait-for-the-re-sync-to-settle)). The platform ships none, so anything listed here was made by hand:
+
+```bash
+kubectl get clusterpolicies.kyverno.io,policies.kyverno.io -A
+kubectl get policyexceptions.kyverno.io,cleanuppolicies.kyverno.io,clustercleanuppolicies.kyverno.io -A
+```
+
+Rewrite each one as a CEL policy, or delete it, before you upgrade.
 
 **Check:**
 
 - `adhar get status` is green.
 - The `grep -v` prints only the header line, so every Application is `Synced`/`Healthy`.
 - `adhar backup verify` reports `Completed`.
+- The Kyverno query prints `No resources found` for every kind.
 
 > **Warning:** Do not start an upgrade on an unhealthy platform. If an Application is broken before the push, you cannot tell it apart from one the push broke.
 
 Go through this checklist:
 
-- [ ] Release notes read; breaking changes noted
+- [ ] Release notes read; breaking changes, one-way migrations and removed namespaces noted
 - [ ] The same release already upgraded and left running for a while on staging
 - [ ] Every Application `Synced`/`Healthy`, with no sync still running
 - [ ] A pre-upgrade Velero backup checked, and CNPG `lastFailedBackup` empty on platform databases
+- [ ] A separate database backup of every component the release migrates one way
+- [ ] No legacy `kyverno.io` policy objects left
+- [ ] Operator CLIs the release names (for example `kargo`) upgraded to match
 - [ ] Object-store volume usage under 80%
 - [ ] `kubectl get clusterproviderconfigs.<provider-group>` not empty (a healthy-looking platform can still have none)
 - [ ] `kubectl config current-context` is the cluster you mean
@@ -193,6 +212,20 @@ Read every line:
 
 ## Step 4 — Upgrade staging
 
+### First, move the controller to the new image
+
+`adhar upgrade` keeps the in-cluster controller's current image, because an operator who pinned a tag did so on purpose. (The exception is an image that can no longer be pulled.) Set the new image yourself first, so the controller's own logic matches the binary that is about to upgrade the platform:
+
+```bash
+kubectl -n adhar-system set image deploy/adhar-controller-manager \
+  manager=ghcr.io/adhar-io/adhar:<target-tag>   # the tag adhar version reports
+kubectl -n adhar-system rollout status deploy/adhar-controller-manager
+```
+
+**Check:** the rollout completes, and the image query from Step 1 prints the target tag.
+
+### Then run the upgrade
+
 Run the upgrade for real. It shows the diff again and asks before it pushes.
 
 ```bash
@@ -210,17 +243,11 @@ Phase 1 prints one line per component, marked done or failed. A failure names it
 | `environments` only | Pushed; the application fleet is not re-comparing |
 | Nothing | Nothing to push; the stack is already in sync |
 
-### Move the controller to the new image
-
-Phase 1 keeps the controller's current image, because an operator who pinned a tag did so on purpose. (The exception is an image that can no longer be pulled.) To move the in-cluster controller to the release you installed, set the image yourself:
+If the release notes say Cilium's settings changed, restart the Cilium agents once after phase 1. Some options, such as Hubble's, are read only when an agent starts:
 
 ```bash
-kubectl -n adhar-system set image deploy/adhar-controller-manager \
-  manager=ghcr.io/adhar-io/adhar:<target-tag>   # the tag adhar version reports
-kubectl -n adhar-system rollout status deploy/adhar-controller-manager
+kubectl -n adhar-system rollout restart ds/cilium
 ```
-
-**Check:** the rollout completes, and the image query from Step 1 prints the target tag.
 
 ## Step 5 — Wait for the re-sync to settle
 
@@ -233,7 +260,20 @@ adhar get status
 
 **Check:** the count of unhealthy Applications jumps to about all of them right after the push, then falls to `1` (the header line). Only then judge health. Look into any Application still `Degraded` once the rest have settled.
 
-One case does not settle on its own. If an Application's sync was already stuck waiting on a resource when you pushed, it keeps applying the **old** revision until that sync is stopped. Pushing fixes does nothing, and manual patches are undone. Stop the sync through the Argo CD API, then hard-refresh. [Troubleshooting](/docs/reference/troubleshooting) has the exact commands, including the `content-type` header you must send.
+Two cases take longer:
+
+- **The `kyverno` Application waits in a PreSync hook.** Before the Kyverno chart moves the engine forward, a hook checks for legacy `kyverno.io` policy objects. While any are left, the hook fails and Argo CD retries, so the old engine keeps running. Once the last one is gone, the engine rolls forward. Do not switch the check off: the new engine would then silently enforce nothing for those objects.
+- **A sync that was already stuck.** If an Application's sync was waiting on a resource when you pushed, it keeps applying the **old** revision until that sync is stopped. Pushing fixes does nothing, and manual patches are undone. Stop the sync through the Argo CD API, then hard-refresh. [Troubleshooting](/docs/reference/troubleshooting) has the exact commands, including the `content-type` header you must send.
+
+Then check that policies are enforced, not only synced:
+
+```bash
+kubectl get validatingpolicies,mutatingpolicies,imagevalidatingpolicies,generatingpolicies \
+  -o custom-columns=KIND:.kind,NAME:.metadata.name,READY:.status.conditionStatus.ready
+kubectl get clusterpolicies.kyverno.io,policies.kyverno.io -A     # expect: none
+```
+
+**Check:** every policy shows `READY` `true`, and no legacy objects are listed.
 
 ## Step 6 — Promote to production
 
@@ -302,6 +342,7 @@ adhar cluster upgrade prod --version 1.37.2 -p digitalocean -f config.yaml
 - The cluster name is the **environment name** from your `config.yaml`, not `clusterConfig.name`.
 - On managed clusters (`clusterMode: managed`), use the provider's own upgrade process instead.
 - Nodes added later by `adhar cluster scale` or the autoscaler join on the minor version the running control plane reports. So adding nodes during the window cannot leave the cluster mixed.
+- `adhar cluster scale` builds the provider from the cluster's environment in `config.yaml` (its region and cluster settings), as `adhar up` did. So `--node-group batch` on a batch pool with no nodes left adds nodes of the environment's `batchPool.machineType`. Pass `--env` when the cluster name matches more than one environment.
 - For many workload clusters at once, use `adhar fleet upgrade` in canary waves. See [Run a Multi-Cluster Fleet](/docs/guides/run-a-fleet).
 
 ## Roll back
@@ -320,7 +361,12 @@ adhar upgrade --diff-only                  # the reverse diff: review it like a 
 adhar upgrade
 ```
 
-> **Warning:** How each foundation component behaves when moved back a version, especially across CRD changes, is not documented. Rehearse a platform rollback on staging, and keep the pre-upgrade backup from Step 1 until production has run well for a while.
+Two things need care on the way back:
+
+- **One-way migrations.** A component that migrated its database on the way up (the release notes say which) does not run on the old schema. Restore its database backup from Step 1 first, then push the previous stack.
+- **Kyverno policy kinds.** If the release moved policies to a new kind, a newer Kyverno engine refuses to create the older kind. Sync the `kyverno` Application back first, then the policy Applications.
+
+> **Warning:** How each foundation component behaves when moved back a version, especially across CRD changes, is not documented. Rehearse a platform rollback on staging, and keep the pre-upgrade backups from Step 1 until production has run well for a while.
 
 ## Troubleshooting
 
@@ -334,6 +380,9 @@ adhar upgrade
 | One Application keeps applying old manifests | A sync stuck on the previous revision | Stop the sync through the Argo CD API, then hard-refresh |
 | The diff shows `D` lines you did not expect | Changes exist in Gitea but not in your stack | Copy them into the stack before pushing |
 | The controller is still on the old image | By design: the running image is kept | `kubectl set image` as in Step 4 |
+| The `kyverno` Application keeps retrying a PreSync hook | Legacy `kyverno.io` policy objects remain, so the engine upgrade waits | List them (Step 1); rewrite them as CEL policies or delete them |
+| A policy Application stays `Degraded` | Argo CD checks policy health, and Kyverno could not make a policy Ready | `kubectl get validatingpolicies,mutatingpolicies,generatingpolicies`; read the policy's status |
+| A hand-made `ClusterPolicy` stopped enforcing | The engine acts only on CEL policy kinds | Rewrite it as a `ValidatingPolicy` (or the matching CEL kind) |
 | A re-rendered package crash-loops on an unknown kind | CRDs dropped from the render | Keep `--include-crds` in `generate-manifests.sh` |
 | `adhar cluster upgrade` reports cluster not found | Used `clusterConfig.name` instead of the environment name, or left out `-f` | Pass the environment name and `-f config.yaml` |
 

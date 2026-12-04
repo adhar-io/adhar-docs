@@ -20,7 +20,7 @@ The `adhar` command creates the platform, keeps it up to date, and lets you look
 | **Stack** | Built into the binary, in every directory. Override with `-p` (`up`), `--stack-dir` (`stack`, `upgrade`) or `ADHAR_STACK_DIR` |
 | **Cluster** | `--kubeconfig`, else `$KUBECONFIG`, else `~/.kube/config` |
 | **Machine-readable output** | `-o json` / `-o yaml` on commands that show state |
-| **Exit code** | `0` on success, `1` on failure (the error is printed once, to stderr) |
+| **Exit code** | `0` on success, `1` on failure (the error is printed once, to stderr). A few commands that wait for a run return more codes. See [Scripting and exit codes](#scripting-and-exit-codes) |
 
 ## Command map
 
@@ -48,12 +48,17 @@ Many `create` commands just write a Kubernetes resource for you. If you want the
 | `config set` | One `globalSettings` value in `config.yaml` | Edit `config.yaml` directly. See [Configuration](/docs/getting-started/configuration) |
 | `application deploy --repo` | An `Application` resource | An `Application` file. See [Deploy a Database-Backed Service](/docs/guides/deploy-a-database-backed-service#3-deploy-your-repository) |
 | `project create` | A `Project` resource | A `Project` file. See [Onboard a Team](/docs/guides/onboard-a-team#step-4--create-the-teams-project) |
-| `database create`, `cache create` | A `Database` resource (a cache is a `Database` with a Valkey or Redis engine) | A `Database` file. See [Deploy a Database-Backed Service](/docs/guides/deploy-a-database-backed-service#2-request-the-database) |
-| `bucket create` | A `Storage` resource (`type: object`) | A `Bucket` file. See [Control Plane](/docs/core-concepts/control-plane#a-cache-and-a-bucket) |
+| `database create` | A `Database` resource | A `Database` file. See [Deploy a Database-Backed Service](/docs/guides/deploy-a-database-backed-service#2-request-the-database) |
+| `cache create`, `bucket create` | A `Cache` or `Bucket` resource | A `Cache` or `Bucket` file. See [Control Plane](/docs/core-concepts/control-plane#a-cache-and-a-bucket) |
+| `repo create` | A `Repository` resource | A `Repository` file. See [Onboard a Team](/docs/guides/onboard-a-team#step-6--give-the-team-its-tools) |
+| `release create` | A `Release` resource | A `Release` file. See [Promote Across Environments](/docs/guides/promote-across-environments#step-4--promote-to-prod-with-a-release) |
 | `function create` | A `Function` resource | A `Function` file, which also unlocks fields with no flag. See the [Function API reference](/docs/reference/function-api#a-complete-example) |
 | `environment create`, `pipeline create`, `policy apply`, `secrets encrypt`, `secrets rotate` | An `Environment`, `Pipeline`, `CompliancePolicy`, `Secret` or `SecretRotation` resource | See [every self-service API](/docs/core-concepts/control-plane#every-self-service-api-the-platform-ships) |
 
-Batch jobs are always defined in YAML (a `BatchJob` file in the job's repository). `adhar batch` only runs and operates them. See the [BatchJob API reference](/docs/reference/batch-job-api).
+Some things have only a YAML form, and the CLI just runs them:
+
+- **Batch jobs.** A `BatchJob` file lives in the job's repository. `adhar batch` starts and operates its runs. See the [BatchJob API reference](/docs/reference/batch-job-api).
+- **Workflows.** Workflow templates and schedules live in Git. `adhar workflow` starts and operates their runs. See the [Workflow API reference](/docs/reference/workflow-api).
 
 ## How the CLI finds its config and cluster
 
@@ -107,7 +112,7 @@ adhar up [flags]
 | `-d, --dry-run` | `false` | Show what would happen, change nothing |
 | `--recreate` | `false` | **Destructive:** delete the existing cluster first |
 | `--kube-version <v>` | `v1.37.0` | Kubernetes version, on any provider |
-| `--apps-timeout <duration>` | `15m` locally, `45m` on a cloud | How long to wait for the Adhar Console to be Synced, Healthy and serving. `0` exits as soon as the foundation is ready |
+| `--apps-timeout <duration>` | `30m` locally, `45m` on a cloud | How long to wait for the Adhar Console to be Synced, Healthy and serving. `0` exits as soon as the foundation is ready |
 | `--host <name>` | `adhar.localtest.me` | Platform host name (local) |
 | `--port <n>` | `8443` | HTTPS port on your machine (local). HTTP is `n − 363` (8443 → 8080). If the port is busy, the next free one is used |
 | `--extra-ports <map>` | — | Extra ports to open on your machine, for example `22:32222,9090:39090` |
@@ -258,7 +263,7 @@ Creates, resizes, upgrades and inspects provider clusters. Pass `-f/--file` for 
 | `cluster create [name]` | Create a cluster | `-p/--provider` (default `kind`), `-r/--region`, `--version` (default `v1.37.0`), `--worker-replicas` (default: the provider's, 2 on every cloud), `--control-plane-replicas` (default `1`), `--instance-type`, `--control-plane-instance-type`, `-f/--file` |
 | `cluster list` | List clusters | `-f/--file` |
 | `cluster status [name]` | Show a cluster's status | `-f/--file` |
-| `cluster scale [name]` | Set the number of workers | `--workers <n>`, `--node-group` (default `workers`), `-p/--provider`, `-f/--file` |
+| `cluster scale <name>` | Set the number of worker nodes in one node group | `--workers <n>` (required), `--node-group workers\|batch` (default `workers`), `-e/--env`, `-p/--provider` (optional; every configured provider is searched), `-f/--file` |
 | `cluster upgrade [name]` | Upgrade Kubernetes | `--version <v>` (required), `-p/--provider`, `-f/--file` |
 | `cluster kubeconfig [name]` | Fetch the kubeconfig and add it to yours | `--print-only`, `-o/--output <file>`, `--set-current-context` |
 | `cluster oidc [name]` | Make the cluster's API server accept the platform's Keycloak logins | `-p/--provider`, `-f/--file` |
@@ -266,8 +271,11 @@ Creates, resizes, upgrades and inspects provider clusters. Pass `-f/--file` for 
 | `cluster delete [name]` | Delete a cluster | `--force`, `--purge-orphaned-volumes`, `-f/--file` |
 
 ```bash
-adhar cluster scale adhar --workers 5 -p digitalocean -f config.yaml
+adhar cluster scale adhar --workers 5 --env prod -f config.yaml
+adhar cluster scale adhar --node-group batch --workers 2 --env prod -f config.yaml
 ```
+
+`cluster scale` rebuilds the provider the way `adhar up` built it for that environment: its region, cluster settings and batch pool. So when a batch pool has lost every node, `--node-group batch` adds nodes of the pool's own machine type. Pass `--env` whenever several environments share one cluster name (with the default `isolation: namespace`, they all use `adhar`). Without it, the CLI falls back to the provider settings alone.
 
 ### `adhar scale`
 
@@ -313,7 +321,7 @@ Shows platform state. Every subcommand takes `-o table|json|yaml`, `-n <namespac
 | `get status` | `AdharPlatform` conditions and package health | `-w/--watch`, `--events`, `--service-details` |
 | `get applications` (`apps`) | Your own applications and their environments, not the platform's packages | `-l/--selector`, `--endpoints`, `--workloads`, `--resources` |
 | `get all` | An overview of everything | `--detailed`, `--summary` (default) |
-| `get secrets` | Platform logins and passwords | `-p/--provider <name>` (`argocd`, `gitea`, `keycloak`, `harbor`, …), `-a/--all` |
+| `get secrets` | Platform logins and passwords. By default: Argo CD, Gitea, the Keycloak admin and, on a local (Kind) platform only, the Keycloak test users | `-p/--provider <name>` (`argocd`, `gitea`, `keycloak`, `adhar-console`, `openbao`, `vault`, `postgres`, `redis`, `harbor`, `rustfs`), `-a/--all` |
 | `get cluster [name]` | Cluster state | `-d/--detailed` |
 | `get environments` (`envs`) | Environment namespaces | `--quotas`, `--policies`, `--resources` |
 | `get dataplanes` (`dp`) / `get agents` | Registered data planes / AI agent workloads | — |
@@ -322,6 +330,8 @@ Shows platform state. Every subcommand takes `-o table|json|yaml`, `-n <namespac
 adhar get status --watch                   # live conditions while a sync runs
 adhar get secrets -p argocd                # one set of logins
 ```
+
+The test users (`user1@noreply.com`, `user2@noreply.com`) exist only on the local profile. On any other platform `get secrets` leaves them out: sign in as the Keycloak admin and create a real user.
 
 ### `adhar health`, `adhar logs`, `adhar events`, `adhar network`
 
@@ -349,9 +359,11 @@ adhar network connectivity --from frontend --to orders-api -n team-payments
 | Command | Subcommands | Key flags |
 |---|---|---|
 | `metrics` | `list`, `alert`, `dashboard`, `create`, `export` | `-q/--query <promql>` (default `up`), `--prometheus-url`, `--grafana-url` |
-| `traces` | `list`, `search`, `analyze`, `export`, `config` | `-e/--service`, `--tags`, `-i/--trace <id>`, `-l/--limit` (default `20`), `--tempo-url` |
+| `traces` | `list`, `search`, `analyze`, `export`, `config` | `-e/--service`, `--tags`, `-i/--trace <id>`, `-l/--limit` (default `20`), `--tempo-url`, `--tenant` |
 
 The default `--prometheus-url` and `--tempo-url` point at services that do not exist on an Adhar cluster. Port-forward the service and pass its URL. Tempo is on in the production profile only.
+
+Tempo keeps each organisation's traces apart. Each organisation is a **tenant**, and a query must name one. `--tenant` picks it. It defaults to `$ADHAR_TRACES_TENANT`, else `adhar`, the platform's own organisation. Platform staff can read several tenants at once by joining them with `|`. Traces stored before the split are in the tenant `single-tenant`.
 
 ```bash
 kubectl -n adhar-system port-forward svc/prometheus-kube-prometheus-prometheus 9090:9090 &
@@ -359,7 +371,7 @@ adhar metrics list --query 'up{job="checkout"}' --prometheus-url http://localhos
 
 kubectl -n adhar-system port-forward svc/tempo 3200:3200 &
 adhar traces search --service checkout --tags 'http.status_code=500' \
-  --tempo-url http://localhost:3200
+  --tempo-url http://localhost:3200 --tenant acme
 ```
 
 ## Develop: build, ship and self-serve
@@ -427,7 +439,7 @@ adhar dev orders-api --port 8080
 | `project create` | Create a Project and its namespace | `--name`, `--org`, `--team` (all required), `--tier dev\|test\|prod` (default `dev`), `--cpu` (default `4`), `--memory` (default `8Gi`), `--pods` (default `30`), `--no-repo` |
 | `pipeline create` | Create a pipeline | `-n/--name`, `-t/--type build\|deploy\|test\|release\|integration` (both required), `-s/--namespace` (default `default`) |
 | `pipeline run` / `status` / `list` | Run and check pipelines | `-n/--name`, `-s/--namespace`, `-i/--timeout` (default `30m`) |
-| `pipeline template list` | List pipeline templates | — |
+| `pipeline template list` | **Deprecated.** Lists Argo WorkflowTemplates. Use [`adhar workflow`](#adhar-workflow) instead; this alias will be removed | — |
 
 ```bash
 adhar project create --name payments --org acme --team payments --tier dev
@@ -436,33 +448,99 @@ adhar pipeline run --name orders-ci -s payments
 
 **The YAML way:** `project create` writes a `Project` resource. To keep it in Git, write the `Project` file yourself. See [Onboard a Team](/docs/guides/onboard-a-team#step-4--create-the-teams-project).
 
-### `adhar database`, `adhar cache`, `adhar bucket` and `adhar storage`
+### `adhar repo`
 
-Ask for infrastructure yourself. Watch the namespace defaults: `database` uses `default`, `cache` and `bucket` use the platform namespace, and `storage` takes `-s`.
+Gives a team a code repository in one request. A *repository* here is three things together:
+
+- the Gitea repository,
+- the CI webhook that builds every push,
+- the Harbor project the built images go to.
+
+With `--packages` it also gets Nexus package repositories. Aliases: `repos`, `repository`, `repositories`.
 
 | Command | What it does | Key flags |
 |---|---|---|
-| `database create` | Ask for a database | `-n/--name`, `--engine` (`postgresql`, `mysql`, `mariadb`, `mongodb`, `redis`), `--version` (required), `--size`, `--namespace` |
+| `repo create <name>` | Ask for a repository | `--team` (its Gitea team gets access), `--project`, `--description`, `--branch` (default `main`), `--public`, `--no-ci`, `--no-images`, `--image-project` (default: the organisation's), `--packages npm,maven2,pypi,raw,docker,nuget,helm`, `--organisation` (only in `adhar-system`) |
+| `repo list` / `status <name>` | List requests / show one repository's readiness, clone URL and image repository | — |
+| `repo delete <name>` | Delete the request. The Gitea repository, images and packages are **kept** | — |
+
+Flags for every `repo` command: `-n/--namespace` (default `adhar-system`), `-o table|json|yaml`.
+
+```bash
+adhar repo create payments-api -n payments --team payments
+adhar repo status payments-api -n payments
+```
+
+How it behaves:
+
+- **Private by default.** Pass `--public` to let every Gitea user read it.
+- **Your organisation's.** In a team's namespace the repository belongs to that namespace's organisation. It is granted to `--team` and to the organisation's delivery bot, which promotes releases. Naming another organisation is refused.
+- **Never overwrites.** Each piece is created only if it is missing. An existing repository's content is never touched.
+
+You rarely need this for an application: every `Application` asks for its own repository. Use it for a library, a monorepo or code nothing deploys yet.
+
+**The YAML way:** `repo create` writes a `Repository` resource. See [Onboard a Team](/docs/guides/onboard-a-team#step-6--give-the-team-its-tools).
+
+### `adhar release`
+
+Promotes one build of an application into an environment. New builds reach `dev` and `test` on their own; `prod` needs a release. Aliases: `releases`, `rel`.
+
+A release names a **Freight**: the fixed name Kargo gives one set of build outputs. It is a long hash, and never a movable alias. Find it in the Console's Delivery view, or with `kargo get freight --project <project>`.
+
+| Command | What it does | Key flags |
+|---|---|---|
+| `release create <name>` | Promote a Freight into an environment | `-a/--app`, `--freight` (both required), `-e/--env dev\|test\|prod` (default `prod`), `--reason` (for example the change ticket; recorded on the promotion) |
+| `release list` / `status <name>` | List a project's releases / show one release's phase and what it waits on | — |
+
+Flags for every `release` command: `-p/--project` (required unless you pass `-n`), `-n/--namespace` (default: the project's namespace), `-o table|json|yaml`.
+
+```bash
+adhar release create checkout-prod-1 --project payments --app checkout --env prod \
+  --freight <freight-name> --reason "CHANGE-4821"
+adhar release status checkout-prod-1 --project payments
+```
+
+A release is one attempt. To promote again, create a new one; do not edit the old one. In a team's namespace, a release can promote only that organisation's projects.
+
+**The YAML way:** `release create` writes a `Release` resource, which can go through a pull request. See [Promote Across Environments](/docs/guides/promote-across-environments#step-4--promote-to-prod-with-a-release).
+
+### `adhar database`, `adhar cache`, `adhar bucket` and `adhar storage`
+
+Ask for infrastructure yourself. Watch the namespace defaults: `database` uses `default`, `cache` and `bucket` use the platform namespace (`adhar-system`), and `storage` takes `-s`. Pass your team's namespace every time.
+
+| Command | What it does | Key flags |
+|---|---|---|
+| `database create` | Ask for a database | `-n/--name`, `--engine` (`postgresql`, `mysql`, `mariadb`, `mongodb`, `redis`), `--version` (required), `--size`, `--instance-class`, `--namespace` |
 | `database list` / `status [name]` / `health` / `delete [name]` | Look at and delete databases | `-f/--force` on `delete` |
 | `database backup` | Back up (CNPG) | `--method barmanObjectStore\|volumeSnapshot\|plugin` (default `barmanObjectStore`) |
 | `database restore` | Restore into a new database cluster | `-b/--backup`, `--target` (default `<name>-restored`), `--size` (default `1Gi`) |
 | `database migrate` | Run schema migrations | `-a/--action up\|down\|status` (default `status`), `--path` (default `/migrations`), `--image` (default `migrate/migrate:4`), `--secret` |
-| `cache create <name>` | Ask for a cache | `--engine valkey\|redis` (default `valkey`), `--replicas` |
-| `cache list` / `status <name>` / `connection <name>` / `delete <name>` | Look at caches; `connection` shows where the host, port and URI are stored | `-n/--namespace` |
-| `bucket create <name>` | Ask for an S3 bucket | `--size`, `--versioning` |
-| `bucket list` / `status <name>` / `credentials <name>` / `delete <name>` | Look at buckets; `credentials` shows where the endpoint and keys are stored | `-n/--namespace` |
+| `cache create <name>` | Ask for a Valkey cache (Valkey speaks the Redis protocol, so every Redis client works) | `--replicas` (0–5, default `0`: one instance, no failover), `--nodes` (1–6, default `1`; more than one splits the keys across nodes), `--max-memory` per node (default `256Mi`; at the limit the cache removes keys to make room), `--password` |
+| `cache list` / `status <name>` / `connection <name>` / `delete <name>` | Look at caches; `connection` shows where the host, port and URI are stored | — |
+| `bucket create <name>` | Ask for an S3 bucket | `--size` (hard limit in whole GiB or TiB, such as `100Gi`), `--versioning`, `--expire-after <days>`, `--public` (anyone inside the cluster can read it), `--keep-data` (default `true`) |
+| `bucket list` / `status <name>` / `credentials <name>` / `delete <name>` | Look at buckets; `credentials` shows where the endpoint and keys are stored | — |
 | `storage create` / `list` / `snapshot` / `monitor` / `optimize` | Disks (PersistentVolumeClaims) and snapshots | `-n/--name`, `-z/--size`, `-c/--class`, `-s/--namespace` |
+
+`cache` and `bucket` take `-n/--namespace` and `-o table|json|yaml` on every subcommand.
 
 ```bash
 adhar database create --name orders --engine postgresql --version 16 --size 20Gi --namespace payments
-adhar cache create sessions --engine valkey --replicas 2 -n payments
-adhar bucket create uploads --size 100Gi --versioning -n payments
+adhar cache create sessions --replicas 2 --max-memory 512Mi --password -n payments
+adhar bucket create uploads --size 100Gi --expire-after 30 -n payments
 adhar application bind my-app orders -n payments      # give a Deployment the connection Secret
 ```
 
-**The YAML way:** `database create` and `cache create` write a `Database` resource; `bucket create` writes a `Storage` resource. To keep the request in Git, write a `Database` or `Bucket` file instead. See [Deploy a Database-Backed Service](/docs/guides/deploy-a-database-backed-service#2-request-the-database) and [Control Plane](/docs/core-concepts/control-plane#a-cache-and-a-bucket).
+Things to know:
 
-`database` has the alias `db`.
+- **A cache is always Valkey.** `--engine redis` is refused. For a plain Redis server, use `adhar database create --engine redis`.
+- **A team's bucket carries the organisation's name.** In a team's namespace the S3 bucket is called `<organisation>.<name>`, and its keys reach only that organisation's buckets.
+- **Set `--size` and `--expire-after`.** A bucket with neither can fill the whole object store.
+- **Deleting a bucket keeps its data** unless it was created with `--keep-data=false`.
+- **Older requests.** Caches that an older release created as a `Database` show in `adhar database list`. Buckets created as `Storage` show in `adhar storage list`.
+
+**The YAML way:** `database create` writes a `Database` resource, `cache create` a `Cache` and `bucket create` a `Bucket`. To keep the request in Git, write the file instead. See [Deploy a Database-Backed Service](/docs/guides/deploy-a-database-backed-service#2-request-the-database) and [Control Plane](/docs/core-concepts/control-plane#a-cache-and-a-bucket).
+
+`database` has the alias `db`. `cache` has the aliases `valkey` and `redis`; `bucket` has `objectstore`.
 
 ### `adhar function`
 
@@ -506,6 +584,37 @@ adhar batch run importer --env prod -p businessDate=2026-11-03 --wait --follow
 ```
 
 With `--wait`, `batch run` exits with the run's exit code. The [BatchJob API reference](/docs/reference/batch-job-api#command-line) covers each command in detail.
+
+### `adhar workflow`
+
+Runs and operates [workflows](/docs/core-concepts/workflows): a set of steps that run in order, can wait for a person to approve, and can be retried. Templates and schedules are kept in Git. This command starts runs from them, watches them and acts on them. The Console's Workflows area does the same things to the same objects. Aliases: `wf`, `workflows`.
+
+| Command | What it does | Key flags |
+|---|---|---|
+| `workflow list` | List runs | `-A/--all-namespaces`, `--template`, `--phase`, `--mine`, `--archived`, `--since 7d`, `--limit` (default `200`) |
+| `workflow submit` | Start a run from a saved template or schedule | `--from template/NAME\|cluster-template/NAME\|cron/NAME` (required), `-p/--parameter key=value`, `--wait`, `--watch`, `--timeout` |
+| `workflow get <run>` / `watch <run>` / `logs <run>` | Show a run as a tree of steps / follow it to the end / print its step logs | `--node`, `-c/--container main\|wait\|init`, `-f/--follow` on `logs` |
+| `workflow approve <run>` / `reject <run>` | Decide a step that waits for approval | `--node`, `--comment` |
+| `workflow stop` / `terminate --yes` / `suspend` / `resume` / `delete` | Stop a run (its clean-up steps still run) / end it at once / pause / continue / delete it | — |
+| `workflow retry <run>` / `resubmit <run>` | Re-run the failed steps of the same run / start a new run with the same inputs | `--restart-successful`, `--node-field-selector`, `-p`; `--memoized` on `resubmit` |
+| `workflow archive list` / `get` / `retry` / `resubmit` | Finished runs kept in the archive | `--since`, `--template`, `--phase`, `--limit` (default `50`) |
+| `workflow cron list` / `suspend` / `resume` | Schedules (CronWorkflows) | `-A` on `list` |
+| `workflow wait` | Wait until a Deployment, StatefulSet, Argo Rollout or Job is healthy. Workflow steps use it | `--kind`, `--name` (both required), `--timeout` (default `10m`) |
+| `workflow lint -f <file>` | Check a `DurableWorkflow` file the way the engine will when it starts. Needs no cluster | `-f/--file` (required) |
+
+Flags for every `workflow` command:
+
+- `-n/--namespace`. Default: the namespace of your kubeconfig context, else `dev`. A run can also be written `NAMESPACE/NAME`.
+- `-o table|json|yaml`.
+- `--token`. Most commands act through your kubeconfig, as you. Retry, memoized resubmit, approve, reject and the archive go through the Argo Workflows server instead, which needs a login token. A kubeconfig that signs in with a client certificate has none, so pass `--token "$(adhar auth token)"`.
+
+```bash
+adhar workflow submit --from template/nightly-report -p env=test --watch
+adhar workflow approve release-x7k2p --node approve --comment "LGTM"
+adhar workflow retry nightly-report-x7k2p      # failed steps only
+```
+
+The Argo Workflows package is on in the production profile and off locally. Every verb, with exit codes and durable-workflow details, is in the [Workflow API reference](/docs/reference/workflow-api#command-line).
 
 ### `adhar environment` and `adhar gitops`
 
@@ -555,10 +664,10 @@ adhar ai diagnose keycloak
 | `auth login [username]` / `logout` / `whoami` | Sign in to Keycloak; show who you are and your groups | `--insecure` (local self-signed certificate only), `--password`, `--issuer`, `--client-id` (default `adhar-cli`) |
 | `auth token` | Print the login token on stdout, nothing else | `--show` (masked summary); subcommands `create`, `decode`, `get`, `list`, `renew`, `revoke` |
 | `auth user` / `group` / `role` / `session` / `provider` / `mfa` | Manage Keycloak | `--admin-url`, `--admin-token`, `--realm` (default `adhar`) |
-| `policy list` / `status` | List policies; pass, fail and warn counts per PolicyReport | `-o`, `-d/--detailed` on `list` |
+| `policy list` / `status` | List Kyverno policies; pass, fail and warn counts per PolicyReport | `-t/--type validating\|imagevalidating\|mutating\|generating\|deleting`, `-d/--detailed`, `-o` on `list` |
 | `policy validate [file]` | Check a policy file | `--client` (only parse it; no test against the cluster) |
-| `policy apply [file]` | Apply a policy through the control plane (it writes a `CompliancePolicy` resource) | `--mode audit\|enforce` (default `audit`), `--name`, `--dry-run` |
-| `policy export` / `delete <name>` | Export ClusterPolicies to YAML / delete one | `-a/--all`, `-d/--dir` (default `./policies`), `--stdout`; `--xr` on `delete` |
+| `policy apply [file]` | Apply a policy. With `--name`, it writes a `CompliancePolicy` resource that the control plane turns into Kyverno policies. With a file, it applies that Kyverno policy directly | `--name`, `--mode audit\|enforce` (default `audit`), `-n/--namespace`, `--dry-run` |
+| `policy export` / `delete <name>` | Export cluster-wide Kyverno policies to YAML / delete one | `-a/--all`, `-d/--dir` (default `./policies`), `--stdout`; `--kind`, `--xr` on `delete` |
 | `compliance` (aliases `posture`, `audit`) | How well you meet each control, from the policy reports | `--failures-only`, `--max-evidence` (default `5`) |
 | `compliance export` | Save that as an evidence file for auditors | `-o/--output` (default `compliance-report.md`), `--format markdown\|json` |
 | `security scan` / `vulnerabilities` / `policies` / `incidents` | Image scan results, single vulnerabilities, Kyverno policies, open incidents | `-s/--severity low\|medium\|high\|critical`, `-n/--namespace`, `--limit` (default `100`) on `vulnerabilities` |
@@ -577,6 +686,8 @@ adhar security vulnerabilities --severity high --limit 20
 adhar secrets get -n myapp-config -s payments
 adhar fleet upgrade --to-version v1.37.2 --canary 1 --dry-run
 ```
+
+> **Important:** Kyverno only enforces policies written in its newer CEL form (`policies.kyverno.io/v1`: `ValidatingPolicy`, `MutatingPolicy`, `GeneratingPolicy`, `ImageValidatingPolicy`, `DeletingPolicy`). An old `kyverno.io` `ClusterPolicy` or `Policy` is still accepted, but it enforces **nothing**. `policy apply` warns when you give it one, and `policy export` leaves them out. Rewrite them in the new form.
 
 ## Utilities
 
@@ -638,6 +749,15 @@ adhar logs --component keycloak --lines 200
 
 With machine-readable output (`-o json`, `-o yaml` and `adhar auth token`), only the data goes to stdout, with no banner. Messages go to stderr. So these are safe to pipe into other tools. Errors are printed once, to stderr, and the exit code is `1`.
 
+Commands that wait for something to finish return its outcome:
+
+| Command | Exit codes |
+|---|---|
+| `batch run --wait` | The run's own exit code |
+| `workflow watch`, `workflow submit --wait` | `0` succeeded, `1` failed, `2` error, `4` stopped or terminated, `3` a server action had no usable token |
+| `workflow wait` | `0` healthy, `1` can no longer become healthy, `2` still progressing when `--timeout` passed |
+| `workflow lint` | `1` when the file is refused |
+
 ```bash
 adhar get status -o json | jq -r '.OverallStatus'
 TOKEN=$(adhar auth token) && curl -H "Authorization: Bearer $TOKEN" https://<host>/<path>
@@ -654,10 +774,13 @@ adhar get status >/dev/null 2>&1 || echo "platform unhealthy"
 | `adhar get apps` is empty on a new platform | It lists *your* applications, not platform packages | `adhar stack list` for packages |
 | `adhar cluster list/status/scale/upgrade` with no `--file` | The default config has no cloud provider, so it says "No clusters found" | Pass `--file config.yaml` |
 | `adhar upgrade` cannot find the platform on a cloud cluster | `--name` defaults to `adhar`, but the `AdharPlatform` is named after the environment | `adhar upgrade --name <env>` |
-| `-f` means different things | `--file` on `up`, `down`, `cluster`, `config`, `policy` and `application deploy`; `--force` on `application delete`, `database delete`, `environment delete` and `backup delete`; `--follow` on `logs` and `batch logs`; `--output` on `metrics`, `traces`, `gitops`, `secrets`, `scale`, `storage`, `network`, `pipeline`, `routes` and `webhook` | Write out long flags in scripts |
-| `-n` means different things | `--name` on `database`, `secrets`, `storage`, `pipeline`, `routes` and `webhook`; `--namespace` on `application`, `get`, `cache`, `bucket`, `function`, `batch` and `ai`. Where `-n` is the name, the namespace flag is `-s` (or `--namespace` on `database`) | Write out `--namespace` |
+| `-f` means different things | `--file` on `up`, `down`, `cluster`, `config`, `policy`, `application deploy` and `workflow lint`; `--force` on `application delete`, `database delete`, `environment delete` and `backup delete`; `--follow` on `logs`, `batch logs` and `workflow logs`; `--output` on `metrics`, `traces`, `gitops`, `secrets`, `scale`, `storage`, `network`, `pipeline`, `routes` and `webhook` | Write out long flags in scripts |
+| `-n` means different things | `--name` on `database`, `secrets`, `storage`, `pipeline`, `routes` and `webhook`; `--namespace` on `application`, `get`, `cache`, `bucket`, `repo`, `release`, `function`, `batch`, `workflow`, `policy` and `ai`. Where `-n` is the name, the namespace flag is `-s` (or `--namespace` on `database`) | Write out `--namespace` |
+| `-p` means different things | `--provider` on `get secrets` and `cluster`; `--project` on `release`; `--parameter` on `workflow` and `--param` on `batch`; `--package` on `up` | Write out long flags in scripts |
 | `--tier staging` | The `environment config` help lists `staging`, but Project and Environment tiers are `dev`, `test` and `prod` only | Use `dev`, `test` or `prod` |
-| `-p` on `get secrets` | It means `--provider` (a set of logins such as `argocd`), not a package path | `adhar get secrets -p argocd` |
+| `adhar cache create --engine redis` | Refused: a `Cache` is always Valkey | Leave `--engine` off (Valkey speaks the Redis protocol), or `adhar database create --engine redis` |
+| `adhar bucket list` or `adhar cache list` misses an older request | Older releases made buckets as `Storage` and caches as `Database` | `adhar storage list`, `adhar database list` |
+| `adhar traces` returns nothing for your team | It reads the `adhar` tenant unless told otherwise | `--tenant <organisation>` |
 | `adhar metrics` / `adhar traces` return nothing | Their default URLs point at services that do not exist on Adhar | Port-forward and pass `--prometheus-url` / `--tempo-url` |
 | `adhar up --ha` with a cloud config | The cloud path reads `enableHAMode` from the config instead | Set `globalSettings.enableHAMode: true` |
 

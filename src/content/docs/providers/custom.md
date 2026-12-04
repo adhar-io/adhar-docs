@@ -11,7 +11,7 @@ Run Adhar on machines you already have: bare metal, VMs, or another cloud's inst
 
 **Adhar manages the Kubernetes layer on these hosts, never the hosts themselves.** It builds, joins, drains, upgrades and resets nodes. It never creates, resizes or deletes a machine.
 
-> **Status:** `status:in-progress`. The provider is built and shares its kubeadm steps with the cloud providers, but has not yet been run end to end on your own hosts. Treat a first deployment as a bring-up exercise.
+> **Note:** This provider is `status:in-progress`. It is built and shares its kubeadm steps with the cloud providers, but has not yet run end to end on your own hosts. Treat a first run as a bring-up exercise.
 
 ## At a glance
 
@@ -107,7 +107,7 @@ No autoscaler can rescue a too-small cluster here, so size it up front:
 
 | Role | Shape | Why |
 |---|---|---|
-| Control plane | 2 vCPU / 16 GiB minimum, dedicated; 4 vCPU is better | It runs no apps (`NoSchedule`), but etcd and the API server need the memory |
+| Control plane | 4 vCPU / 32 GiB, dedicated | It runs no apps (`NoSchedule`), but the API server's memory grows with every resource the platform stores. On the clouds, Adhar warns below 4 vCPU or 32 GiB |
 | Workers | 4 vCPU / 32 GiB each, at least two | With one worker, drains and evictions have nowhere to go. A smaller package set is comfortable on three or four workers; the full catalogue needs about six 8-vCPU workers |
 | Disk | 256 GiB per node | The image cache alone is about 35 GiB, and every volume is a folder on the same disk. Too small, and the kubelet adds a `disk-pressure:NoSchedule` taint |
 
@@ -281,11 +281,13 @@ adhar get apps                                           # application sync/heal
 
 ## Sign in
 
-Open `https://console.<defaultHost>`. Your username is your email. Get the platform passwords:
+Get the platform passwords:
 
 ```bash
 adhar get secrets
 ```
+
+Your own hosts get **no test users**. Sign in to `https://keycloak.<defaultHost>/admin/` as `adhar-admin`, create your own user in the `adhar` realm and add it to the `platform-admin` group (see [DigitalOcean](/docs/providers/digitalocean#sign-in)). Then open `https://console.<defaultHost>`. Your username is your email.
 
 Without a `dnsProvider` or your own certificate, the platform uses a self-signed certificate and browsers warn. Login, groups and roles are the same on every provider; see [Accessing the Platform](/docs/operations/accessing-the-platform).
 
@@ -300,7 +302,7 @@ adhar cluster list --file config.yaml     # the cluster is `adhar` unless you pa
 Scaling does not create machines. It moves the cluster's edge within `workerIPs`:
 
 ```bash
-adhar cluster scale adhar --workers 3 --node-group workers -p custom -f config.yaml
+adhar cluster scale adhar --workers 3 --env dev -f config.yaml
 ```
 
 - **Up:** joins the first N hosts that are not yet in the cluster (node prep plus `kubeadm join`).

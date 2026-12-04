@@ -230,20 +230,16 @@ Behind the scenes, the Release runs a one-off Job as the ServiceAccount `adhar-r
 
    Use the Freight **name** (the 40-character hash), not its alias. An alias looks like a name but finds nothing.
 
-2. Write the Release:
+2. Write the Release. Put it in the project's own namespace, `payments`:
 
    ```yaml
    # release-checkout-prod.yaml
    apiVersion: platform.adhar.io/v1alpha1
    kind: Release
    metadata:
-     name: checkout-prod-2026-10-15   # a new Release for every promotion; they cannot be changed later
-     namespace: adhar-system           # next to the Project and Application
+     name: checkout-prod-1             # a new Release for every promotion; they cannot be changed later
+     namespace: payments               # the project's namespace
    spec:
-     crossplane:
-       compositionSelector:
-         matchLabels:
-           provider: kargo
      parameters:
        project: payments               # the Kargo project the Stage lives in
        application: checkout           # whose Warehouse made the Freight
@@ -252,21 +248,31 @@ Behind the scenes, the Release runs a one-off Job as the ServiceAccount `adhar-r
        reason: "CHANGE-1234 — approved by the release owner"   # saved on the Promotion
    ```
 
-3. Commit it to the repository your platform team syncs for these objects, and Argo CD applies it. Or, if your role allows it, apply it yourself:
+   A Release outside `adhar-system` may name only a project of its own namespace's organisation; any other is refused. A Release in `adhar-system` (platform staff only) may name any project.
+
+3. Commit it to the repository your team syncs for these objects, and Argo CD applies it. Or, if your role allows it, apply it yourself:
 
    ```bash
-   kubectl auth can-i create releases.platform.adhar.io -n adhar-system
+   kubectl auth can-i create releases.platform.adhar.io -n payments
    kubectl apply -f release-checkout-prod.yaml
    ```
 
-The shortcut `kargo promote --project payments --stage prod --freight <freight-name>` does the same, but leaves no object to review.
+The shortcut `adhar release create` makes the same object in the project's namespace:
+
+```bash
+adhar release create checkout-prod-1 --project payments --app checkout --env prod \
+  --freight f7c9e2a1b4d8365f0a9c1e7b2d4f6a8c3e5b7d91 --reason "CHANGE-1234"
+```
+
+`kargo promote --project payments --stage prod --freight <freight-name>` also promotes, but leaves no object to review.
 
 **Check:**
 
 ```bash
-kubectl -n adhar-system get releases.platform.adhar.io checkout-prod-2026-10-15 \
+adhar release status checkout-prod-1 --project payments
+kubectl -n payments get releases.platform.adhar.io checkout-prod-1 \
   -o jsonpath='{.status.phase}{"  "}{.status.stage}{"\n"}'
-kubectl -n payments get promotions -l adhar.io/release=checkout-prod-2026-10-15
+kubectl -n payments get promotions -l adhar.io/release=checkout-prod-1
 ```
 
 - The Release goes from `Pending` to `Submitted`, with stage `prod`. `Submitted` means Kargo has the Promotion. It does not yet mean prod runs the new image.
@@ -276,7 +282,7 @@ kubectl -n payments get promotions -l adhar.io/release=checkout-prod-2026-10-15
 If the Release says `Failed`, read the logs of its Job, `release-<release-name>`, in the project namespace:
 
 ```bash
-kubectl -n payments logs job/release-checkout-prod-2026-10-15
+kubectl -n payments logs job/release-checkout-prod-1
 ```
 
 ## Step 5 — Roll back
@@ -295,13 +301,9 @@ To undo a bad release, promote the **older** Freight again. Nothing is rebuilt a
    apiVersion: platform.adhar.io/v1alpha1
    kind: Release
    metadata:
-     name: checkout-prod-2026-10-15-rollback
-     namespace: adhar-system
+     name: checkout-prod-1-rollback
+     namespace: payments
    spec:
-     crossplane:
-       compositionSelector:
-         matchLabels:
-           provider: kargo
      parameters:
        project: payments
        application: checkout
@@ -310,7 +312,7 @@ To undo a bad release, promote the **older** Freight again. Nothing is rebuilt a
        reason: "INC-88 — roll back checkout to the previous release"
    ```
 
-3. Commit or apply it, as in Step 4.
+3. Commit or apply it, as in Step 4. `adhar release list --project payments` shows every Release in the project's namespace, with its environment, Freight and age, which helps you find the one to go back to.
 
 **Check:** as in Step 4. The Release reaches `Submitted`, its Promotion reaches `Succeeded`, and the prod Rollout runs the previous digest.
 
@@ -334,11 +336,12 @@ The Kargo UI shows a second project, `adhar-environments`. The `kargo` package c
 | Freight in dev never reaches test | dev's Rollout is not Healthy, so dev has not passed it on | `kubectl -n payments-dev get rollout checkout`; fix dev first |
 | prod never moves by itself | On purpose: `autoPromote` is false for prod | Create a Release |
 | Release `Failed` | The Job could not create the Promotion: an alias was used, or prod cannot take that Freight yet | `kubectl -n payments logs job/release-<name>`; use the 40-character Freight name that test has passed |
+| Release `SYNCED=False`, message ends `a release promotes only its own organisation's projects` | The Release's namespace belongs to a different organisation from the project | Create it in the project's own namespace |
+| Promotion commit fails to push, and `kargo-git` is not Ready | The organisation's store `tenant-<organisation>` does not serve this namespace, or the organisation's credentials are not ready | `kubectl -n payments get externalsecret kargo-git`; check the Organisation's `CredentialsReady` condition |
 | Release `Submitted` but prod has not changed | The Promotion is still running, or failed inside Kargo | `kubectl -n payments get promotions -l adhar.io/release=<name>`; open the Stage in the Kargo UI |
 | Argo CD refuses the sync: destination not permitted | The overlay's namespace is not one of the Project's environments, or the repository is outside the organisation | Do not edit `namespace:` by hand; add other repositories with `allowedSourceRepos` |
 | A config patch on `main` has not reached prod | Argo CD syncs `stage/prod`, and only a promotion into prod rewrites it | Create a new Release; it may name the Freight prod already runs |
 | `argocd-update` fails with "not authorized" | The Argo CD Application lost its `kargo.akuity.io/authorized-stage` annotation, usually after a hand edit | Let the `Application` recreate it; do not edit the Argo CD Application directly |
-| Promotion commit fails to push | Kargo's Git login cannot reach the repository | The Project's `kargo-git` ExternalSecret must be Ready: `kubectl -n payments get externalsecret kargo-git` |
 
 ## Next steps
 

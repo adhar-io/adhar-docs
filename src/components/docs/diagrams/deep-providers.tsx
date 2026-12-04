@@ -613,12 +613,12 @@ const GcpSequence = () => (
 const CliMap = () => (
   <Stack
     width={900}
-    label="The adhar command map, grouped as adhar --help groups it. Develop: ai, application, batch, bucket, cache, database, environment, function, gitops, pipeline, project, routes, storage. Observe: events, get, health, logs, metrics, network, traces. Operate: backup, cluster, restore, scale, upgrade. Administer: auth, compliance, config, controller, cost, down, fleet, policy, secrets, security, stack, up, webhook. Utilities: completion, dev, help, push, version."
+    label="The adhar command map, grouped as adhar --help groups it. Develop: ai, application, batch, bucket, cache, database, environment, function, gitops, pipeline, project, release, repo, routes, storage, workflow. Observe: events, get, health, logs, metrics, network, traces. Operate: backup, cluster, restore, scale, upgrade. Administer: auth, compliance, config, controller, cost, down, fleet, policy, secrets, security, stack, up, webhook. Utilities: completion, dev, help, push, version."
     caption="adhar <command> --help is authoritative for flags. The binary also answers to a and ad."
     layers={[
       {
         name: "Develop — build, ship, self-serve",
-        items: "ai · application · batch · bucket · cache · database · environment · function · gitops · pipeline · project · routes · storage",
+        items: "ai · application · batch · bucket · cache · database · environment · function · gitops · pipeline · project · release · repo · routes · storage · workflow",
         tone: "primary",
       },
       { name: "Observe — health, logs, metrics, traces", items: "events · get · health · logs · metrics · network · traces" },

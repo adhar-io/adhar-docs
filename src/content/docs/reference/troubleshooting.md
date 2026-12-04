@@ -55,7 +55,8 @@ kubectl get adharplatform -n adhar-system -o yaml
 | The autoscaler does nothing | [The autoscaler is not scaling](#the-autoscaler-is-not-scaling) |
 | Every SSO login returns 503 | [Storage saturation](#storage-saturation) |
 | `ExternalSecret` in `SecretSyncedError` | [Secrets and OpenBao](#secrets-and-openbao) |
-| A deploy is rejected by an admission webhook | [Policy denials](#policy-denials) |
+| A deploy or an `HTTPRoute` is rejected by an admission webhook | [Policy denials](#policy-denials) |
+| A test user cannot sign in, a `Project` is refused for quota, `adhar traces` is empty | [Common mistakes](#common-mistakes) |
 
 ## How the platform comes up
 
@@ -70,7 +71,7 @@ Setup has two phases. If an early step fails, every later step waits, so the ord
 do-bootstrap-failures
 ```
 
-Locally, the controller runs inside the `adhar up` process. It exits when phase 2 is done, the Gateway is available and the GitOps sync has settled, or when `--apps-timeout` (default 15m) runs out. **After that, nothing retries by itself.** Running `adhar up` again without `--recreate` is safe: each step records when it is done, and finished steps are skipped.
+Locally, the controller runs inside the `adhar up` process. It exits when phase 2 is done, the Gateway is available and the GitOps sync has settled, or when `--apps-timeout` (default 30m locally) runs out. **After that, nothing retries by itself.** Running `adhar up` again without `--recreate` is safe: each step records when it is done, and finished steps are skipped.
 
 ```bash
 adhar up               # safe: picks up where it stopped
@@ -210,8 +211,10 @@ kubectl get volumeattachments
 **Add workers:**
 
 ```bash
-adhar cluster scale <cluster> --workers 10 -p digitalocean -f config.yaml
+adhar cluster scale <cluster> --workers 10 --env <environment> -f config.yaml
 ```
+
+Pass `--env`: with the default `isolation: namespace`, every environment uses the cluster name `adhar`, so the name alone cannot tell the CLI which environment's settings to use.
 
 `spec.storageClassName` cannot be changed. To move a PVC that has the wrong class, you must delete it.
 
@@ -287,20 +290,27 @@ The unseal key and root token are in `Secret/openbao-keys`. In production, prefe
 
 *Mostly production profile.* Locally, only `verify-supply-chain-images` (unsigned Harbor `library/*` images) blocks anything; the audit and enforce policy packs are off.
 
+Kyverno policies are written in its CEL form (`policies.kyverno.io/v1`): `ValidatingPolicy`, `ImageValidatingPolicy`, `MutatingPolicy` and so on. A policy *blocks* when its `validationActions` is `[Deny]`, and only *reports* when it is `[Audit]`.
+
 | Symptom | Cause | Fix |
 |---|---|---|
-| A deploy is rejected by an admission webhook, or an app is `Degraded` with a Kyverno message | A `ClusterPolicy` with `failureAction: Enforce` matched the resource. The usual reasons are an unsigned image, a `:latest` tag, or a registry not on the allowed list | Fix the resource |
-| You added a `PolicyException` and the deploy is still rejected | Kyverno `PolicyException`s are turned off in the shipped install (`--enablePolicyException=false`) | Fix the resource, or change the policy in the stack |
-| A policy reports failures but blocks nothing | It is an Audit policy. Everything in `adhar-kyverno-policies` is Audit: it reports but never blocks | This is expected. Fix the finding in the resource |
+| A deploy is rejected by an admission webhook, or an app is `Degraded` with a Kyverno message | A policy with `validationActions: [Deny]` matched the resource. The usual reasons are an unsigned image, a `:latest` tag, or a registry not on the allowed list | Fix the resource |
+| A team's `HTTPRoute` is refused | `adhar-tenant-route-hostnames` blocks routes outside `adhar-system` that claim a hostname that is not the team's. A team may use `<app>.<env>.<domain>`, where `<env>` matches the namespace's `adhar.io/environment` label. Platform names such as `keycloak.<domain>` are refused | Use a hostname in your own environment |
+| You added a `PolicyException` and the deploy is still rejected | Exceptions are honoured only from `adhar-system`, so a team cannot exempt its own workloads | Fix the resource, or ask the platform team to add the exception in the stack |
+| Your own policy is applied but never blocks or reports anything | It is an old `kyverno.io` `ClusterPolicy` or `Policy`. Kyverno still accepts these, but they enforce **nothing** | Rewrite it as a `policies.kyverno.io/v1` policy. `adhar policy apply` warns about old ones |
+| The `kyverno` Application keeps failing to sync after an upgrade | A pre-upgrade check found old `kyverno.io` policies still on the cluster, and holds the engine back until they are gone | Migrate or delete them. Do not set `acknowledgeLegacyPoliciesNotEnforced`: that only accepts the loss of enforcement |
+| A policy reports failures but blocks nothing | It is an Audit policy. Every policy in `adhar-kyverno-policies` is Audit except `adhar-tenant-route-hostnames` | This is expected. Fix the finding in the resource |
 
-The supply-chain pack ships twice, with the same rules: `adhar-supply-chain-policies` (Audit) reports, and `adhar-supply-chain-policies-enforce` (Enforce) blocks. So the audit findings tell you what enforce will reject. The enforce policies skip platform namespaces, by name and by the `adhar.io/plane: control` label. Moving a rule from enforce to audit, or skipping a namespace, is a policy decision: make it in the stack, not with `kubectl`.
+The supply-chain pack ships twice, with the same rules: `adhar-supply-chain-policies` (Audit) reports, and `adhar-supply-chain-policies-enforce` (Deny) blocks. So the audit findings tell you what enforce will reject. The enforce policies skip platform namespaces, by name and by the `adhar.io/plane: control` label. Moving a rule from enforce to audit, or skipping a namespace, is a policy decision: make it in the stack, not with `kubectl`.
 
 **Check:**
 
 ```bash
 adhar policy status                 # pass/fail/warn per PolicyReport
 adhar compliance --failures-only    # the same data, per control
-kubectl get clusterpolicy
+adhar policy list                   # every CEL policy and its action
+kubectl get validatingpolicies,imagevalidatingpolicies
+kubectl get clusterpolicies.kyverno.io,policies.kyverno.io -A   # old policies: should be empty, or the type not found
 ```
 
 ## Common mistakes
@@ -311,6 +321,9 @@ kubectl get clusterpolicy
 | `adhar up --recreate` "fixed" it but the data is gone | `--recreate` deletes the cluster | Run `adhar up` without it first; it continues where it stopped |
 | `adhar up -f config.yaml` changed every environment | No `--env` | Always pass `--env <name>` |
 | `adhar get apps` is empty | It lists your own applications, not platform packages | `adhar stack list --problems` |
+| `Invalid username or password` for `user1@noreply.com` on a cloud | The test users exist only on a local (Kind) platform, so `adhar get secrets` does not list them elsewhere | Get the Keycloak admin login with `adhar get secrets`, then create a real user in the `adhar` realm |
+| A `Project` is refused with `project exceeds the "<org>.<team>" team's tenant quota` | The team's projects together would pass the ceiling in the `adhar-tenant-quotas` ConfigMap. The key is `<organisation>.<team>`, else `default` | Raise that team's entry, or lower the project's quotas. See [Onboard a Team](/docs/guides/onboard-a-team#step-3--set-the-teams-quota-ceiling) |
+| `adhar traces` finds nothing for your service | Traces are kept per organisation (tenant), and the CLI reads `adhar` unless told otherwise | `adhar traces search … --tenant <organisation>` |
 
 ## Debugging toolbox
 

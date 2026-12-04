@@ -19,7 +19,7 @@ On top of that you get span annotations, a code API, two kinds of sampling, trac
 | Turn on/off | `adhar.tracing.enabled` (default `true`). `adhar.kit.modules.tracing` (default `true`) controls `adhar.getTracing()`; when `false`, that call throws `IllegalStateException` |
 | Facade | `adhar.getTracing()` → `TracingFacade`. On Spring Boot the starter backs it with `SpringTracingAdapter` when a Micrometer `Tracer` bean exists; otherwise it records nothing but still runs your code. Beans you can inject: `AdharTracing`, `Tracer`, `OpenTelemetry`, `TraceContextTaskDecorator` |
 | Dependencies | Required: OpenTelemetry API/SDK + OTLP exporter, Micrometer Tracing + OTel bridge, `spring-boot-micrometer-tracing`, `datasource-micrometer` (JDBC spans). Optional: `spring-boot-starter-aspectj` (annotations), `opentelemetry-exporter-zipkin` (Zipkin), Micrometer `MeterRegistry` (span metrics), servlet stack (web filters) |
-| Frameworks | Spring Boot. `TracingService` adapters for Quarkus (CDI bean), Micronaut (bean), Helidon and Vert.x (create with an OpenTelemetry `Tracer`) |
+| Frameworks | Spring Boot. `TracingService` adapters for Quarkus (4.0+, CDI bean), Micronaut (bean), Helidon and Vert.x (create with an OpenTelemetry `Tracer`) |
 
 ## Use it
 
@@ -209,7 +209,7 @@ All keys are under `adhar.tracing`.
 | `open-telemetry.timeout` | ISO-8601 duration | `PT30S` | Export timeout |
 | `open-telemetry.headers` | map | empty | Headers sent with each export |
 | `open-telemetry.compression` | string | `gzip` | `gzip` or `none` |
-| `zipkin.enabled` | boolean | `false` | Zipkin exporter; add `io.opentelemetry:opentelemetry-exporter-zipkin` |
+| `zipkin.enabled` | boolean | `false` | Zipkin exporter; add `io.opentelemetry:opentelemetry-exporter-zipkin` at `1.64.0`, its final release (see [Limits](#limits)) |
 | `zipkin.base-url` / `zipkin.api-path` | string | `http://localhost:9411` / `/api/v2/spans` | Zipkin address |
 | `zipkin.read-timeout` | ISO-8601 duration | `PT10S` | Zipkin read timeout |
 | `jaeger.enabled` | boolean | `false` | Extra OTLP gRPC exporter aimed at Jaeger |
@@ -252,6 +252,7 @@ All keys are under `adhar.tracing`.
 - **Tail sampling is per process.** A span whose parent is in another service counts as a root, so each service decides on its own part of the trace. Backends can then get partial traces. To decide on whole traces, sample in an OpenTelemetry Collector and keep `sampling.mode=ratio`.
 - **Baggage handles are shared.** `setBaggage` keeps its handle in a map on the singleton, keyed by name, not per thread. Set a small fixed set of keys once per request, and call `clearBaggage()` when tests finish.
 - **Web filters are servlet-only.** A WebFlux-only app gets neither the MDC filter nor the backup server-span filter.
+- **The Zipkin exporter is frozen.** OpenTelemetry stopped publishing `opentelemetry-exporter-zipkin` after `1.64.0`, and Spring Boot 4.2 dropped its own OpenTelemetry Zipkin export. The kit pins that last release and tests it against the current SDK, but it gets no more fixes. Prefer OTLP: Zipkin servers can take it through `zipkin-module-otel`.
 - **The Jaeger exporter always speaks OTLP gRPC**, even with `jaeger.use-grpc=false`. Jaeger accepts OTLP directly, so the simpler choice is the default OTLP exporter pointed at Jaeger's OTLP port.
 - **Facade on other runtimes.** `TracingFacade.getInstance()` cannot build the Quarkus, Micronaut, Helidon or Vert.x adapter by itself. Create the adapter with a `Tracer`, pass it to `new TracingFacade(adapter)`, then call `adhar.setTracing(...)`.
 

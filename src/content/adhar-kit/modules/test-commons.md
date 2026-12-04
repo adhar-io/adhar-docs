@@ -9,6 +9,8 @@ path: "/adhar-kit/modules/test-commons"
 
 `adhar-kit-test-commons` makes integration tests easy to write. Put `@AdharIntegrationTest` on a test class, name the services it needs (PostgreSQL, MongoDB, Redis, Kafka, LocalStack, Toxiproxy, Dapr), and the library starts them in Docker and points Spring at them. It also has base classes, WireMock and network-fault helpers, contract checks, and `@AdharBatchTest` for Spring Batch jobs.
 
+Use it when your tests need a real database or broker, not a mock, and you do not want to write the container setup in every project.
+
 ## At a glance
 
 | | |
@@ -81,7 +83,7 @@ class OrderServiceIT {
 }
 ```
 
-**Check:** the test log shows each container starting once. A second test class with the same containers reuses them.
+> **Check:** the test log shows each container starting once. A second test class with the same containers reuses them.
 
 Besides `@ContainerProperty` fields and parameters, the extension can inject a `ContainerConnectionInfo` (`get(key)`, `asMap()`) or the `TestContainerRegistry`.
 
@@ -127,12 +129,29 @@ NetworkToxics.bringUp(proxy);
 | Helper | Use |
 |---|---|
 | `WireMockTestServer.start()` | A WireMock server (a fake HTTP service); `baseUrl()`, `port()`, `rawServer()` |
-| `MockRestServer.create(restTemplate)` | Expected calls on a `RestTemplate` |
+| `MockRestServer.create(restClientBuilder)` | Expected calls on a `RestClient`, with no server ([below](#fake-a-restclient)) |
 | `ContractLoader`, `JsonContractMatcher`, `ContractTestBase` | Load JSON contracts and check responses against them |
 | `DatabaseSeeder.forDataSource(ds)` | `execute`, `runScript`, `insert` and `insertAll` for test data |
 | `TestDataBuilder<T>` | Fluent test data, plus `randomId()`, `randomEmail()`, `randomName()` |
 | `CustomAssertions` | `assertValidUUID`, `assertValidEmail`, `assertRecentTimestamp`, `assertSameProperties` |
 | `TestContainerFacade.getInstance()` | Start containers from code, such as `startPostgres()` |
+
+### Fake a RestClient
+
+`MockRestServer` wraps Spring's `MockRestServiceServer`. Bind it to the `RestClient.Builder` **before** you build the client. Binding swaps the builder's request factory, so a client built earlier still makes real calls.
+
+```java
+RestClient.Builder builder = RestClient.builder();
+MockRestServer server = MockRestServer.create(builder)
+        .expectGet("http://example.com/users/1")
+        .respondWithJson("http://example.com/users/1", "{\"id\":1}");
+RestClient client = builder.build();
+
+// ... call the code under test with client ...
+server.verify();   // fails if an expected call did not happen
+```
+
+Also available: `expectPost`, `expectPut`, `expectDelete`, `respondWith(url, status)`, `respondWithError(url, status, message)` and `reset()`. `MockRestServer.create(RestTemplate)` still works but is deprecated for removal, because Spring Framework 7.1 deprecates `RestTemplate`.
 
 ### Test a batch job
 

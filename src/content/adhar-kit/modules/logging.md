@@ -18,8 +18,8 @@ Use it when you need to follow one request across several services, and when a c
 | Artifact | `com.adhar.kit:adhar-kit-logging` (Java package `com.adhar.adharkit.logging`) |
 | Turn on/off | `adhar.logging.enabled` (default `true`) turns the module off. `adhar.kit.modules.logging` (default `true`) controls `adhar.getLogging()`; when `false`, that call throws `IllegalStateException` |
 | Facade | `adhar.getLogging()` returns a `LoggingFacade` named after `AdharFacade`. For your own logger name use `LoggingFacade.getLogger(MyClass.class)`. Beans you can inject: `AdharLogger`, `AppLogEventPublisher`, `BusinessEventLogger`, `AuditEventLogger`, `PerformanceLogger`, `BatchJobLogger`, `LogDataMasker` |
-| Dependencies | Required: `adhar-kit-commons`, Logback, `logstash-logback-encoder`, Jackson, Spring AOP, AspectJ, Janino. Optional: Spring Boot, Spring Web MVC, Spring Security (user context), Micrometer Tracing Brave bridge (trace ids) |
-| Frameworks | Spring Boot: everything on this page (`AdharLoggingAutoConfiguration`, bundled `logback-spring.xml`). Quarkus, Micronaut, Helidon and Vert.x: a `LoggingService` adapter for plain logging and MDC only. No aspects, events, filters or masking |
+| Dependencies | Required: `adhar-kit-commons`, Logback, `logstash-logback-encoder`, Jackson, Spring AOP, AspectJ. No Janino. Optional: Spring Boot, Spring Web MVC, Spring Security (user context), Micrometer Tracing Brave bridge (trace ids) |
+| Frameworks | Spring Boot: everything on this page (`AdharLoggingAutoConfiguration`, bundled `logback-spring.xml`). Quarkus (4.0+), Micronaut, Helidon and Vert.x: a `LoggingService` adapter for plain logging and MDC only. No aspects, events, filters or masking |
 
 ## Use it
 
@@ -280,6 +280,17 @@ All keys are under `adhar.logging`. The bundled `logback-spring.xml` reads the `
 ## Limits
 
 - **Your own `logback-spring.xml` replaces the module's.** Normal log lines are then not masked unless you copy the `MaskingJsonEncoder` encoder blocks across.
+- **Logback 1.6 ignores `<if condition="...">`.** It runs neither branch, so a file built that way ends up with no appenders. Use the kit's `PropertyIsTrueCondition` instead (it treats `true` in any case as true). Put the `<condition>` directly **before** its `<if>`, not inside it:
+
+  ```xml
+  <condition class="com.adhar.adharkit.logging.logback.PropertyIsTrueCondition">
+      <key>CONSOLE_ENABLED</key>
+  </condition>
+  <if>
+      <then> ... </then>
+  </if>
+  ```
+
 - **`masking.additional-keys` and the value patterns do not reach normal log lines.** Logback creates its own `MaskingJsonEncoder` with the 11 default keys. To hide more keys there, use an encoder subclass that calls `addMaskedKeys(...)`.
 - **Key masking matches `key=value` and `key: value`, not JSON.** A `"password":"x"` pair inside a `@Loggable` argument written as JSON is not masked. Mark sensitive parameters `@Sensitive`.
 - **`@Loggable(maskFields = ...)` does nothing, and `logResult` output is not masked.** The annotation masks only `@Sensitive` parameters.

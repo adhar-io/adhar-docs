@@ -114,6 +114,7 @@ dp-cluster-modes
 | Cloud integration | one shared step runner, safe to re-run, named failures | which CCM and CSI driver, if any |
 | Storage | `adhar-local` default, `adhar-block` second | the CSI driver and its attach limit |
 | Kubernetes version | `--kube-version` > `clusterConfig.kubeVersion` > v1.37.0; new nodes copy the control plane | managed-mode version names |
+| Machine sizes | `controlPlaneMachineType` and `workerMachineType` size each role; `adhar config validate` warns about a control plane under 4 vCPU / 32 GiB | the default size names |
 | Autoscaling | one controller for every cloud | whether `NodeRemover` exists |
 | Bootstrap and stack | everything | nothing |
 | Teardown | in-cluster resources removed **before** the network | which resources exist |
@@ -251,7 +252,7 @@ Open `https://console.<defaultHost>` (Kind: `https://console.adhar.localtest.me:
 adhar get secrets
 ```
 
-Login, groups and roles are the same on every provider. See [Accessing the Platform](/docs/operations/accessing-the-platform).
+Your username is always your email address. The test users `user1@noreply.com` (platform admin) and `user2@noreply.com` (developer) exist **only on Kind**. On a cloud, sign in to Keycloak's admin console as `adhar-admin` and create your own user first; the [DigitalOcean page](/docs/providers/digitalocean#sign-in) shows the steps, which are the same everywhere. Login, groups and roles are then the same on every provider. See [Accessing the Platform](/docs/operations/accessing-the-platform).
 
 ## Scale, upgrade and tear down
 
@@ -259,13 +260,17 @@ These commands work the same on every provider. Always pass `--file` to `adhar c
 
 ```bash
 adhar get status                              # platform + package health
-adhar cluster list --file config.yaml         # --file is REQUIRED
-adhar cluster scale adhar --workers 8 -p <provider> -f config.yaml
+adhar cluster list --file config.yaml         # without --file, no cloud is asked
+adhar cluster scale adhar --workers 8 --env prod -f config.yaml
 adhar cluster upgrade adhar --version 1.37.2 -p <provider> -f config.yaml
 adhar down -f config.yaml --env dev [--purge-orphaned-volumes]
 ```
 
 On a compute-mode cloud with autoscaling on in `config.yaml`, the worker count moves between `minWorkers` and `maxWorkers` by itself; `cluster scale` sets it by hand.
+
+`cluster scale` and `cluster upgrade` search every provider in the file when you leave out `-p`. For `scale`, `--env` names the environment that built the cluster, so its region and sizes apply as they did at `adhar up`. Pass it when several environments share one cluster, which is the default.
+
+An environment can also have a **batch pool**: a separate group of nodes that only batch jobs use, so a big nightly job never squeezes the platform's own pods. You declare it with `batchPool` (`machineType`, `minNodes`, `maxNodes`) on the environment; with autoscaling on, the autoscaler grows the pool only for batch demand. Scale it by hand with `--node-group batch`. Kind, custom and `provided` clusters cannot have one.
 
 > **Warning:** `adhar down --env dev` removes the cluster, not only the `dev` namespace. With the default `isolation: namespace`, `dev`, `test` and `prod` all live on the one cluster `adhar`, so tearing down any of them deletes all three. If you passed `--name` to `adhar up`, pass the same `--name` to `adhar down`.
 

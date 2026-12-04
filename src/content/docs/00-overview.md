@@ -11,7 +11,7 @@ path: "/docs"
 
 The name comes from the Sanskrit **अधार (Adhāra)**, "foundation".
 
-> **Active development.** Adhar changes quickly. Try it somewhere non-critical first, and check the [Roadmap](/docs/reference/roadmap) for what is planned.
+> **Note:** Adhar is in active development and changes quickly. Try it somewhere non-critical first, and check the [Roadmap](/docs/reference/roadmap) for what is planned.
 
 ## Why teams choose Adhar
 
@@ -51,6 +51,7 @@ Each row is a job most teams pay a separate service for. Adhar ships an open-sou
 | Deployments and promotion | A hosted CD service | **Argo CD**, **Kargo** and **Argo Rollouts** | On by default |
 | Cloud dev environments | GitHub Codespaces | **Coder** | On by default |
 | AI pull-request review | A hosted AI review bot | **PR-Agent** | On by default |
+| Workflows, approvals and runbooks | A hosted workflow engine | **Argo Workflows**; **Temporal** for long-running, durable workflows | Argo Workflows on by default; Temporal opt-in |
 
 ### Plan and design
 
@@ -214,12 +215,14 @@ Everything below is on in the *production profile*, which cloud installs use. Th
 | Capability | What ships | On locally? |
 |---|---|---|
 | **GitOps delivery** | Argo CD and Gitea, with Git as the single source of truth | Yes |
-| **Self-service infrastructure** | Crossplane: ask for databases, caches, buckets and clusters as Kubernetes files | Yes. CloudNativePG, Valkey and RustFS serve local requests |
+| **Self-service infrastructure** | Crossplane: ask for databases, caches, buckets, repositories and clusters as Kubernetes files | Yes. CloudNativePG, Valkey and RustFS serve local requests |
+| **Tenancy** | Organisations, teams and projects. Each organisation gets its own Git organisation, registry project, buckets and secret store, and its own slice of metrics, logs and traces | Yes, without per-team quotas or the per-organisation telemetry split |
 | **Sign-on** | Keycloak (OIDC): one login for every service and for the Kubernetes API | Yes |
 | **Secrets** | External Secrets Operator and OpenBao, a Vault-compatible store. Secret values never go in Git | External Secrets only |
 | **Monitoring** | Prometheus and Grafana (metrics), Loki (logs), Tempo (traces), Mimir (long-term metrics), Hubble (network flows) | Prometheus and Grafana only |
 | **Promotion** | Kargo moves each signed image from `dev` to `test` to `prod`; Argo Rollouts rolls it out | Yes |
 | **Secure supply chain** | Tekton and buildpacks build, Cosign signs, Harbor stores, Kyverno blocks unsigned Harbor `library/*` images | Yes. The wider policy packs are production-only |
+| **Workflows** | Argo Workflows for step-by-step jobs, approvals and game days. Temporal, opt-in, for durable workflows that can wait for days or months. See [Workflows](/docs/core-concepts/workflows) | No |
 | **Developer portal** | Adhar Console (built on Backstage): catalogue, templates, cloud shell, production-readiness scorecards | Yes, without scorecards |
 | **Backup and rotation** | Daily and weekly Velero backups, and rotation of the first-day passwords | No |
 

@@ -19,7 +19,7 @@ path: "/adhar-kit/modules/cache"
 | Facade | `CacheFacade` (one named cache), `CacheManager` (the list of all of them) |
 | Required dependencies | `adhar-kit-commons`, Caffeine, Jackson |
 | Optional dependencies | `aspectjweaver` (annotations), `micrometer-core` (metrics), `spring-boot-starter-data-redis` (Redis), `spring-kafka` (Kafka sync), `adhar-kit-dapr` (Dapr state store) |
-| Frameworks | `CacheFacade` and `CacheManager` work anywhere. Annotations, Redis, Kafka and Dapr wiring are Spring Boot auto-configuration. `CacheService` adapters exist for Quarkus (`QuarkusCacheAdapter`, a CDI bean), Micronaut (`MicronautCacheAdapter`), Helidon and Vert.x (create them yourself) |
+| Frameworks | `CacheFacade` and `CacheManager` work anywhere. Annotations, Redis, Kafka and Dapr wiring are Spring Boot auto-configuration. `CacheService` adapters exist for Quarkus 4 (`QuarkusCacheAdapter`, a CDI bean; see [On Quarkus](#on-quarkus)), Micronaut (`MicronautCacheAdapter`), Helidon and Vert.x (create them yourself) |
 
 ## Quick start
 
@@ -126,6 +126,22 @@ User loaded = users.get("u-456", id -> repo.find(id));    // get, or load once a
 ```
 
 Through the facade, "read the cache, else load and store" is one call: `adhar.cached("users", id, User.class, () -> repo.find(id))`.
+
+### On Quarkus
+
+`QuarkusCacheAdapter` is a `CacheService` over the Quarkus cache extension (`quarkus-cache`). Inject it as a CDI bean. It reads and writes through the backend's own operations, Caffeine or Redis:
+
+- `put` overwrites an existing key.
+- A miss is not stored as `null`.
+- `putIfAbsent` is atomic.
+- `size` works for Caffeine caches.
+- `quarkus-redis-cache` is optional. The adapter only touches Redis types when that extension is present.
+
+A per-entry TTL (`put(cache, key, value, ttl)`) on a Caffeine cache needs one opt-in per cache. Without it, the cache-level expiry applies:
+
+```properties
+quarkus.cache.caffeine."users".per-item-expiration=true
+```
 
 ### Lock and two levels
 

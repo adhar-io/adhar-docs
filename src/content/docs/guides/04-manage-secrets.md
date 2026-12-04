@@ -99,17 +99,16 @@ spec:
           serviceAccountRef: { name: "external-secrets", namespace: "adhar-system" }
 ```
 
-**Two narrow stores bring a few platform credentials into team namespaces.** Some platform features need one specific platform credential inside a team namespace. Each goes through a store with two limits:
+**Each organisation has one store for its own platform credentials.** Some platform features need a credential inside a team namespace: Kargo needs Git and registry logins, and database backups need object-store keys. No shared store hands out platform admin credentials. Instead, each `Organisation` gets its own ClusterSecretStore, `tenant-<organisation>`:
 
-- Its ServiceAccount may `get` only the named Secrets in `adhar-system` (RBAC `resourceNames`).
-- It serves only namespaces labelled `adhar.io/plane` = `workload` or `preview`. The platform sets that label, and team roles cannot change a Namespace's labels.
+| | `tenant-<organisation>` |
+|---|---|
+| Can read | One Secret in `adhar-system`: `tenant-<organisation>-delivery` (RBAC `resourceNames`) |
+| What that Secret holds | The organisation's own logins: a Gitea bot, a pull-only Harbor robot, an object-store user limited to its own buckets and backup folder, and messaging users |
+| Serves | Only namespaces labelled with that organisation (`adhar.io/organisation`) **and** `adhar.io/plane: workload`. The platform sets both labels; team roles cannot change them |
+| Used by | Kargo in a Project namespace (`kargo-git`, `kargo-image`), tenant database backups (`<database>-backup-s3`), Dapr and messaging credentials |
 
-| ClusterSecretStore | Can read (in `adhar-system`) | Used by |
-|---|---|---|
-| `platform-object-storage` | `root-creds` only | Database and pipeline backups to RustFS: the neo4j, MongoDB and OpenSearch compositions and the data-pipeline template |
-| `platform-delivery` | `gitea-ci-creds` and `harbor-push` only | Kargo in a Project namespace (`kargo-git`, `kargo-image`) |
-
-These stores are not for app secrets, and they are not a full wall. See [What is enforced, and what is not](#what-is-enforced-and-what-is-not).
+This store is not for app secrets. It is also not a wall between teams of the same organisation. See [What is enforced, and what is not](#what-is-enforced-and-what-is-not).
 
 **External Secrets does the copying.** It watches `ExternalSecret` objects. On a schedule it reads the named paths through a store and writes an ordinary Kubernetes `Secret`. Pods never talk to OpenBao, and OpenBao never needs to know which pods exist.
 
@@ -426,11 +425,11 @@ Nothing is printed.
 | A team namespace cannot use the platform's stores (`vault`, `platform`, `keycloak`, `argocd`, `gitea`) | Each store's `conditions` lists namespaces by name; External Secrets refuses the ExternalSecret |
 | A namespace reads only `secret/tenants/<its own name>/` | The `tenant-secrets` policy takes the namespace from the checked ServiceAccount token |
 | Developers and viewers in OpenBao cannot read or overwrite the emergency admin credentials | Explicit `deny` on `secret/data\|metadata/adhar/*`, `adhar-ai/*`, `vllm/*` |
-| Only platform-labelled namespaces get the narrow stores | `adhar.io/plane` in `workload`/`preview`, set by the platform and not changeable by team roles |
+| A namespace reads only its own organisation's credentials | `tenant-<organisation>` serves only namespaces labelled with that organisation and `adhar.io/plane: workload`, labels the platform sets and team roles cannot change |
 
 **Risks that remain:**
 
-- **The narrow stores are narrow, not private.** Any `workload` or `preview` namespace, including every pull-request preview, can write its own `ExternalSecret` against `platform-object-storage` or `platform-delivery`. It can then read `root-creds`, `gitea-ci-creds` or `harbor-push`. `root-creds` is the RustFS **root** login. The suggested fix is a separate object-storage user per database.
+- **The organisation store is shared inside the organisation.** Any workload namespace of the organisation can write its own `ExternalSecret` against `tenant-<organisation>` and read every key of `tenant-<organisation>-delivery`: the Gitea bot, the Harbor robot and the object-store user. Those are scoped to the organisation, not to one team.
 - **OpenBao's people groups see a lot.** `platform-developer` and `platform-viewer` read every path under `secret/` except the denied platform paths, including every team's `tenants/…`. `platform-admin` reads everything.
 - **Cluster-wide `edit` is outside this limit.** `platform-developer` has `edit` in every namespace. That role reads Secrets in `adhar-system` and may create External Secrets objects there. The namespace conditions keep teams out; they do not limit cluster-wide roles.
 - **Whoever runs a namespace can read its secrets.** The namespace is the unit of trust. Anyone who can create the `adhar-secrets` ServiceAccount and a `SecretStore` in `payments-dev` can read everything under `secret/tenants/payments-dev/`.
@@ -443,7 +442,7 @@ Nothing is printed.
 |---|---|---|
 | `SecretStore` not Ready; OpenBao says the role does not exist | The platform is older than the `tenant` role, or the setup could not find the kubernetes login method | `adhar upgrade`, or `adhar stack sync openbao`; the setup log then shows `creating kubernetes auth role tenant` |
 | `SecretStore` not Ready; the ServiceAccount is not found or login is denied | No ServiceAccount called exactly `adhar-secrets` in the store's namespace, or `serviceAccountRef` names another one | Create `ServiceAccount/adhar-secrets` in that namespace; the role trusts only that name |
-| ExternalSecret refused: the store does not serve this namespace | It names a platform `ClusterSecretStore` (`vault`, `platform`, …) from a team namespace, or a narrow store from a namespace without the `adhar.io/plane` `workload`/`preview` label | Use your namespace's own `SecretStore` (`kind: SecretStore`) |
+| ExternalSecret refused: the store does not serve this namespace | It names a platform `ClusterSecretStore` (`vault`, `platform`, …) from a team namespace, or another organisation's `tenant-<organisation>` store | Use your namespace's own `SecretStore` (`kind: SecretStore`) |
 | `permission denied` from OpenBao in the ExternalSecret events | The key is outside `tenants/<this namespace>/`: another namespace's path, or a platform path | Write the value under `secret/tenants/<this namespace>/` and point `remoteRef.key` there |
 | `ClusterSecretStore vault` not Ready | OpenBao is off or locked (sealed), or the setup Job has not finished | `adhar stack status openbao`; `kubectl -n adhar-system logs job/openbao-bootstrap` |
 | `ExternalSecret` `SecretSyncedError`; events say the secret does not exist | The path or property is wrong, or nothing has been written yet | `bao kv get` the exact path; keys are relative to `secret/` |

@@ -31,8 +31,8 @@ nka-quickstart-flow
 What each build artifact gives you:
 
 - **`adhar-kit-starter`** pulls in 23 kit modules and holds `AdharFacade` and the framework adapters. `adhar-kit-batch` is optional: add it yourself to use `getBatch()`. Through those modules you also get Spring MVC, Spring Security, Spring Data JPA, Flyway and springdoc.
-- **`adhar-kit-bom`** (a "bill of materials": a list of tested versions) sets the version of every kit module and the Maven plugin. It imports the Spring Boot (`spring-boot-dependencies` 4.1.0) and Spring Cloud (2025.1.2) BOMs. It also pins the third-party versions the kit is built with: Resilience4j, OpenTelemetry, gRPC, CloudEvents, the Dapr SDK, the Fabric8 Kubernetes client, Spring AI, MapStruct, QueryDSL, springdoc, PostHog and WireMock.
-- **`adhar-kit-parent`** inherits `spring-boot-starter-parent` 4.1.0, imports the BOM, and sets Java 25 and UTF-8. It also runs the Maven Enforcer and a JaCoCo coverage check. **The coverage check applies to your service too:** `mvn verify` fails below 80% instruction coverage. The parent also manages `adhar-kit-maven-plugin`: declare the plugin with only its `groupId` and `artifactId` to generate code from an OpenAPI spec.
+- **`adhar-kit-bom`** (a "bill of materials": a list of tested versions) sets the version of every kit module and the Maven plugin. It imports the Spring Boot (`spring-boot-dependencies` 4.2.0) and Spring Cloud (2026.0.0) BOMs. It also pins the third-party versions the kit is built with: Resilience4j, OpenTelemetry, gRPC, CloudEvents, the Dapr SDK, the Fabric8 Kubernetes client, Spring AI, LangChain4j, MapStruct, QueryDSL (OpenFeign's maintained fork, `io.github.openfeign.querydsl`), springdoc, PostHog and WireMock.
+- **`adhar-kit-parent`** inherits `spring-boot-starter-parent` 4.2.0, imports the BOM, and sets Java 25 and UTF-8. It also runs the Maven Enforcer and a JaCoCo coverage check. **The coverage check applies to your service too:** `mvn verify` fails below 80% instruction coverage. The parent also manages `adhar-kit-maven-plugin`: declare the plugin with only its `groupId` and `artifactId` to generate code from an OpenAPI spec.
 
 ## Step 1: Create the pom
 
@@ -301,6 +301,6 @@ curl -s http://localhost:8080/actuator/adhar
 ## Next steps
 
 - [Concepts](/adhar-kit/concepts): the two kinds of switch, lazy facades and which setting wins.
-- [Framework Support](/adhar-kit/frameworks): the same facade on Quarkus, Micronaut, Helidon and Vert.x, and what works there today.
+- [Framework Support](/adhar-kit/frameworks): the same facade on Quarkus, Micronaut, Helidon and Vert.x, and what works there.
 - [Modules Overview](/adhar-kit/modules/overview): what else you can turn on.
 - [Building & Contributing](/adhar-kit/build): build the kit from source.

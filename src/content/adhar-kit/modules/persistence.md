@@ -18,7 +18,7 @@ Use it when a service owns a relational database and you want these as base clas
 | Artifact | `com.adhar.kit:adhar-kit-persistence` |
 | Turn on/off | `adhar.persistence.enabled` (default `true`). `adhar.kit.modules.persistence` (default `true`) controls `adhar.getPersistence()`; when `false`, that call throws `IllegalStateException` |
 | Facade | `adhar.getPersistence()` → `PersistenceFacade` (connected to `SpringPersistenceAdapter` for you). Main beans: `PersistenceService`, `OutboxPublisher`, `RevisionHistoryReader`, `DaprStateRepository` |
-| Dependencies | Required: `adhar-kit-commons`, Spring Data JPA, Flyway, HikariCP, Bean Validation. Optional: `spring-kafka` (Kafka relay), `hibernate-envers`, `micrometer-core`, `spring-security-core` (auditor), `jakarta.servlet-api` (tenant filter), QueryDSL, `adhar-kit-dapr`, PostgreSQL/MySQL drivers |
+| Dependencies | Required: `adhar-kit-commons`, Spring Data JPA, Flyway, HikariCP, Bean Validation. Optional: `spring-kafka` (Kafka relay), `hibernate-envers`, `micrometer-core`, `spring-security-core` (auditor), `jakarta.servlet-api` (tenant filter), QueryDSL (OpenFeign fork, see below), `adhar-kit-dapr`, PostgreSQL/MySQL drivers |
 | Frameworks | Spring Boot. On other runtimes, call `PersistenceFacade.getInstance().setDelegate(...)` with your own `PersistenceService` |
 
 ## Use it
@@ -42,6 +42,8 @@ Use it when a service owns a relational database and you want these as base clas
 ```
 
 Add `spring-kafka` for the Kafka relay, `hibernate-envers` for revision history, and `spring-security-core` if you keep the default auditor (`adhar-kit-starter` brings it through `adhar-kit-security`).
+
+> **Note:** for QueryDSL, the kit BOM manages OpenFeign's maintained fork, `io.github.openfeign.querydsl:querydsl-jpa` and `querydsl-apt`. The original `com.querydsl` 5.1.0 has a high-severity CVE with no fix. The Java packages stay `com.querydsl`, so only your POM changes: switch the groupId, and drop the `jakarta` classifier from `querydsl-jpa` (keep it on `querydsl-apt`).
 
 ### 2. Configure it
 

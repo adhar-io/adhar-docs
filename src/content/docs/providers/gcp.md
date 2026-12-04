@@ -135,7 +135,7 @@ gcloud compute project-info describe --project $PROJECT \
 Size the CPU quotas for the full cluster: control plane + (`maxWorkers` × worker vCPU), on both `CPUS` and `CPUS_ALL_REGIONS`. With the shipped file every node is an `e2-standard-8`, because an environment's `machineType` also sizes the control plane, overriding the provider's `machine_type`. So one control plane plus up to ten workers is 8 + (10 × 8) = **88 vCPU**. To need less:
 
 - lower `autoscaling.maxWorkers` (six workers, 48 vCPU of workers, carry the full production catalogue), or
-- add `- { key: controlPlaneMachineType, value: e2-standard-4 }` to the environment.
+- add `- { key: controlPlaneMachineType, value: e2-highmem-4 }` to the environment. It has 4 vCPU and the 32 GiB a control plane needs; `e2-standard-4` (16 GiB) makes `adhar config validate` warn.
 
 For disks, a few 100 GB `pd-balanced` nodes already go past a default `SSD_TOTAL_GB`, and the create fails partway with `QUOTA_EXCEEDED`. That is why the shipped config uses `pd-standard`. For faster etcd and image pulls, raise `SSD_TOTAL_GB` and switch to `pd-balanced`.
 
@@ -353,7 +353,7 @@ adhar get secrets              # all platform credentials
 adhar get secrets -p argocd    # one package
 ```
 
-Your username is your email address, not a short name. For SSO, kubeconfig access and group-to-role mapping, see [Accessing the Platform](/docs/operations/accessing-the-platform).
+A cloud platform has **no test users** (`user1@noreply.com` exists only on Kind). Sign in to `https://keycloak.<defaultHost>/admin/` as `adhar-admin` (the **Keycloak (admin)** row of `adhar get secrets`), create your own user in the `adhar` realm and add it to the `platform-admin` group. Your username is your email address. The [DigitalOcean page](/docs/providers/digitalocean#sign-in) walks through it. For SSO, kubeconfig access and group-to-role mapping, see [Accessing the Platform](/docs/operations/accessing-the-platform).
 
 ## Scale, upgrade and tear down
 
@@ -368,7 +368,7 @@ adhar cluster list --file config.yaml
 With autoscaling on in `config.yaml`, the worker count moves between `minWorkers` and `maxWorkers` by itself. To set a count by hand:
 
 ```bash
-adhar cluster scale adhar --workers 6 -p gcp -f config.yaml
+adhar cluster scale adhar --workers 6 --env prod -f config.yaml  # --env: the environment that built it
 ```
 
 Raise `autoscaling.maxWorkers`, and the CPU quotas with it, before you turn on more of the catalogue.

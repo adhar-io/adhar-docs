@@ -308,6 +308,162 @@ const EnablePackage = () => (
   />
 );
 
+/* ---------------- batch: the batch node pool ---------------- */
+const BatchNodePool = () => (
+  <Flow
+    label="How batch runs reach a batch node pool. An environment's batchPool block in config.yaml (machineType, minNodes, maxNodes) makes the provider build a node group named batch, starting with minNodes nodes. Every pool node carries the label adhar.io/node-pool=batch and the taint adhar.io/batch=true:NoSchedule, so other pods stay off. While a pool node exists, the Kyverno policy adhar-batch-node-pool gives every batch run pod the toleration and a preferred affinity for the pool, so the run lands on the pool, or on a general node when the pool is full. When the environment's autoscaling is on, the node autoscaler adds pool nodes for waiting prod runs that set scaleUp, up to maxNodes, and removes idle ones down to minNodes."
+    caption="No BatchJob changes. Runs prefer the pool; only waiting prod runs with scaleUp make it grow."
+    nodes={[
+      { title: "batchPool", lines: ["config.yaml, per environment", "machineType, min, max"], tone: "primary" },
+      { title: "node group batch", lines: ["label adhar.io/node-pool=batch", "taint adhar.io/batch=true"] },
+      { title: "adhar-batch-node-pool", lines: ["Kyverno: toleration +", "preferred affinity"] },
+      { title: "run pod", lines: ["on the pool, or a", "general node if full"] },
+      { title: "node autoscaler", lines: ["grows for scaleUp runs", "shrinks to minNodes"], tone: "accent" },
+    ]}
+    edges={[{ label: "builds" }, { label: "seen by" }, { label: "places" }, { label: "waiting runs" }]}
+    gap={40}
+  />
+);
+
+/* ---------------- batch: event history and the run-summary archive ---------------- */
+const BatchHistory = () => (
+  <Flow
+    label="Where a batch job's history comes from. When a run changes state, the batch observer in the platform's controller manager publishes an adhar.batch CloudEvent on the event bus, which keeps events for 90 days. When a run ends, the observer also saves that final event as one JSON file in the adhar-batch-archive bucket on the platform's object store, where nothing expires unless a lifecycle rule is added. adhar batch history and the Console's History view read both and show an event that both hold once."
+    caption="The bus has every event for 90 days. The archive keeps only how each run ended, for as long as you choose."
+    nodes={[
+      { title: "a run ends", lines: ["succeeded, failed,", "skipped or lost"], tone: "primary" },
+      { title: "batch observer", lines: ["controller manager"] },
+      { title: "adhar.batch topic", lines: ["every event", "kept 90 days"] },
+      { title: "adhar-batch-archive", lines: ["final event per run", "kept until you decide"] },
+      { title: "adhar batch history", lines: ["and Console History", "read both"], tone: "accent" },
+    ]}
+    edges={[{ label: "seen by" }, { label: "publishes" }, { label: "also saves" }, { label: "read by" }]}
+    gap={40}
+  />
+);
+
+/* ---------------- batch: local vs production profile ---------------- */
+const BatchProfiles = () => (
+  <Split
+    label="What batch does in each bring-up profile. Local profile on Kind: core/adhar-batch is on, so BatchJobs, run templates, holds, restarts, backfills, calendars and per-job alerts all work; runs use the plain Kubernetes scheduler because Volcano is off; there is no Kafka event bus, no Argo Workflows, no Mimir and no RabbitMQ; the batch observer runs only when the platform was started with adhar up --in-cluster; and every container's CPU request is capped at 20m so the platform fits on one node. Production profile on a cloud or on-prem cluster: Volcano queues and gangs, adhar.batch events, the adhar-batch-steps workflow template, the Mimir-evaluated batch alerts and OTLP metrics are all on, and the observer always runs."
+    caption="The BatchJob is the same file in both. What changes is what runs it and what watches it."
+    width={760}
+    left={{
+      heading: "Local (Kind)",
+      tone: "primary",
+      items: [
+        "BatchJobs, holds, restarts, backfill, calendars",
+        "plain Kubernetes scheduler (Volcano off)",
+        "no event bus, workflows, Mimir or RabbitMQ",
+        "observer only with adhar up --in-cluster",
+        "CPU requests capped at 20m",
+      ],
+    }}
+    right={{
+      heading: "Production (cloud, on-prem)",
+      tone: "accent",
+      items: [
+        "everything on the left, plus:",
+        "Volcano queues and gangs",
+        "adhar.batch events and workflow steps",
+        "Mimir alerts and OTLP metrics",
+        "the batch observer always runs",
+      ],
+    }}
+  />
+);
+
+/* ---------------- workflows: the two engines ---------------- */
+const WfTwoEngines = () => (
+  <Split
+    label="The two workflow engines. Argo Workflows runs short workflows where every step is a pod: automation, BatchJob chains, platform maintenance tasks and game days, drawn and test-run in the Console's designer and operated with adhar workflow; it is on in the production profile. Temporal runs durable workflows that survive restarts and can wait for days or months for an approval, a signal or a timer, and undo finished steps with compensation; you write a DurableWorkflow in Argo's DAG words and the platform's interpreter runs it; it is off by default in both profiles."
+    caption="Same DAG words in both. Pick the engine by how long a run lives and what it waits for."
+    width={760}
+    left={{
+      heading: "Argo Workflows",
+      tone: "primary",
+      items: [
+        "every step is a pod",
+        "minutes to hours",
+        "BatchJob chains, platform tasks, game days",
+        "Console designer and adhar workflow",
+        "on in the production profile",
+      ],
+    }}
+    right={{
+      heading: "Temporal — durable workflows",
+      tone: "accent",
+      items: [
+        "survives restarts; waits days or months",
+        "approvals, signals, timers",
+        "compensation undoes finished steps",
+        "a DurableWorkflow, run by the interpreter",
+        "off by default in both profiles",
+      ],
+    }}
+  />
+);
+
+/* ---------------- workflows: how a durable run happens ---------------- */
+const WfDurablePath = () => (
+  <Flow
+    label="How a durable run happens. You create a DurableRun in your namespace. Kyverno admits it only if spec.actor is exactly you as the API server authenticated you. The namespace's interpreter, which runs in adhar-system, starts the run on Temporal: it reads the DurableWorkflow, checks its hash, validates it and freezes a copy in the run's history in the Temporal namespace ns.adhar. Each container, script or HTTP step then runs as a Kubernetes Job in your namespace. The interpreter writes Accepted and then Done back on the DurableRun."
+    caption="People never call Temporal to change a run. Every action is an object, checked, then carried out."
+    nodes={[
+      { title: "DurableRun", lines: ["you create it", "in your namespace"], tone: "primary" },
+      { title: "Kyverno", lines: ["spec.actor must", "be exactly you"] },
+      { title: "interpreter", lines: ["adhar-system", "one per namespace"] },
+      { title: "Temporal", lines: ["history in <ns>.adhar", "frozen workflow copy"] },
+      { title: "step Jobs", lines: ["in your namespace", "status → Done"], tone: "accent" },
+    ]}
+    edges={[{ label: "create", tone: "primary" }, { label: "admits" }, { label: "starts run" }, { label: "runs steps" }]}
+    gap={44}
+  />
+);
+
+/* ---------------- workflows: inside a durable step pod ---------------- */
+const WfStepPod = () => (
+  <Pipeline
+    label="Inside a durable step. An init container copies the small adhar-step helper from the platform image into a 64 Mi emptyDir. The main container runs your image, with adhar-step wrap running your command, as user 65532 with no API token. When the command ends, the helper writes the last 3 KiB of standard output and the declared output files to the termination message, at most 4 KiB, with values from Secrets hidden. The interpreter reads that message from the Job and records it in the run's history."
+    caption="The termination message is the only part of a step that reaches the run's history."
+    stages={[
+      { name: "init: adhar-wrap", detail: "copies adhar-step", guarantee: "into a 64 Mi\nemptyDir", tone: "primary" },
+      { name: "main: your image", detail: "adhar-step wrap -- cmd", guarantee: "user 65532,\nno API token" },
+      { name: "termination message", detail: "result + outputs", guarantee: "at most 4 KiB,\nsecrets hidden" },
+      { name: "interpreter", detail: "reads the Job", guarantee: "records it in\nthe run's history", tone: "accent" },
+    ]}
+  />
+);
+
+/* ---------------- workflows: two Temporal namespaces per namespace ---------------- */
+const WfTenancy = () => (
+  <Split
+    label="Two Temporal namespaces for each Kubernetes namespace a Project owns. The namespace ns.adhar holds durable workflow runs, and only that namespace's interpreter may write to it. The namespace ns is for your own services that run Temporal workflow code, each connected by a DurableWorker with a credential that may write there and never to ns.adhar. People hold read access only, on their own project's namespaces. The Project composes a TemporalNamespace for each of its namespaces; nobody else may create one."
+    caption="Example: the dev namespace gets dev.adhar and dev. A dot never appears in a Kubernetes namespace name."
+    width={760}
+    left={{
+      heading: "<ns>.adhar — durable workflow runs",
+      tone: "primary",
+      items: [
+        "DurableWorkflow runs",
+        "only the interpreter may write",
+        "people: read only",
+        "kept 72h dev, 7d test, 30d prod",
+      ],
+    }}
+    right={{
+      heading: "<ns> — your own workflow code",
+      tone: "accent",
+      items: [
+        "services with a Temporal SDK",
+        "each connected by a DurableWorker",
+        "its credential: <ns> only",
+        "people: read only",
+      ],
+    }}
+  />
+);
+
 export const core_concepts = {
   "cc-lifecycle-loop": LifecycleLoop,
   "cc-handoff-artifacts": HandoffArtifacts,
@@ -320,4 +476,11 @@ export const core_concepts = {
   "ncc-cp-install-order": CpInstallOrder,
   "ncc-two-paths": TwoPaths,
   "ncc-enable-package": EnablePackage,
+  "ncc-wf-two-engines": WfTwoEngines,
+  "ncc-wf-durable-path": WfDurablePath,
+  "ncc-wf-step-pod": WfStepPod,
+  "ncc-wf-tenancy": WfTenancy,
+  "nsv-batch-node-pool": BatchNodePool,
+  "nsv-batch-history": BatchHistory,
+  "nsv-batch-profiles": BatchProfiles,
 } as Record<string, ComponentType>;

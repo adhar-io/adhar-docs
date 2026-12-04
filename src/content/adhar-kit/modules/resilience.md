@@ -19,7 +19,7 @@ Use it on any call to something you do not control (an HTTP API, a broker, a dat
 | Turn on/off | `adhar.resilience.enabled` (default `true`). `adhar.kit.modules.resilience` (default `true`) controls `adhar.getResilience()`; when `false`, that call throws `IllegalStateException` |
 | Facade | `adhar.getResilience()` → `CircuitBreakerFacade` (circuit breaker only). Beans you can inject: the five Resilience4j registries, `ResilienceAspect`, `FallbackCache`, `ResilienceEventRecorder`, `ResilienceMetricsService` |
 | Dependencies | Required: `resilience4j-all`, `resilience4j-micrometer`, `micrometer-core`, `adhar-kit-commons`. Optional: `spring-boot-starter-aspectj` (needed for the annotations), `spring-boot-starter-actuator` (endpoint, health), `adhar-kit-metrics` (platform metrics bridge), `resilience4j-spring-boot3` |
-| Frameworks | Spring Boot: `ResilienceAutoConfiguration` (annotations, registries, endpoint, health). Quarkus, Micronaut, Helidon, Vert.x: a `CircuitBreakerService` adapter only |
+| Frameworks | Spring Boot: `ResilienceAutoConfiguration` (annotations, registries, endpoint, health). Quarkus (4.0+), Micronaut, Helidon, Vert.x: a `CircuitBreakerService` adapter only |
 
 ## Use it
 

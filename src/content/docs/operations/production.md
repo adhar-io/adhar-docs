@@ -9,7 +9,7 @@ path: "/docs/operations/production"
 
 This page takes you from Adhar on a laptop to Adhar in front of real teams. It covers the cluster layout to pick, high availability (HA), sizing, the front door, hardening, backup and upgrades. At the end you can write a production `config.yaml`, bring it up, and prove it is ready with the go-live checklist.
 
-> **Status:** Adhar is in active development. Test each control in your own environment before you rely on it. See the [Roadmap](/docs/reference/roadmap).
+> **Note:** Adhar is in active development. Test each control in your own environment before you rely on it. See the [Roadmap](/docs/reference/roadmap).
 
 ## At a glance
 
@@ -354,13 +354,19 @@ adhar upgrade --skip-foundation    # only diff and sync the stack
 adhar cluster upgrade <cluster> --version 1.37.2 -p digitalocean -f config.yaml
 ```
 
+Before a platform upgrade, check three things:
+
+- **The in-cluster controller.** `adhar upgrade` keeps whatever image the `adhar-controller-manager` Deployment runs. Point it at the new release first (`kubectl set image`, as in [Upgrade the Platform](/docs/guides/upgrade-the-platform)).
+- **Hand-made Kyverno policies.** The platform ships only Kyverno's CEL policy kinds. A legacy `ClusterPolicy` or `Policy` that a team created holds the Kyverno engine on its old version until it is migrated or deleted: `kubectl get clusterpolicies.kyverno.io,policies.kyverno.io -A`.
+- **One-way migrations.** Some component upgrades change their database for good (Harbor, for example). Back up what the release notes name before you push.
+
 After a platform upgrade, many Applications flip to `OutOfSync` and then settle. That is expected. Every platform Application follows the `main` branch of the same in-cluster `adhar/packages` repository, so one push moves all of them at once. Look only at what stays `Degraded`.
 
 ## Go-live checklist
 
 Check each item with the command beside it before the first team deploys.
 
-1. **The platform has settled.** `adhar get status` shows `Ready`, and `adhar get apps` shows every application `Synced` and `Healthy`.
+1. **The platform has settled.** `adhar get status` shows `Ready`, and `adhar stack list --problems` lists nothing: every package is `Synced` and `Healthy`.
 2. **HA is real.** The commands in [Verify HA mode](#verify-ha-mode) pass, and a non-admin Keycloak user sees the full Argo CD application list.
 3. **The front door is public and trusted.** `curl -sI https://console.<defaultHost> | head -1` returns `HTTP/2 200` with no `-k`, and `kubectl -n adhar-system get certificate` shows `READY True`.
 4. **Crossplane can create resources.** `kubectl get clusterproviderconfigs.kubernetes.m.crossplane.io` returns at least one row. `adhar get status` does not check this.

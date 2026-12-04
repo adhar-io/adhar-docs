@@ -184,9 +184,9 @@ const Profiles = () => (
       items: [
         "Chosen when provider is kind (or unset)",
         "Console, Keycloak, CNPG, Valkey, RustFS",
-        "Tekton, buildpack, Harbor, supply chain",
-        "kube-prometheus, metrics-server, Headlamp",
-        "Kyverno, External Secrets",
+        "Tekton, buildpack, Harbor, Kargo, Argo Rollouts",
+        "kube-prometheus, metrics-server",
+        "Kyverno, External Secrets, cert-manager",
       ],
       note: "Sized so one Kind node is not OOM-killed",
     }}
@@ -195,9 +195,9 @@ const Profiles = () => (
       tone: "accent",
       items: [
         "Chosen for every cloud and on-prem target",
-        "Everything local, plus OpenBao, cert-manager",
+        "Everything local, plus OpenBao, Headlamp, Hubble",
         "Loki, Tempo, Mimir, Alloy, OpenCost, OnCall",
-        "Kargo, Argo Rollouts, previews, Velero",
+        "Argo Workflows, KEDA, previews, Velero",
         "Data and AI services: Kafka, Trino, adhar-ai",
       ],
       note: "Disabled entries carry their reason inline",
@@ -565,12 +565,12 @@ const JourneyConfiguration = journey(3);
 /* ---------------- quick start: what adhar up gives you ---------------- */
 const WhatYouGot = () => (
   <Stack
-    label="What a local adhar up gives you, top to bottom. Your browser opens addresses under adhar.localtest.me on port 8443, which point back to your own machine. The Cilium Gateway receives the request, handles TLS and sends it to the right tool. The tools you open include the Adhar Console, Argo CD, Gitea, Keycloak, Grafana, Headlamp, Harbor, Kargo and Nexus. Under them is the foundation that adhar up installs itself: Cilium, Argo CD, Gitea and Crossplane. All of it runs in one Kind cluster named adhar, which is a single container in your container engine."
-    caption="The local profile turns on 23 packages. Argo CD installs them from the stack that adhar up copied into Gitea."
+    label="What a local adhar up gives you, top to bottom. Your browser opens addresses under adhar.localtest.me on port 8443, which point back to your own machine. The Cilium Gateway receives the request, handles TLS and sends it to the right tool. The tools you open include the Adhar Console, Argo CD, Gitea, Keycloak, Grafana, Harbor, Kargo and Nexus. Under them is the foundation that adhar up installs itself: Cilium, Argo CD, Gitea and Crossplane. All of it runs in one Kind cluster named adhar, which is a single container in your container engine."
+    caption="The local profile turns on 21 packages. Argo CD installs them from the stack that adhar up copied into Gitea."
     layers={[
       { name: "Your browser", items: "https://<service>.adhar.localtest.me:8443  →  127.0.0.1", tone: "primary" },
       { name: "Gateway", items: "Cilium Gateway: TLS, then one route per web UI" },
-      { name: "Tools you open", items: "Console · Argo CD · Gitea · Keycloak · Grafana · Headlamp · Harbor · Kargo · Nexus" },
+      { name: "Tools you open", items: "Console · Argo CD · Gitea · Keycloak · Grafana · Harbor · Kargo · Nexus" },
       { name: "Foundation", items: "Cilium · Argo CD · Gitea · Crossplane, installed by adhar up" },
       { name: "Kind cluster adhar", items: "one node, running as one container in your engine", tone: "accent" },
     ]}

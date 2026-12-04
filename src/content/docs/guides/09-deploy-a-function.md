@@ -329,7 +329,7 @@ apiVersion: platform.adhar.io/v1alpha1
 kind: Release
 metadata:
   name: thumbnails-prod-1           # a new Release for every promotion
-  namespace: adhar-system
+  namespace: adhar                  # the project's namespace
 spec:
   parameters:
     project: adhar                  # the project that owns the environments
@@ -339,7 +339,7 @@ spec:
     reason: "Min scale 1 in prod"   # recorded on the promotion
 ```
 
-Commit it to the repository your platform team syncs for these objects, or `kubectl apply -f` it if your role allows. You can also start it from the Delivery tab's **Promote** link. [Promote to prod with a Release](/docs/guides/promote-across-environments#step-4--promote-to-prod-with-a-release) covers this in depth.
+Commit it to the repository your team syncs for these objects, or `kubectl apply -f` it if your role allows. The shortcut `adhar release create thumbnails-prod-1 --project adhar --app thumbnails --env prod --freight <freight name> --reason "Min scale 1 in prod"` makes the same object. You can also start it from the Delivery tab's **Promote** link. [Promote to prod with a Release](/docs/guides/promote-across-environments#step-4--promote-to-prod-with-a-release) covers this in depth.
 
 **Check:**
 

@@ -21,7 +21,7 @@ Use it when your service runs in a cluster and needs to look at, or change, its 
 | Created for you | `GracefulShutdownHandler`, `KubernetesReadinessHealthIndicator`, `KubernetesLivenessHealthIndicator`, `CachedServiceDiscovery` |
 | You create | `KubernetesClient`, `DeploymentService`, `LeaderElectionService`, `ConfigMapReloadService`, `SecretWatchService` |
 | Dependencies | Required: `io.fabric8:kubernetes-client` 7.3.1, `spring-cloud-starter-kubernetes-client-all`. Optional: `spring-boot-starter-actuator` (health checks), `adhar-kit-commons` |
-| Frameworks | Spring Boot. On Quarkus or Micronaut, `QuarkusKubernetesIntegration.createClient(...)` and `MicronautKubernetesIntegration.createClient(...)` build a `KubernetesClient`; nothing else is set up there |
+| Frameworks | Spring Boot. On Quarkus (4.0+) or Micronaut, `QuarkusKubernetesIntegration.createClient(...)` and `MicronautKubernetesIntegration.createClient(...)` build a `KubernetesClient`; nothing else is set up there |
 | Needs | A ServiceAccount with permission (RBAC) for the resources you touch |
 
 ## Use it

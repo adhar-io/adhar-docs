@@ -98,7 +98,7 @@ export KUBECONFIG=~/.adhar/clusters/dev/kubeconfig
 Do not copy passwords out of pods or YAML. The CLI reads the platform's labelled login Secrets from the cluster your kubeconfig points at:
 
 ```bash
-adhar get secrets                 # the logins you need to sign in
+adhar get secrets                 # the logins you need to sign in: Argo CD, Gitea, the Keycloak admin
 adhar get secrets -p argocd       # one set: the ArgoCD admin login
 adhar get secrets -p gitea
 adhar get secrets -p keycloak
@@ -111,6 +111,11 @@ adhar get secrets --all           # every credential in the cluster
 - A package with its own login can publish a Secret labelled `adhar.io/cli-secret=true` and `adhar.io/package-name=<package>`. Then `-p <package>` works for it too.
 
 The **Console** uses Keycloak single sign-on (SSO): one login for every platform UI. Sign in at `https://console.<defaultHost>` with your Keycloak user. There is no secret to paste.
+
+Where does a Keycloak user come from?
+
+- **On the local profile**, two test users exist: `user1@noreply.com` (a platform admin) and `user2@noreply.com` (a developer). `adhar get secrets -p keycloak` prints their passwords.
+- **On every other profile** there are no test users, and `adhar get secrets` does not print them. Anyone can sign up on the Keycloak page; a new account belongs to `base-user` and can do nothing until someone adds it to a group. The Keycloak admin (`adhar get secrets -p keycloak`) can also create users and add them to `platform-admin` or another group. See [Security Best Practices](/docs/security/security-best-practices#sign-up).
 
 ### The secrets backend
 
@@ -164,7 +169,7 @@ do-credential-lifecycle
 
    **Check:** both UIs load over HTTPS at `https://argocd.<defaultHost>` and `https://gitea.<defaultHost>` (locally, add `:8443`).
 
-3. **Sign in through Keycloak as a normal (non-admin) user.** Open the Console at `https://console.<defaultHost>` with your Keycloak user in realm `adhar`. Then sign in to Argo CD with *Log in via Keycloak*.
+3. **Sign in through Keycloak as a normal (non-admin) user.** Open the Console at `https://console.<defaultHost>` with your Keycloak user in realm `adhar`. On a cloud platform, create that user first, as above, and add it to `platform-developer`. Then sign in to Argo CD with *Log in via Keycloak*.
 
    **Check:** the Argo CD application list is **not** empty. An empty list after a good SSO login is a permissions (RBAC) bug, not a missing cluster. See [Troubleshooting](/docs/reference/troubleshooting). Fix it before you go on, or rotation will lock you out.
 
@@ -314,9 +319,11 @@ ngb-access-debug-ladder
 To remove the local browser warning, save the platform's certificate authority (CA) and trust it in your operating system or browser:
 
 ```bash
-kubectl -n adhar-system get secret adhar-cert \
+kubectl -n default get secret adhar-cert \
   -o jsonpath='{.data.ca\.crt}' | base64 -d > adhar-ca.crt
 ```
+
+The CA copy lives in the `default` namespace. The `adhar-cert` Secret in `adhar-system` is the Gateway's serving certificate and has no `ca.crt` key.
 
 ## Troubleshooting
 

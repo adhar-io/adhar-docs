@@ -125,7 +125,7 @@ The contract knows nine categories, which match the folders on disk. Seven have 
 | **infrastructure** | Provisioning engines and node runtimes | `crossplane`, `terraform`, `kata-containers`, `gpu-operator` |
 | **security** | Sign-in, secrets, policy, runtime and supply-chain security | `keycloak`, `adhar-local-budget` (on locally only), `openbao`, `vault`, `external-secrets`, `cert-manager`, `kyverno`, `adhar-kyverno-policies`, `adhar-policy-packs`, `adhar-policy-reporter`, `adhar-supply-chain-policies`, `adhar-supply-chain-policies-enforce`, `adhar-tenant-quotas`, `adhar-credential-rotation`, `falco`, `tetragon`, `trivy`, `cosign` |
 | **observability** | Metrics, logs, traces, profiles, network flows, cost, alerts | `kube-prometheus`, `mimir`, `loki`, `tempo`, `alloy`, `faro`, `beyla`, `pyroscope`, `pixie`, `hubble`, `hubble-l7-visibility`, `metrics-server`, `victoria-metrics`, `fluent-bit`, `opencost`, `adhar-cost-governance`, `oncall`, `headlamp` |
-| **application** | Delivery, supply chain, runtimes and developer tools | `tekton`, `buildpack`, `harbor`, `nexus`, `adhar-supply-chain`, `adhar-supply-chain-kyverno`, `adhar-libraries`, `adhar-scorecards`, `adhar-preview-environments`, `adhar-preview-environments-kyverno`, `argo-events`, `argo-rollout`, `argo-workflows`, `kargo`, `keda`, `knative`, `dapr`, `external-dns`, `coder`, `k6`, `litmus`, `n8n`, `posthog`, `plane`, `penpot`, `baserow`, `strapi`, `tolgee`, `tooljet` |
+| **application** | Delivery, supply chain, runtimes and developer tools | `tekton`, `buildpack`, `harbor`, `nexus`, `adhar-supply-chain`, `adhar-supply-chain-kyverno`, `adhar-libraries`, `adhar-scorecards`, `adhar-preview-environments`, `adhar-preview-environments-kyverno`, `argo-events`, `argo-rollout`, `argo-workflows`, `temporal`, `kargo`, `keda`, `knative`, `dapr`, `external-dns`, `coder`, `k6`, `litmus`, `n8n`, `posthog`, `plane`, `penpot`, `baserow`, `strapi`, `tolgee`, `tooljet` |
 | **data** | Databases, streaming, object storage, lakehouse, ML and BI | `cnpg`, `mongodb`, `mysql-operator`, `mariadb-operator`, `neo4j`, `valkey`, `valkey-admin`, `redis`, `rabbitmq`, `kafka-operator`, `kafka-ui`, `opensearch`, `rustfs`, `minio`, `trino`, `airbyte`, `dagster`, `prefect`, `spark-operator`, `kubeflow`, `jupyterhub`, `mlflow`, `metabase`, `open-metadata`, `libredb-studio` |
 | **ai** | Model serving and the AI agent layer | `adhar-ai`, `agentgateway`, `k8sgpt`, `pr-agent`, `llm-d`, `llm-d-cpu`, `llm-d-gpu`, `vllm`, `vllm-cpu`, `vllm-gpu` |
 
@@ -210,7 +210,7 @@ Every UI has its own address under the platform host, served by the shared Ciliu
 - Locally: `https://<name>.adhar.localtest.me:8443`
 - On a cloud: `https://<name>.<your-domain>` on port 443
 
-Every UI uses the same Keycloak realm (`adhar`), so you sign in once. A URL works only if its package is on in your profile; Hubble, for example, is off locally.
+Every UI uses the same Keycloak realm (`adhar`), so you sign in once. A URL works only if its package is on in your profile; Headlamp and Hubble, for example, are off locally.
 
 | Service | Local URL | What it is |
 |---|---|---|
@@ -220,8 +220,8 @@ Every UI uses the same Keycloak realm (`adhar`), so you sign in once. A URL work
 | Keycloak | `https://keycloak.adhar.localtest.me:8443` | Sign-in (identity provider) |
 | Grafana | `https://grafana.adhar.localtest.me:8443` | Metrics, logs, traces, cost |
 | Harbor | `https://harbor.adhar.localtest.me:8443` | Container registry (signed images) |
-| Headlamp | `https://headlamp.adhar.localtest.me:8443` | Kubernetes UI |
-| Hubble | `https://hubble.adhar.localtest.me:8443` | Live network flows |
+| Headlamp | `https://headlamp.adhar.localtest.me:8443` | Kubernetes UI (production profile) |
+| Hubble | `https://hubble.adhar.localtest.me:8443` | Live network flows (production profile) |
 
 To list the addresses on your own platform, read the routes. Get passwords from the CLI:
 
@@ -235,9 +235,12 @@ Keycloak groups map to platform roles:
 
 | Keycloak group | Gitea | Kubernetes |
 |---|---|---|
-| `platform-admin` | Owners | `cluster-admin` |
-| `platform-developer` | Developers | `edit` |
-| `platform-viewer` | Viewers | `view` |
+| `platform-admin` | Owners of the `adhar` organisation | `cluster-admin` |
+| `platform-developer` | `developers` team of `adhar` | `edit` |
+| `platform-viewer` | `viewers` team of `adhar` | `view` |
+| `org-<org>-admin` | Owners of the organisation's Gitea organisation | `admin` in the organisation's namespaces |
+| `org-<org>` | `members` team (no repositories by itself) | `view` in the organisation's home namespace |
+| `ws-team-<org>.<team>` | The team `<team>`, with the repositories it owns | `admin` in its projects' namespaces (`view` in prod) |
 
 Full detail is in [Accessing the Platform](/docs/operations/accessing-the-platform).
 
@@ -249,7 +252,8 @@ Platform services are also what your apps run on:
 - **Registry:** the supply chain pushes images to Harbor and signs them with cosign. Kyverno checks signatures in two layers:
   - In **every profile**, the `verify-supply-chain-images` policy (from `adhar-supply-chain`) requires a valid signature on Harbor `library/*` images in workload namespaces. It does not check images from anywhere else, and it skips `adhar-system`.
   - In **production only**, the `adhar-supply-chain-policies` pack adds `verify-image-signatures`, `restrict-image-registries` and `disallow-latest-tag`, each in an Audit and an Enforce version. It is off locally.
-- **Observability:** telemetry is collected automatically. Once a package is on, Grafana sees it.
+- **Observability:** telemetry is collected automatically. Once a package is on, Grafana sees it. Each organisation's metrics, logs and traces are stored apart; see [Observability](/docs/operations/observability#tenancy-who-sees-which-data).
+- **Workflows:** Argo Workflows (production profile) runs step-by-step jobs, approvals and game days. Temporal (`temporal`, opt-in in both profiles) runs durable workflows that wait on people, timers and signals. See [Workflows](/docs/core-concepts/workflows).
 - **Policy:** Kyverno lets workloads in or turns them away. When an Enforce-mode policy rejects one, the message names the policy.
 - **Self-service infrastructure:** request databases, caches and buckets as [Control Plane](/docs/core-concepts/control-plane) objects.
 - **Readiness:** every 30 minutes, `adhar-scorecards` scores every service 0–100 from signals in the cluster. It writes the `adhar-scorecards` ConfigMap, which the Console reads. To score now and read the result:

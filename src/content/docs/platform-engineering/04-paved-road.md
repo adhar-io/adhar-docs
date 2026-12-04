@@ -153,6 +153,8 @@ npe-audit-then-enforce
 
 Adhar's Pod Security Standards policies (`adhar-kyverno-policies`) work the same way: they ship in Audit mode for you to promote. Optional CIS- and SOC2-style packs also ship in Audit mode.
 
+Exceptions follow the rules above. Kyverno honours a `PolicyException` only in `adhar-system`, so each exception is a reviewed file in the platform stack, in one place a security engineer can read. One placed in a team namespace does nothing.
+
 Check where you stand with two read-only commands:
 
 ```bash

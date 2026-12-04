@@ -25,7 +25,7 @@ nst-journey-quick-start
 | | |
 |---|---|
 | **Command** | `adhar up` |
-| **What you get** | A local Kubernetes cluster named `adhar` (made with Kind), running the *local profile*: 23 packages turned on for laptops, including Kargo, Argo Rollouts, cert-manager, Harbor and Nexus |
+| **What you get** | A local Kubernetes cluster named `adhar` (made with Kind), running the *local profile*: 21 packages turned on for laptops, including Kargo, Argo Rollouts, cert-manager, Harbor and Nexus |
 | **Where the platform comes from** | The stack built into the `adhar` program. A `./platform/stack` folder is never picked up by itself |
 | **Ports** | `8443` (HTTPS) and `8080` (HTTP). If a port is taken, `adhar up` picks the next free one |
 | **Addresses** | `https://<service>.adhar.localtest.me:8443` |
@@ -114,7 +114,7 @@ $ adhar up
 
 **When `adhar up` finishes.** It finishes as soon as the Adhar Console is Synced, Healthy and serving. The other packages keep starting in the background, so the last stage may read `n/m ready — ArgoCD continues in the background`. That is normal.
 
-**When it gives up.** If the console is not serving before `--apps-timeout` runs out (default `15m` locally, `45m` on a cloud), you see `adhar up did not complete: …`. Nothing is broken. Argo CD keeps working in the background. Run `adhar up` again to keep waiting.
+**When it gives up.** If the console is not serving before `--apps-timeout` runs out (default `30m` locally, `45m` on a cloud), you see `adhar up did not complete: …`. Nothing is broken. Argo CD keeps working in the background. Run `adhar up` again to keep waiting.
 
 `adhar up` also points `kubectl` at the new cluster: its kube-context is `kind-adhar`.
 
@@ -249,7 +249,7 @@ More ways to look:
 | `adhar get status --watch` | The same view, updated as things change |
 | `adhar get status --events` | Recent cluster events too, useful when something is stuck |
 | `adhar get status -o json \| jq -r '.OverallStatus'` | Just the overall status, for scripts |
-| `adhar stack list --enabled` | The 23 packages of the local profile and the state of each |
+| `adhar stack list --enabled` | The 21 packages of the local profile and the state of each |
 | `adhar stack status <package>` | One package in detail |
 | `kubectl get nodes` | The one node, `adhar-control-plane`, should be `Ready` |
 | `kubectl top nodes` | How much CPU and memory the node uses |
@@ -266,9 +266,9 @@ Here is what is now running on your laptop:
 nst-what-you-got
 ```
 
-### The 23 packages
+### The 21 packages
 
-A **package** is one tool the platform installs, with its settings. These are the 23 the local profile turns on:
+A **package** is one tool the platform installs, with its settings. These are the 21 the local profile turns on:
 
 | Area | Packages | What they do for you |
 |---|---|---|
@@ -278,9 +278,9 @@ A **package** is one tool the platform installs, with its settings. These are th
 | Store | `harbor`, `nexus`, `rustfs` | Container images; Maven, npm and PyPI packages; S3 object storage |
 | Ship | `kargo`, `argo-rollout`, `cert-manager` | Move builds from `dev` to `test` to `prod`; release step by step; issue certificates |
 | Data | `cnpg`, `valkey` | PostgreSQL databases and Redis-compatible caches on request |
-| Run | `keda`, `adhar-batch` | Scale apps on events; run batch jobs |
+| Run | `adhar-batch` | Run batch jobs |
 | Rules | `kyverno` | Policies that check every object you create |
-| Watch | `kube-prometheus`, `metrics-server`, `headlamp` | Metrics, dashboards and alerts; `kubectl top`; a web view of the cluster |
+| Watch | `kube-prometheus`, `metrics-server` | Metrics, dashboards and alerts; `kubectl top` |
 | Laptop fit | `adhar-local-budget` | Lowers CPU requests so everything fits on one node |
 
 The rest of the catalogue is wired in but off locally. Step 6 shows how to turn one on.
@@ -300,7 +300,6 @@ nst-local-access
 | **Gitea** | `https://gitea.adhar.localtest.me:8443` | The platform's Git server, the source of truth | Open the `adhar` organisation and see the stack repositories |
 | **Keycloak** | `https://keycloak.adhar.localtest.me:8443` | Sign-on for every other tool | Look at the realm `adhar` and its users |
 | **Grafana** | `https://grafana.adhar.localtest.me:8443` | Metrics and dashboards | Open a Kubernetes dashboard and see your node's CPU and memory |
-| **Headlamp** | `https://headlamp.adhar.localtest.me:8443` | An easy-to-read view of the cluster | Browse namespaces and pods without `kubectl` |
 | **Harbor** | `https://harbor.adhar.localtest.me:8443` | Stores container images, signed and scanned | Empty now; your app's image lands in `library/` |
 | **Kargo** | `https://kargo.adhar.localtest.me:8443` | Moves builds from `dev` to `test` to `prod` | Empty now; you use it in Your First Service |
 | **Nexus** | `https://nexus.adhar.localtest.me:8443` | Stores Maven, npm and PyPI packages (Harbor holds images) | Browse the repositories the libraries are published to |
@@ -309,7 +308,7 @@ nst-local-access
 | **Prometheus** | `https://prometheus.adhar.localtest.me:8443` | The raw metrics behind Grafana | Type `up` and run the query |
 | **RustFS** | `https://rustfs.adhar.localtest.me:8443` | The S3 object store | See the buckets the platform made |
 
-The ready panel always prints the same list of addresses, including Hubble, which is off locally. An address works only if its package is turned on, Healthy, and publishes a route (an `HTTPRoute`).
+The ready panel always prints the same list of addresses, including Headlamp and Hubble, which are off locally. An address works only if its package is turned on, Healthy, and publishes a route (an `HTTPRoute`).
 
 **Check:** list the addresses your platform really serves. The quotes matter in zsh, the default shell on macOS.
 
@@ -326,7 +325,6 @@ console                   console.adhar.localtest.me
 gitea-server              gitea.adhar.localtest.me
 grafana                   grafana.adhar.localtest.me,localhost
 harbor                    harbor.adhar.localtest.me
-headlamp                  headlamp.adhar.localtest.me
 kargo-api                 kargo.adhar.localtest.me
 keycloak                  keycloak.adhar.localtest.me
 nexus                     nexus.adhar.localtest.me
@@ -387,7 +385,7 @@ Which login to use where:
 
 | To sign in to | Use |
 |---|---|
-| The Console, Grafana, Headlamp, Harbor, Kargo and the other tools | **Keycloak sign-on** as `user1@noreply.com` (a platform admin) or `user2@noreply.com` (a developer). **The username is the full email address**, not `user1` |
+| The Console, Grafana, Harbor, Kargo and the other tools | **Keycloak sign-on** as `user1@noreply.com` (a platform admin) or `user2@noreply.com` (a developer). **The username is the full email address**, not `user1` |
 | Argo CD | Its local account `admin`, or Keycloak sign-on |
 | Gitea | Its local account `gitea_admin`, or Keycloak sign-on |
 | The Keycloak admin console itself | `adhar-admin` |
@@ -414,7 +412,7 @@ You now have three places to check what the platform is doing. You use all three
 |---|---|
 | Is the platform healthy? | `adhar get status` |
 | Is each package installed and matching Git? | Argo CD, or `adhar stack list` |
-| What is running in a namespace? | Headlamp, or `kubectl get pods -n <namespace>` |
+| What is running in a namespace? | The Console, or `kubectl get pods -n <namespace>` |
 
 A **namespace** is like a folder in the cluster: each team's or environment's things live in their own folder. The platform keeps its own tools in `adhar-system`. Your apps go in `dev`, `test` and `prod`.
 

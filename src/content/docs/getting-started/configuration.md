@@ -1148,6 +1148,8 @@ adhar upgrade --diff-only     # show what would change; change nothing
 adhar upgrade                 # converge the foundation, review the stack diff, sync
 ```
 
+`adhar upgrade` does not change the image the in-cluster controller runs. When you move to a new release, update it first, as [Upgrade the Platform](/docs/guides/upgrade-the-platform) shows.
+
 To change the cluster's *shape* (machine sizes, region, mode), edit the file and build again with `adhar up -f config.yaml --env <name> --recreate`. That deletes the old cluster, and everything on it, first.
 
 **Check:** `adhar upgrade --diff-only` lists only the changes you expected before you run `adhar upgrade`.

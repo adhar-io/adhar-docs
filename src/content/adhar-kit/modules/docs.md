@@ -17,7 +17,7 @@ path: "/adhar-kit/modules/docs"
 | Facade gate | `adhar.kit.modules.docs`, default `true`. It gates `adhar.getApiDocs()` |
 | Module switch | `adhar.docs.enabled`, default `true`. It gates `DocsAutoConfiguration` |
 | Facade | `ApiDocsFacade` |
-| Required dependencies | `springdoc-openapi-starter-webmvc-ui`, `spring-boot-autoconfigure` |
+| Required dependencies | `springdoc-openapi-starter-webmvc-ui`, `spring-boot-autoconfigure`, Jackson 3 (`tools.jackson`) |
 | Optional dependencies | `adhar-kit-commons` (shipped specs), `spring-boot-starter-webmvc` |
 | Frameworks | Spring Boot (Spring MVC) `status:complete`. Quarkus and Micronaut: `QuarkusOpenApiIntegration` and `MicronautOpenApiIntegration` only build an `OpenAPI` object, `status:in-progress` |
 
@@ -162,7 +162,7 @@ if (report.hasBreakingChanges()) {
 }
 ```
 
-`OpenApiDiffService` also has a `main(old, new)` that exits with `1` on breaking changes. `adhar.docs.diff.enabled: true` registers it as a bean. In a Maven build, use the plugin's `adhar:openapi-diff` goal instead.
+`diff` also accepts two parsed `OpenAPI` objects, or two Jackson 3 `tools.jackson.databind.JsonNode` trees. `OpenApiDiffService` also has a `main(old, new)` that exits with `1` on breaking changes. `adhar.docs.diff.enabled: true` registers it as a bean. In a Maven build, use the plugin's `adhar:openapi-diff` goal instead.
 
 ### Generate an AsyncAPI document
 
@@ -187,6 +187,8 @@ The document is not served over HTTP. Export it to files:
 new AsyncApiSpecExporter().exportAll(asyncApiDocument, Path.of("target"));
 // target/asyncapi.json and target/asyncapi.yaml
 ```
+
+To read the document in code, `asyncApiDocument.getRoot()` returns a Jackson 3 `tools.jackson.databind.JsonNode`.
 
 ### Read the spec at runtime
 
@@ -219,7 +221,8 @@ All keys are under `adhar.docs` (`DocsProperties`). Swagger UI and the springdoc
 
 - **Spring MVC only.** The module depends on springdoc's WebMVC starter. There is no WebFlux version.
 - **The security requirement covers every operation**, public ones included, while `adhar.docs.security.enabled` is `true`.
-- **Keys that do nothing in 0.1.0:** `adhar.docs.base-path`, `adhar.docs.show-actuator` and `adhar.docs.diff.fail-on-breaking` exist but are never read. The module's `adhar-kit-docs.reference.yml` uses older key names (`info.title`, `swagger-ui.*`) that do not bind. Use the keys above and `springdoc.*`.
+- **Jackson 3 only.** springdoc and swagger-core moved to Jackson 3, so the module uses `tools.jackson.*` types. Code that passed `com.fasterxml.jackson` (Jackson 2) nodes to `diff` or read `getRoot()` must switch packages.
+- **Keys that do nothing yet:** `adhar.docs.base-path`, `adhar.docs.show-actuator` and `adhar.docs.diff.fail-on-breaking` exist but are never read. The module's `adhar-kit-docs.reference.yml` uses older key names (`info.title`, `swagger-ui.*`) that do not bind. Use the keys above and `springdoc.*`.
 
 ## Next steps
 

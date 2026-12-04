@@ -9,7 +9,7 @@ path: "/docs/providers/aws"
 
 Run Adhar on AWS, on EC2 virtual machines. Use it when your team already works in AWS. You clear the account and IAM checks, raise one quota, delegate a Route 53 zone, write one `config.yaml` and run `adhar up`. This page then shows how to check, scale, upgrade and tear the cluster down.
 
-> **Status:** `status:in-progress`. The AWS provider is built, passes config validation and `adhar up --dry-run`, and shares its kubeadm steps with the other clouds, but it has not yet been proven end to end. Treat a first run as a bring-up exercise.
+> **Note:** This provider is `status:in-progress`. It is built, passes config validation and `--dry-run`, and shares its kubeadm steps with the other clouds, but has not yet run end to end. Treat a first run as a bring-up exercise.
 
 ## At a glance
 
@@ -286,7 +286,7 @@ The example file spells out `test` and `prod` in full.
 
 | Node | Size | Why |
 |---|---|---|
-| Control plane | 4 vCPU / 16 GiB (`m6i.xlarge`) | The platform has many CRDs, which makes a smaller API server unstable. Burstable types (`t3.*`) slow etcd down in ways that look like a network fault. |
+| Control plane | 4 vCPU / 16 GiB (`m6i.xlarge`); `r6i.xlarge` (32 GiB) is safer | The platform has many CRDs, which makes a smaller API server unstable. Its memory also grows with every resource stored, so `adhar config validate` warns below 32 GiB. Burstable types (`t3.*`) slow etcd down in ways that look like a network fault. |
 | Workers | 4 vCPU / 32 GiB (`r6i.xlarge`), at least two | With node-local storage as the default, memory per worker is the limit, and vCPU is what the quota counts. Two is the minimum; the autoscaler adds more during the first sync. |
 | Disk | 256 GiB gp3 | The image cache and every node-local volume share this disk. Too small, and the kubelet adds a `disk-pressure:NoSchedule` taint that looks like a CPU shortage. |
 
@@ -389,7 +389,7 @@ adhar get secrets              # all platform credentials
 adhar get secrets -p argocd    # one package
 ```
 
-Your username is your email address, not a short name. For SSO, kubeconfig access and group-to-role mapping, see [Accessing the Platform](/docs/operations/accessing-the-platform).
+A cloud platform has **no test users** (`user1@noreply.com` exists only on Kind). Sign in to `https://keycloak.<defaultHost>/admin/` as `adhar-admin` (the **Keycloak (admin)** row of `adhar get secrets`), create your own user in the `adhar` realm and add it to the `platform-admin` group. Your username is your email address. The [DigitalOcean page](/docs/providers/digitalocean#sign-in) walks through it. For SSO, kubeconfig access and group-to-role mapping, see [Accessing the Platform](/docs/operations/accessing-the-platform).
 
 ## Scale, upgrade and tear down
 
@@ -404,7 +404,7 @@ adhar cluster list --file config.yaml
 With autoscaling on in `config.yaml`, the worker count moves between `minWorkers` and `maxWorkers` by itself. To set a count by hand:
 
 ```bash
-adhar cluster scale adhar --workers 4 -p aws -f config.yaml
+adhar cluster scale adhar --workers 4 --env dev -f config.yaml   # --env: the environment that built it
 ```
 
 Raise `autoscaling.maxWorkers`, and the vCPU quota with it, before you turn on more of the catalogue.

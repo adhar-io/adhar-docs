@@ -9,6 +9,8 @@ path: "/adhar-kit/modules/rewrite"
 
 `adhar-kit-rewrite` changes your source code for you. It packages [OpenRewrite](https://docs.openrewrite.org) recipes for code that uses the kit. A **recipe** is a saved, repeatable code change, like a very careful find-and-replace that understands Java. The recipes switch your code to the `AdharFacade` shortcuts, bump kit versions, move you to Spring Boot 4, and do the simple part of a move from Spring to Quarkus or Micronaut. Run them in your Maven build, or from code through `RewriteFacade`.
 
+Use it when an upgrade or a framework move would mean the same small edit in hundreds of files.
+
 ## At a glance
 
 | | |
@@ -54,7 +56,7 @@ mvn rewrite:dryRun    # writes target/rewrite/rewrite.patch; changes nothing
 mvn rewrite:run       # applies the changes to your sources
 ```
 
-**Check:** after `rewrite:dryRun`, `target/rewrite/rewrite.patch` shows each change as a diff.
+> **Check:** after `rewrite:dryRun`, `target/rewrite/rewrite.patch` shows each change as a diff.
 
 To pass options to a recipe, declare it in a `rewrite.yml` at the project root. Then activate it by its `name`:
 
@@ -64,7 +66,7 @@ type: specs.openrewrite.org/v1beta/recipe
 name: com.example.BumpAdharKit                    # the name you put in <activeRecipes>
 recipeList:
   - com.adhar.kit.rewrite.recipe.adhar.MigrateAdharKitVersion:
-      oldVersion: 0.1.0
+      oldVersion: <current-version>
       newVersion: <new-version>
 ```
 
@@ -89,12 +91,23 @@ A recipe is found by its full class name. The module has three kinds:
 | `com.adhar.kit.rewrite.recipe.spring.MigrateToSpringBoot4` | Java | Renames `spring-boot-starter-web`, `-aop` and `-oauth2-resource-server` to their Spring Boot 4 names, and moves the `actuate.health` and `test.autoconfigure.web.servlet` packages |
 | `com.adhar.kit.rewrite.recipe.cross.SpringToQuarkus` | Java | Changes Spring stereotypes, `@Autowired`, `@Value`, `@Scheduled` and `@EventListener` to CDI and Quarkus types |
 | `com.adhar.kit.rewrite.recipe.cross.SpringToMicronaut` | Java | Changes Spring stereotypes, `@Autowired`, `@RestController`, the `@*Mapping` annotations and `@Value` to Micronaut types |
-| `com.adhar.kit.rewrite.recipe.adhar.AdoptCloudEvents` | Java, `status:in-progress` | Changes `BaseEvent`/`DomainEvent` to `AdharCloudEvent` under `com.adhar.kit.messaging.event`. That is the wrong package in 0.1.0: `AdharCloudEvent` is in `com.adhar.kit.commons.event`. Review its output before you keep it. |
+| `com.adhar.kit.rewrite.recipe.adhar.AdoptCloudEvents` | Java, `status:in-progress` | Changes `BaseEvent`/`DomainEvent` to `AdharCloudEvent` under `com.adhar.kit.messaging.event`. That is the wrong package: `AdharCloudEvent` is in `com.adhar.kit.commons.event`. Review its output before you keep it. |
 | `com.adhar.kit.rewrite.recipe.adhar.FullModernization` | YAML | Runs `UpgradeToJava25`, `MigrateToSpringBoot4`, `JUnit4to5Migration`, `UseConvenienceShortcuts`, `AdoptCloudEvents`, `RemoveUnusedImports` and `AutoFormat`. Needs `rewrite-migrate-java` and `rewrite-testing-frameworks` |
 
 YAML generators: `SpringToHelidon`, `SpringToVertx` (package `recipe.cross`), `MigrateToHelidon4`, `MigrateToMicronaut4`, `MigrateToQuarkusLatest` and `MigrateToVertx4`.
 
-> **Warning:** Do not set `migrateLegacyPackages=true` on 0.1.0 code. `adhar-kit-cache` and `adhar-kit-logging` still use the `com.adhar.adharkit` packages, so renaming your imports breaks them.
+> **Warning:** Do not set `migrateLegacyPackages=true`. `adhar-kit-cache` and `adhar-kit-logging` still use the `com.adhar.adharkit` packages, so renaming your imports breaks them.
+
+### Move a Quarkus 3 app to Quarkus 4
+
+The kit's Quarkus support builds against Quarkus 4.0, so a Quarkus app that uses the kit must be on 4.0 or later. `MigrateToQuarkusLatest.getYamlDefinition()` gives you a recipe for the mechanical part of that move. Copy its YAML into `rewrite.yml`. It:
+
+- upgrades the `quarkus-bom` and `quarkus-maven-plugin` to `4.0.x`;
+- renames extensions (for example `quarkus-resteasy-reactive` → `quarkus-rest`, `quarkus-junit5` → `quarkus-junit`);
+- renames config keys removed in 4.0 (`*.enable` → `*.enabled`, `quarkus.cache.redis.ttl` → `quarkus.cache.redis.expire-after-write`, the Micrometer `vertx` binder patterns → `http-server`);
+- moves `io.micrometer.prometheus` to `io.micrometer.prometheusmetrics`, and `javax.inject`/`javax.enterprise`/`javax.ws.rs` to `jakarta.*`.
+
+It keeps `quarkus.http.port` and `quarkus.http.host` as they are, because Quarkus 4 still uses them. It does **not** do the changes where a plain rename would be wrong: the Jackson 2 → 3 package move, `@DefaultBean` → `@Reserve` (which also needs `@Priority`), the gRPC server merging into the HTTP server, `quarkus.vertx.prefer-native-transport`, and keys with sub-keys such as `quarkus.log.console.json`. Run `quarkus update --stream=4.0` for those.
 
 ## Use RewriteFacade
 
@@ -157,7 +170,7 @@ adhar:
 | `adhar.kit.modules.rewrite` | `false` | Facade gate for `adhar.getRewrite()` |
 | `adhar.rewrite.enabled` | `true` | Registers the `RewriteFacade` bean |
 
-`adhar.rewrite.default-recipe-set` and `adhar.rewrite.output-dir` exist in `RewriteProperties` but are never read in 0.1.0.
+`adhar.rewrite.default-recipe-set` and `adhar.rewrite.output-dir` exist in `RewriteProperties` but nothing reads them.
 
 ## Limits
 
