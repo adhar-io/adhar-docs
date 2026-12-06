@@ -479,9 +479,114 @@ const WfRequestLoop = () => (
   />
 );
 
+/* ------------------------------------------------------------------ *
+ * Host a Model
+ * ------------------------------------------------------------------ */
+
+/* The guide's steps, in order, with what each one leaves behind. */
+const ModelGuideSteps = () => (
+  <Ladder
+    label="The steps of the guide. In config.yaml, globalSettings.ai.models turns model hosting on, and adhar up builds the models node pool and serves the catalog. You apply a Model in adhar-system, which composes its serving Deployment and registers its name on the AI gateway. You wait until the Model is Ready and its phase is Serving. You call it through the gateway with a Keycloak token. You watch it in adhar ai models list, the Model Serving dashboard and its alerts. Deleting the Model removes everything it composed."
+    heading={["you do", "what the platform does"]}
+    caption="YAML first; adhar ai models add and remove do the same from the command line."
+    width={760}
+    boxW={230}
+    rungs={[
+      { name: "config.yaml", detail: "globalSettings.ai.models", tone: "primary",
+        adds: ["adhar up builds the models pool", "and serves the catalog"] },
+      { name: "Model", detail: "kubectl apply",
+        adds: ["composes the server and Service;", "registers local/assistant on the gateway"] },
+      { name: "wait", detail: "kubectl wait --for=Ready",
+        adds: ["weights download once,", "then the engine loads them"] },
+      { name: "call", detail: "POST ai.<host>/v1",
+        adds: ["the gateway routes by name", "to model-assistant:8000"] },
+      { name: "watch, then remove", detail: "list, dashboard, delete", tone: "accent",
+        adds: ["deleting the Model removes", "everything it composed"] },
+    ]}
+  />
+);
+
+/* What the Model's status says while it starts. */
+const ModelGuidePhases = () => (
+  <Pipeline
+    label="What the Model reports while it starts. Right after you apply it, Synced is True and Ready is False, and the phase is Starting while the download init container fetches the weights. The phase stays Starting while the engine loads the weights. When every replica answers its health check, Ready becomes True and the phase becomes Serving."
+    caption="A Model that stays Starting is usually still downloading: read the download container's log."
+    stages={[
+      { name: "applied", detail: "Synced=True", guarantee: "the API server\naccepted it", tone: "primary" },
+      { name: "Starting", detail: "download", guarantee: "weights into\nthe cache" },
+      { name: "Starting", detail: "load", guarantee: "engine loads\nthe weights" },
+      { name: "Serving", detail: "Ready=True", guarantee: "answers on\nits names", tone: "accent" },
+    ]}
+  />
+);
+
+/* ------------------------------------------------------------------ *
+ * Use Adhar AI
+ * ------------------------------------------------------------------ */
+
+/* The guide's seven steps, in order. */
+const AiGuideSteps = () => (
+  <Ladder
+    label="The steps of the Use Adhar AI guide. Give the platform a model: its own local model, or an external provider key. Check that every part is ready with adhar ai status. Ask one question with adhar ai ask. Let an agent investigate a failing app with adhar ai diagnose. Let an agent propose a fix, at an autonomy level you choose, as a pull request. Look at and change the budget. Open the trace of the call in Langfuse or Grafana."
+    heading={["you do", "what you get"]}
+    caption="Steps 1 and 6 change Git or the secrets store. Every other step only reads."
+    width={760}
+    boxW={230}
+    rungs={[
+      { name: "1. give it a model", detail: "local model or a key", tone: "primary",
+        adds: ["the gateway can answer"] },
+      { name: "2. adhar ai status", detail: "check every part",
+        adds: ["gateway, key, runtime, tools,", "models, autonomy, your login"] },
+      { name: "3. adhar ai ask", detail: "one question",
+        adds: ["an answer about this cluster"] },
+      { name: "4. adhar ai diagnose", detail: "a failing app",
+        adds: ["root cause, evidence, fix;", "every tool call printed"] },
+      { name: "5. propose a fix", detail: "at a level you pick",
+        adds: ["a change for a person to review,", "never applied by the agent"] },
+      { name: "6. set a budget", detail: "requests and tokens",
+        adds: ["429 once a group's budget", "for the hour is used up"] },
+      { name: "7. read the trace", detail: "Langfuse, Grafana", tone: "accent",
+        adds: ["model, tokens, cost and", "time of every call"] },
+    ]}
+  />
+);
+
+/* Where a proposed fix goes: the CLI prints it, the runtime opens a pull request. */
+const AiProposalPaths = () => (
+  <Split
+    label="Two ways an agent proposes a fix. adhar ai agent on your machine reads the cluster with your own kubeconfig and records the proposal: it prints the file change at the end, and you commit and push it yourself. The Adhar AI assistant in the Console, or a request to the agent runtime, opens a real pull request in Gitea as the adhar-ai-bot account, only for a platform-admin, and only in the packages or environments repositories."
+    caption="Either way, nothing reaches the cluster until a person merges a change in Git."
+    width={760}
+    left={{
+      heading: "adhar ai agent (your machine)",
+      tone: "primary",
+      items: [
+        "reads with your kubeconfig",
+        "asks before it records a proposal",
+        "prints the change at the end",
+        "you commit and push it yourself",
+      ],
+    }}
+    right={{
+      heading: "Console assistant / agent runtime",
+      tone: "accent",
+      items: [
+        "reads with the adhar-ai account",
+        "opens a Gitea pull request",
+        "as adhar-ai-bot, label adhar-ai",
+        "only for platform-admin",
+      ],
+    }}
+  />
+);
+
 export const howto_b: Record<string, ComponentType> = {
   "ngb-wf-order-review": WfOrderReview,
   "ngb-wf-request-loop": WfRequestLoop,
+  "ngb-model-steps": ModelGuideSteps,
+  "ngb-model-phases": ModelGuidePhases,
+  "ngb-ai-steps": AiGuideSteps,
+  "ngb-ai-proposal-paths": AiProposalPaths,
   "hb-backup-coverage": BackupCoverage,
   "hb-restore-drill": RestoreDrill,
   "hb-cnpg-recovery": CnpgRecovery,

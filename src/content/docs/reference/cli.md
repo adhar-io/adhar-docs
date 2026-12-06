@@ -638,24 +638,85 @@ adhar gitops sync -a orders-api --prune
 
 ### `adhar ai`
 
-Ask questions, investigate problems and take actions through the platform's AI layer. The AI packages (`adhar-ai`, `agentgateway`, `k8sgpt`) are on in the production profile and off locally. Turn them on with `adhar stack enable adhar-ai agentgateway`, then set a model key.
+Asks questions of the platform, investigates problems and proposes fixes, through [Adhar AI](/docs/core-concepts/adhar-ai). The CLI holds no provider key: every model call goes to the platform's AI gateway, which holds the key, checks your token and counts your budget. Alias: `adhar agent`. A bare `adhar ai` runs `adhar ai status`.
 
-| Command | What it does | Key flags |
+The AI packages are on in the production profile and off locally. Locally, turn on `openbao`, `adhar-ai` and `agentgateway` with `adhar stack enable`, run `adhar upgrade`, then `adhar ai key set`. Every command that calls a model needs you signed in: `adhar auth login <username>`.
+
+**Look at the AI layer.** These read the cluster and call no model.
+
+| Command | What it shows | Flags |
 |---|---|---|
-| `ai status` / `models` / `tools` / `autonomy` / `budget` | What is installed and reachable, which models and tools exist, and the limits in force | — |
-| `ai key set` / `key status` | Give the platform its model provider key (you are prompted; it is never shown) | `--provider anthropic\|openai\|openrouter\|openai-compatible\|local` (default `anthropic`), `--model`, `--endpoint`, `--from-env` |
-| `ai ask [question]` | One question, one answer | `--raw`, `--no-context` |
-| `ai chat` | A back-and-forth session | — |
-| `ai agent [task]` | An AI that calls read-only platform tools step by step to do a task | `--autonomy read-only\|suggest\|approve-to-apply\|scoped`, `--max-steps`, `--mcp`, `--quiet`, `--yes` |
-| `ai diagnose [app-or-namespace]` | Investigate a problem: pods, logs, events | same as `agent` |
-| `ai explain <kind/name>` | Explain a live resource and its state | same as `agent` |
-| `ai mcp list` / `mcp call <tool>` | List and call the shared MCP tools | `--arg key=value` on `call` |
+| `ai status` (alias `st`) | Each part on its own line: the gateway, the provider key, the agent runtime, the MCP tool servers, the platform models, the primary and secondary model, the autonomy ceiling and your sign-in. Ends with the one next step | `--json` |
+| `ai tools` (alias `capabilities`) | The tools an `ai agent` run may call, which one writes, and the autonomy it runs at | `--json` |
+| `ai autonomy` | The four autonomy levels, which ones this platform allows, and the step and tool-call limits | — |
+| `ai budget` | The per-run limits and autonomy ceiling from `adhar-ai-config`, and the token figures stored with the key. The hourly limits the gateway enforces are in its `agentgateway-budget` policy | `--json` |
+| `ai key status` (aliases `get`, `show`) | Which provider key slots hold a key, never the key, and the primary and secondary model | `--json` |
 
-Flags for every `ai` command: `-n/--namespace` (default `adhar-system`), `--model`, `--endpoint`, `--timeout` (default `3m`), `--insecure`, `--json`.
+**Give it a key.**
+
+| Command | What it does | Flags |
+|---|---|---|
+| `ai key set` | Stores a provider key in OpenBao (`secret/adhar-ai/llm`) and waits up to two minutes for it to reach the gateway. Asks with echo off, never takes the key as an argument, and keeps any key for another provider | `--provider anthropic\|openai\|openrouter\|openai-compatible\|local\|huggingface` (default `anthropic`), `--model` (default: the provider's), `--endpoint` (for `openai-compatible`, which also needs `--model`), `--from-env` (read `$ADHAR_AI_LLM_API_KEY`, or `$ADHAR_HF_TOKEN` for `huggingface`) |
+
+`--provider local` needs no key. `--provider huggingface` stores the token used to download gated models, at `secret/huggingface`.
+
+**Ask and investigate.**
+
+| Command | What it does | Flags |
+|---|---|---|
+| `ai ask [question]` (alias `q`) | One question, one answer. Adds a short summary of this cluster. Reads piped input too: `kubectl get events \| adhar ai ask "explain these"`. Calls no tools | `--no-context` (no cluster summary), `--raw` (only the answer, for piping) |
+| `ai chat` | A conversation that keeps its history. Inside it: `/model <name>`, `/context`, `/clear`, `/save <file>`, `/exit` (or Ctrl-D). Calls no tools | — |
+| `ai agent [task]` (aliases `do`, `investigate`) | An agent: the model calls tools, reads the results and repeats until it can answer. Reads with your kubeconfig; Secret values are hidden. Prints every tool call. At `suggest` and above it may record **one** proposal, which it prints and never pushes | The agent flags below |
+| `ai diagnose [app-or-namespace]` (aliases `triage`, `why`) | `ai agent` with the investigation spelled out: unhealthy pods, container states, crash logs, events, the Argo CD application. Ends with the cause, the evidence and the fix. No argument: whatever is not converged | The agent flags below |
+| `ai explain <kind/name>` | An agent explains one live object, such as `deployment/adhar-console`, and whether it needs attention | The agent flags below |
+
+The agent flags, on `agent`, `diagnose` and `explain`:
+
+| Flag | Default | Effect |
+|---|---|---|
+| `--autonomy <level>` | The platform's ceiling | `read-only`, `suggest`, `approve-to-apply` or `scoped`. Only lowers the ceiling; a level above it is an error |
+| `--max-steps <n>` | The platform's limit (`12`) | Fewer steps for this run. More than the limit is an error |
+| `--mcp` | `false` | Also offer the shared MCP tools from `https://mcp.<host>/mcp`. Known issues: some reads are treated as writes, `gitops_propose_change` is refused, and `catalog_scaffold` runs without a prompt. See [Adhar AI → Limits](/docs/core-concepts/adhar-ai#limits) |
+| `--quiet` | `false` | Print only the answer, not the tool calls |
+| `--yes` | `false` | Record a proposal without asking first. Without it, a shell that is not a terminal (CI) declines every proposal |
+
+**Shared MCP tools.** Check the federated tool endpoint with no model involved. It sends your signed-in token, so it shows only the servers your group may use: 23 tools for `platform-developer`, 37 for `platform-admin`. Every tool is in the [MCP Servers reference](/docs/reference/mcp-servers).
+
+| Command | What it does | Flags |
+|---|---|---|
+| `ai mcp list` (aliases `ls`, `tools`) | The tools the endpoint offers you, with a kind and the first sentence of each description. The kind is guessed from the tool's name and is wrong for four tools: `gitops_sync_status`, `provision_list_xrs` and `provision_xr_status` show as writes, `catalog_scaffold` as a read | — |
+| `ai mcp call <tool>` | Calls one tool by its full name, such as `cluster_list_pods`, and prints the result. A write tool opens its pull request at once: there is no prompt and no autonomy check | `--arg key=value` (repeatable; a value that parses as JSON is sent as JSON, so `true`, `5` and `[…]` keep their types) |
+
+Both use the `ai` flags below: `--endpoint https://mcp.<host>` to go through the public address instead of a port-forward, `--insecure` for a self-signed certificate, and `--timeout` for the time limit of each request.
+
+**Models.** `adhar ai models` (alias `model`) is the same as `ai models list`. Every field of a `Model` is in the [Model API reference](/docs/reference/model-api#command-line).
+
+| Command | What it does | Flags |
+|---|---|---|
+| `ai models list` (alias `ls`) | Every model the platform serves (served names, engine, node, readiness, endpoint) and the external one | `--available` (every built-in model and preset, no cluster needed), `--routes` (how the gateway routes a model name), `--json` |
+| `ai models add <name>` | Serves one more model: a built-in or preset by name, or any open model on Hugging Face. Checks the repository, revision, licence, gating and memory first, and pins the revision | `--hf <owner>/<repo>` (vLLM, GPU), `--revision <sha>`, `--gguf <file>` (llama.cpp, CPU), `--gguf-repo`, `--gguf-revision`, `--task chat\|embedding\|rerank` (default `chat`), `--served-name` (repeatable, default `local/<name>`), `--engine auto\|vllm\|llamacpp` (default `auto`), `--gpus <n>`, `--context-length <n>`, `--dry-run` (print the `Model`, create nothing), `--skip-check` (no Hugging Face check, for mirrors) |
+| `ai models remove <name>` (aliases `rm`, `delete`) | Stops serving a model added with `models add`. Refuses a model from the catalogue in `config.yaml` | — |
+
+Flags for every `ai` command:
+
+| Flag | Default | Effect |
+|---|---|---|
+| `-n, --namespace <ns>` | `adhar-system` | Where the AI layer runs. On `diagnose` and `explain` it is also where the agent looks, and on `models add` where the `Model` is created. Because the CLI also looks for the gateway there, `diagnose -n <other-namespace>` fails to reach it unless you add `--endpoint https://ai.<host>` |
+| `--model <name>` | The platform's primary model | The model to call, such as `local/fast` or `claude-opus-4-5-20251101`. The gateway routes by this name |
+| `--endpoint <url>` | A port-forward to the gateway Service | The gateway's address, such as `https://ai.<host>`. `$ADHAR_AI_ENDPOINT` does the same |
+| `--insecure` | `false` | Skip TLS checks, for the local self-signed certificate |
+| `--timeout <duration>` | `3m` | Time limit for one model call, or one request of `ai mcp` |
+| `--json` | `false` | Machine-readable output, on `status`, `tools`, `budget`, `key status` and `models` |
 
 ```bash
-adhar ai diagnose keycloak
+adhar ai status                                          # what is installed, keyed and reachable
+adhar ai ask "which apps are not healthy, and why?"
+adhar ai diagnose keycloak --autonomy read-only          # investigate; propose nothing
+adhar ai agent "metabase keeps OOMing: propose a fix" --autonomy suggest
+adhar ai mcp call observability_promql --arg 'query=up{job="kubelet"}'
 ```
+
+The CLI's agent prints a proposal; it does not open a pull request. The exception is a shared MCP write tool, offered with `--mcp` or called with `ai mcp call`: it opens a real pull request in Gitea. The Console's **Adhar AI** assistant and the agent runtime open one in Gitea. See [Use Adhar AI](/docs/guides/use-adhar-ai#step-5--let-an-agent-propose-a-fix).
 
 ## Administer: identity, policy and governance
 
@@ -783,6 +844,8 @@ adhar get status >/dev/null 2>&1 || echo "platform unhealthy"
 | `adhar traces` returns nothing for your team | It reads the `adhar` tenant unless told otherwise | `--tenant <organisation>` |
 | `adhar metrics` / `adhar traces` return nothing | Their default URLs point at services that do not exist on Adhar | Port-forward and pass `--prometheus-url` / `--tempo-url` |
 | `adhar up --ha` with a cloud config | The cloud path reads `enableHAMode` from the config instead | Set `globalSettings.enableHAMode: true` |
+| `adhar ai diagnose -n kube-system` says `the AI data plane Service kube-system/adhar-ai-gateway is not there` | `-n` on `ai` commands also says where the AI gateway runs | Add `--endpoint https://ai.<host>`, or name the app instead of the namespace |
+| `adhar ai agent --autonomy approve-to-apply` fails with `above the platform ceiling` | `--autonomy` can only lower the ceiling in `adhar-ai-config` | Use a lower level, or raise the ceiling in Git |
 
 ## Next steps
 

@@ -266,6 +266,17 @@ The word match is broad: "Explain how OAuth tokens work" is rejected.
 
 Wrap calls with [Resilience](/adhar-kit/modules/resilience) if you need retries.
 
+## On an Adhar platform
+
+The module has no Adhar-specific code: it talks to whatever provider the Spring AI starter is set up for. To use the platform's models, or its external provider, use the OpenAI starter and point it at the platform's **AI gateway** instead of a vendor:
+
+- **Address.** Inside the cluster the gateway is `http://adhar-ai-gateway.adhar-system.svc.cluster.local:8080`, and it speaks the OpenAI API under `/v1`. Set the Spring AI OpenAI base URL to it.
+- **Model.** Name a model the gateway routes, such as `local/default`, in the Spring AI chat options. The gateway picks the backend from that name; your service never holds a provider key. See [Adhar AI → The AI gateway](/docs/core-concepts/adhar-ai#the-ai-gateway).
+- **Token.** The gateway refuses any call without a valid token. The value Spring AI sends as its API key must be a Keycloak token, or the ServiceAccount token of an [`AgentWorkload`](/docs/reference/ai-api#agentworkload) (audience `agentgateway`). Any other ServiceAccount is refused. The module does not fetch or refresh this token for you.
+- **The module's own checks still run.** If you also set `model` on an `AiChatRequest`, add that name to `adhar.ai.security.allowed-models`, or the request is rejected before it leaves your service. Add a `adhar.ai.costs.models.<name>` row if you want cost figures for it.
+
+The gateway then applies the platform's masking, budgets and tracing on top of the module's own guardrails and rate limit.
+
 ## Configuration
 
 All keys are under `adhar.ai` (`AiProperties`). These are the keys the code reads:

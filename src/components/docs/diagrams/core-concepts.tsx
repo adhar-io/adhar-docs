@@ -464,6 +464,216 @@ const WfTenancy = () => (
   />
 );
 
+/* ---------------- models: how a request reaches a self-hosted model ---------------- */
+const ModelRequestPath = () => (
+  <Flow
+    label="How a request reaches a self-hosted model. A caller sends an OpenAI-style request with model set to a local name, such as local/default, to the AI gateway at ai.your-domain/v1 with a Keycloak token. The gateway copies the model name from the request body into the x-model header and matches the HTTPRoute the Model composed for that name. The route sends it to the Service model-name on port 8000, and the engine pod on the models node pool answers."
+    caption="Only a Model in adhar-system gets a route on the gateway. A team's Model is reached at its own Service."
+    nodes={[
+      { title: "caller", lines: ['"model": "local/fast"', "OpenAI dialect"], tone: "primary" },
+      { title: "AI gateway", lines: ["ai.<host>/v1", "sign-in, guards, budgets"] },
+      { title: "HTTPRoute", lines: ["model-<name>", "x-model == served name"] },
+      { title: "Service", lines: ["model-<name>:8000", "/v1 and /metrics"] },
+      { title: "engine pod", lines: ["vLLM or llama.cpp", "on the models pool"], tone: "accent" },
+    ]}
+    edges={[{ label: "POST /v1/…", tone: "primary" }, { label: "by name" }, { label: "routes" }, { label: "serves" }]}
+    gap={44}
+  />
+);
+
+/* ---------------- models: the two engines ---------------- */
+const ModelEngines = () => (
+  <Split
+    label="The two engines a Model can run on. vLLM serves the source.huggingface weights on a GPU and is chosen when a Ready node of the models pool has a GPU. llama.cpp serves the source.gguf file, a smaller quantised copy of the weights, on the node's CPUs. With engine auto and both sources given, the cluster decides; a GPU node that appears later moves the model to vLLM."
+    caption="engine: auto picks from the cluster's nodes. engine: vllm or llamacpp pins one."
+    width={760}
+    left={{
+      heading: "vLLM — on a GPU",
+      tone: "primary",
+      items: [
+        "serves source.huggingface",
+        "chosen when a models node has a GPU",
+        "gpus per replica, default 1",
+        "fast; takes a whole GPU",
+      ],
+    }}
+    right={{
+      heading: "llama.cpp — on CPUs",
+      tone: "accent",
+      items: [
+        "serves source.gguf (quantised)",
+        "chosen when there is no GPU",
+        "memory request from minMemory",
+        "slower; runs on any models node",
+      ],
+    }}
+  />
+);
+
+/* ---------------- models: what happens after you apply a Model ---------------- */
+const ModelLifecycle = () => (
+  <Pipeline
+    label="What happens after you apply a Model. Crossplane composes a cache volume, a Deployment, a Service, a ServiceMonitor and alerts. The download init container fetches the pinned weights into the cache volume once; a restart reuses them. The engine then loads the weights; its health check answers only when the model is loaded. When every replica is ready the Model is Ready and its phase is Serving."
+    caption="kubectl logs deploy/model-<name> -c download shows the download; -c server shows the engine."
+    stages={[
+      { name: "Model", detail: "you apply it", guarantee: "checked by the\nAPI server", tone: "primary" },
+      { name: "composed", detail: "PVC, Deployment, Service", guarantee: "plus monitor\nand alerts" },
+      { name: "download", detail: "init container", guarantee: "pinned weights,\nfetched once" },
+      { name: "load", detail: "engine starts", guarantee: "/health answers\nwhen loaded" },
+      { name: "Serving", detail: "Ready=True", guarantee: "every replica\nready", tone: "accent" },
+    ]}
+  />
+);
+
+/* ---------------- models: how adhar up picks the models node ---------------- */
+const ModelPoolChoice = () => (
+  <Ladder
+    label="How adhar up picks the models node with placement auto. First it looks for the smallest GPU machine that holds the largest model and that the account has GPU quota for. If there is none, it takes the high-memory CPU node, but only if every model in the catalog fits on it. If neither fits the account, it skips the pool and turns self-hosted models off for that bring-up, with a warning. placement gpu or cpu forces one choice and fails the preflight instead of skipping."
+    heading={["adhar up asks", "what happens"]}
+    caption="Nothing is written back to config.yaml: the next adhar up decides again."
+    width={760}
+    boxW={240}
+    rungs={[
+      { name: "GPU quota?", detail: "smallest GPU that fits", tone: "primary",
+        adds: ["yes: build a GPU node;", "vLLM serves the big model"] },
+      { name: "CPU node holds it?", detail: "8 vCPU / 64 GiB type",
+        adds: ["yes: build the CPU node;", "llama.cpp serves every model"] },
+      { name: "neither fits", detail: "placement auto only", tone: "accent",
+        adds: ["no pool; models off for this", "bring-up; a warning says why"] },
+    ]}
+  />
+);
+
+/* ---------------- Adhar AI: the layers, from the ways in to the models ---------------- */
+const AiSurfaces = () => (
+  <Stack
+    label="The parts of Adhar AI, top to bottom. People and programs come in through the adhar ai CLI, the Console assistant, an IDE or other MCP client, k8sgpt, PR-Agent and their own agents. The adhar-ai package runs the agent runtime and eight MCP tool servers, which read the platform and open Gitea pull requests. Every model call and every federated tool call passes the AI gateway, agentgateway, which checks identity, applies guardrails and budgets, routes by model name and records a trace. Underneath are the models: the platform's own local models and, if you add a key, an external provider."
+    caption="Every arrow into a model or a federated tool goes through the gateway. Nothing calls a provider directly."
+    width={760}
+    layers={[
+      { name: "Ways in", items: "adhar ai CLI · Console assistant · IDE / MCP client · k8sgpt · PR-Agent · your agents", tone: "primary" },
+      { name: "Agents and tools (adhar-ai)", items: "agent runtime · 8 MCP tool servers · knowledge search · Gitea pull requests" },
+      { name: "AI gateway (agentgateway)", items: "who are you · may you · guardrails · budgets · route by model name · traces", tone: "accent" },
+      { name: "Models", items: "local/* (the platform's own) · claude-* · gpt-* / openai/* (with a key)" },
+    ]}
+  />
+);
+
+/* ---------------- Adhar AI: what the gateway does to one request ---------------- */
+const AiGatewayChecks = () => (
+  <Pipeline
+    label="What the AI gateway does to one model request. It checks the token: a Keycloak login or a Kubernetes ServiceAccount token made for the gateway. It checks the caller may make the call: the platform-developer or platform-admin group, or a grant for that service. It masks secrets in the prompt and counts personal data. It counts the request against the caller's budget and answers 429 when the budget is used up. Then it reads the model name from the request and sends it to the matching model."
+    caption="A failed check stops the request: 401 for no or bad token, 403 for no permission, 429 for no budget left."
+    stages={[
+      { name: "token", detail: "Keycloak or SA", guarantee: "401 if missing\nor not valid", tone: "primary" },
+      { name: "permission", detail: "group or grant", guarantee: "403 if not\nallowed" },
+      { name: "guardrails", detail: "mask secrets", guarantee: "personal data\ncounted, not blocked" },
+      { name: "budget", detail: "requests, tokens", guarantee: "429 when\nused up" },
+      { name: "route", detail: "by model name", guarantee: "local/*, claude-*,\ngpt-*", tone: "accent" },
+    ]}
+  />
+);
+
+/* ---------------- Adhar AI: the autonomy ladder ---------------- */
+const AiAutonomy = () => (
+  <Ladder
+    label="The four autonomy levels, from least to most freedom. read-only: the agent gets no write tool. suggest, the default: it may propose one change, and the run then stops for a person. approve-to-apply: it may keep working after a proposal to check it; a person still merges every pull request. scoped: it runs unattended but only inside a narrower allow-list, which is empty by default, so it may write nothing until an operator fills it in."
+    heading={["level", "what the agent may do"]}
+    caption="The level set in Git is a ceiling. A run may ask for less, never more."
+    width={760}
+    boxW={210}
+    rungs={[
+      { name: "read-only", detail: "look and answer",
+        adds: ["no write tool is offered at all"] },
+      { name: "suggest", detail: "the default", tone: "primary",
+        adds: ["one proposal, then the run stops", "so a person reads one change"] },
+      { name: "approve-to-apply", detail: "keep going",
+        adds: ["keeps working to check its proposal;", "a person still merges every one"] },
+      { name: "scoped", detail: "unattended", tone: "accent",
+        adds: ["only inside writePolicy.scoped,", "which is empty until you fill it"] },
+    ]}
+  />
+);
+
+/* ---------------- Adhar AI: one MCP tool call, from client to platform ---------------- */
+function AiMcpPath() {
+  const gx = 420; // left edge of both server groups
+  const gw = 244;
+  const bw = 106;
+  const bh = 38;
+  const col = [gx + 10, gx + 10 + bw + 10];
+  const readY = 14;
+  const writeY = 186;
+  const rows = (top: number) => [top + 30, top + 30 + bh + 10];
+  const read = ["cluster", "observability", "cost", "delivery"];
+  const write = ["gitops", "provision", "security", "catalog"];
+  const rx = 700;
+  const arrow = { stroke: C.strong, strokeWidth: 1.5, fill: "none", markerEnd: "url(#dk-arrow)" };
+
+  return (
+    <Frame width={830} height={360} minWidth={640}
+      label="One MCP tool call. An MCP client, such as Claude Code, an IDE or adhar ai mcp, sends a request with a bearer token to the AI gateway at mcp.<host>/mcp. The gateway checks the token and filters the tools by the caller's Keycloak group. platform-developer and platform-admin may use the four read-only servers: cluster, observability, cost and delivery. Only platform-admin may use the four servers that can open pull requests: gitops, provision, security and catalog. The servers read the platform's APIs with the shared adhar-ai account, and the write servers open pull requests in Gitea as adhar-ai-bot.">
+      <Box x={16} y={140} w={150} h={76} title="MCP client"
+        lines={["Claude Code, IDE,", "adhar ai mcp"]} tone="primary" />
+      <line x1={170} y1={178} x2={206} y2={178} {...arrow} />
+      <Caption x={188} y={168} anchor="middle">token</Caption>
+
+      <Box x={210} y={116} w={172} h={124} title="AI gateway"
+        lines={["mcp.<host>/mcp", "checks the token,", "shows each group", "only its servers"]} tone="accent" />
+      <path d={`M 386 160 L 400 160 L 400 ${readY + 70} L ${gx - 4} ${readY + 70}`} {...arrow} />
+      <path d={`M 386 198 L 400 198 L 400 ${writeY + 70} L ${gx - 4} ${writeY + 70}`} {...arrow} />
+
+      <rect x={gx} y={readY} width={gw} height={136} rx={12} fill="none"
+        stroke={C.line} strokeWidth={1.25} strokeDasharray="5 4" />
+      <Caption x={gx + 12} y={readY + 19} weight={600}>developer and admin: read only</Caption>
+      {read.map((name, i) => (
+        <Box key={name} x={col[i % 2]} y={rows(readY)[Math.floor(i / 2)]} w={bw} h={bh}
+          title={name} titleSize={12} />
+      ))}
+
+      <rect x={gx} y={writeY} width={gw} height={136} rx={12} fill="none"
+        stroke={C.line} strokeWidth={1.25} strokeDasharray="5 4" />
+      <Caption x={gx + 12} y={writeY + 19} weight={600}>admin only: reads and one write</Caption>
+      {write.map((name, i) => (
+        <Box key={name} x={col[i % 2]} y={rows(writeY)[Math.floor(i / 2)]} w={bw} h={bh}
+          title={name} titleSize={12} />
+      ))}
+
+      <Box x={rx} y={40} w={114} h={96} title="platform APIs"
+        lines={["Kubernetes,", "Prometheus,", "Loki, Tempo,", "OpenCost"]} titleSize={12} />
+      <Box x={rx} y={232} w={114} h={76} title="Gitea"
+        lines={["pull request", "by adhar-ai-bot"]} tone="accent" titleSize={12} />
+      <line x1={gx + gw + 4} y1={readY + 70} x2={rx - 4} y2={readY + 70} {...arrow} />
+      <Caption x={(gx + gw + rx) / 2} y={readY + 62} anchor="middle">read</Caption>
+      <line x1={gx + gw + 4} y1={writeY + 84} x2={rx - 4} y2={writeY + 84} {...arrow} />
+      <Caption x={(gx + gw + rx) / 2} y={writeY + 76} anchor="middle">PR</Caption>
+      <line x1={gx + gw + 4} y1={writeY + 40} x2={rx - 4} y2={128}
+        stroke={C.strong} strokeWidth={1.5} strokeDasharray="4 4" markerEnd="url(#dk-arrow)" />
+
+      <Caption x={16} y={348}>
+        A tool you may not use is left out of your list. Every server reads with the shared adhar-ai account.
+      </Caption>
+    </Frame>
+  );
+}
+
+/* ---------------- Adhar AI: how an agent's change reaches the cluster ---------------- */
+const AiWritePath = () => (
+  <Flow
+    label="How a change proposed by an agent reaches the cluster. The agent calls a write tool, such as propose_change. The tool opens a pull request in the platform's Gitea, as the adhar-ai-bot account, on a branch named adhar-ai/ and only in the packages or environments repositories. A person reviews and merges it. Argo CD then applies the merged change to the cluster, exactly as it does for a person's change."
+    caption="The agent holds no credential that can change the cluster. Its only write is a pull request."
+    nodes={[
+      { title: "agent", lines: ["calls a write tool", "propose_change"], tone: "primary" },
+      { title: "Gitea pull request", lines: ["by adhar-ai-bot", "packages / environments"] },
+      { title: "a person", lines: ["reviews", "and merges"] },
+      { title: "Argo CD", lines: ["applies what", "Git now says"] },
+      { title: "cluster", lines: ["changed only", "from Git"], tone: "accent" },
+    ]}
+    edges={[{ label: "opens", tone: "primary" }, { label: "review" }, { label: "merge" }, { label: "sync" }]}
+    gap={44}
+  />
+);
+
 export const core_concepts = {
   "cc-lifecycle-loop": LifecycleLoop,
   "cc-handoff-artifacts": HandoffArtifacts,
@@ -480,6 +690,15 @@ export const core_concepts = {
   "ncc-wf-durable-path": WfDurablePath,
   "ncc-wf-step-pod": WfStepPod,
   "ncc-wf-tenancy": WfTenancy,
+  "ncc-model-request-path": ModelRequestPath,
+  "ncc-model-engines": ModelEngines,
+  "ncc-model-lifecycle": ModelLifecycle,
+  "ncc-model-pool-choice": ModelPoolChoice,
+  "ncc-ai-surfaces": AiSurfaces,
+  "ncc-ai-gateway": AiGatewayChecks,
+  "ncc-ai-autonomy": AiAutonomy,
+  "ncc-ai-write-path": AiWritePath,
+  "ncc-ai-mcp-path": AiMcpPath,
   "nsv-batch-node-pool": BatchNodePool,
   "nsv-batch-history": BatchHistory,
   "nsv-batch-profiles": BatchProfiles,

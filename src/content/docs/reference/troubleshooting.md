@@ -48,14 +48,15 @@ kubectl get adharplatform -n adhar-system -o yaml
 | `adhar up` was interrupted, or `failed installing <component>` | [Install and provisioning](#install-and-provisioning) |
 | `Gitea not ready`, `CrossplaneReady` stays false, nothing gets created | [Install and provisioning](#install-and-provisioning) |
 | `adhar cluster list` prints `No clusters found` | [Install and provisioning](#install-and-provisioning) |
-| Argo CD is empty, every app is `OutOfSync`, a sync is stuck | [Argo CD and GitOps](#argocd-and-gitops) |
-| SSO login works but the Argo CD application list is empty | [Argo CD and GitOps](#argocd-and-gitops) |
+| Argo CD is empty, every app is `OutOfSync`, a sync is stuck | [Argo CD and GitOps](#argo-cd-and-gitops) |
+| SSO login works but the Argo CD application list is empty | [Argo CD and GitOps](#argo-cd-and-gitops) |
 | `HTTP 000` on every URL, HTTPS fails, a service has no URL | [DNS, TLS and reachability](#dns-tls-and-reachability) |
 | Pods `Pending`, `exceed max volume count`, a node keeps going `NotReady` | [Capacity](#capacity) |
 | The autoscaler does nothing | [The autoscaler is not scaling](#the-autoscaler-is-not-scaling) |
 | Every SSO login returns 503 | [Storage saturation](#storage-saturation) |
 | `ExternalSecret` in `SecretSyncedError` | [Secrets and OpenBao](#secrets-and-openbao) |
 | A deploy or an `HTTPRoute` is rejected by an admission webhook | [Policy denials](#policy-denials) |
+| `adhar ai` says no key, 401, 403 or 429; an agent refuses a proposal | [Adhar AI](#adhar-ai) |
 | A test user cannot sign in, a `Project` is refused for quota, `adhar traces` is empty | [Common mistakes](#common-mistakes) |
 
 ## How the platform comes up
@@ -311,6 +312,50 @@ adhar compliance --failures-only    # the same data, per control
 adhar policy list                   # every CEL policy and its action
 kubectl get validatingpolicies,imagevalidatingpolicies
 kubectl get clusterpolicies.kyverno.io,policies.kyverno.io -A   # old policies: should be empty, or the type not found
+```
+
+## Adhar AI
+
+Start with `adhar ai status`. It checks each part of the AI layer on its own and ends with the next step to take. See [Adhar AI](/docs/core-concepts/adhar-ai) for how the parts fit.
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `adhar ai status` shows `AI data plane (agentgateway)` as `absent` | The AI packages are off. They are off in the local profile | `adhar stack enable openbao adhar-ai agentgateway`, then `adhar upgrade` (locally; OpenBao keeps the key) |
+| `Provider key` is `absent`, or the `adhar-ai-llm` ExternalSecret is `Degraded` with `could not get secret data from provider` | No key entry exists at `secret/adhar-ai/llm`, and the platform serves no models of its own | `adhar ai key set`. On a cloud with your own models on, `adhar up` writes a keyless entry for you |
+| `the secrets backend pod adhar-system/openbao-0 is not there` from `adhar ai key set` | OpenBao is off, which is the local default | Turn on `openbao` and run `adhar upgrade` first |
+| `the AI data plane requires a platform token and this shell has no session` | You are not signed in. The gateway refuses every call without a token | `adhar auth login <username>` (add `--insecure` locally) |
+| `the AI data plane rejected the platform token (401)` | Your token expired, or no key is set for the provider behind that model | Sign in again; then `adhar ai key status` |
+| `the AI data plane refused this call (403)` | You are not in `platform-developer` or `platform-admin`. Viewers may not call models | Ask an admin to add you to a group. Write tools need `platform-admin` |
+| `the platform token budget for this user is exhausted (429)` | Your kind of caller used up its requests per minute or tokens per hour at the gateway | Wait for the window to move on, or raise the limit in `agentgateway-budget`. See [Use Adhar AI](/docs/guides/use-adhar-ai#step-6--set-a-budget) |
+| A `gpt-*` or `openai/*` model fails with `missing OPENAI_API_KEY value` or `service not found`, while `claude-*` works | Only the Anthropic slot holds a key | `adhar ai key set --provider openai` (or `openrouter`), or call a model you have a key for |
+| A `local/*` model answers 503 | No `Model` serves that name, and `llm-d` is off | `adhar ai models list`; see [Self-Hosted Models](/docs/core-concepts/models) |
+| `Credentials were redacted from this prompt before it left the cluster` | A guardrail masked something that looks like a key, token or password | Expected. Do not paste credentials into prompts |
+| `autonomy "…" is above the platform ceiling "suggest"` | `--autonomy` can only lower the ceiling in `adhar-ai-config` | Use a lower level, or raise `autonomy.default` in the stack and run `adhar upgrade` |
+| `--max-steps N exceeds the platform's limit` | The step limit can only be lowered | Use a smaller number, or raise `limits.maxSteps` in the stack |
+| `declined: not an interactive terminal (pass --yes …)` | The CLI asks before recording a proposal, and a script cannot answer | Pass `--yes` |
+| `refused: repo … is outside the platform write policy` | Proposals may only touch `packages/` and `environments/` | Expected for a service's own repository: the answer describes the change instead |
+| With `--mcp`, `gitops_sync_status` or a `provision_*` read is refused, or `gitops_propose_change` says `a proposal needs both repo and path` | A known issue: the CLI treats those tools as writes, and checks the write for a single `path` | Leave out `--mcp`, or use the Console's **Adhar AI** assistant |
+| `▲ no tools were called: this answer was not checked against the cluster` | A small model answered without looking anything up | Use a larger model with `--model`, or add a provider key |
+| The Console assistant keeps asking you to enable a tool that is installed | The runtime lists MCP tools when it starts, and an MCP server restarted after it | `kubectl -n adhar-system rollout restart deployment adhar-ai-runtime` |
+| `adhar ai mcp list` says `the endpoint offers no tools` | The MCP servers are not running, or one of the eight `adhar-ai-mcp-*` Services is missing, which stops the gateway accepting the whole tool backend | `adhar stack status adhar-ai`; it heals once all eight Services exist |
+| An MCP client (Claude Code, Cursor, VS Code) gets **401** on every call after working for a while | The token it was given has expired. A token lasts 30 minutes, and a client keeps the copy you gave it | Run `adhar auth token` and give the client the new token. For Claude Code, `claude mcp remove adhar` and add it again. See [Connect your own MCP client](/docs/reference/mcp-servers#connect-your-own-mcp-client) |
+| An MCP client gets **403** on every call | Your token is in neither `platform-developer` nor `platform-admin` | `adhar auth token --show` lists your groups. Ask an admin to add you |
+| Only 23 MCP tools; no `gitops_*`, `provision_*`, `security_*` or `catalog_*` tools, not even their reads | Expected for `platform-developer`: the gateway keeps those four servers for `platform-admin` | Ask for `platform-admin` if you need them. See [Who sees which servers](/docs/reference/mcp-servers#who-sees-which-servers) |
+| An `AgentWorkload` sees no tools, or not the server it needs | Its `tools.allow` is empty, or does not name that server | Add the server name to `spec.parameters.tools.allow` and commit |
+| An MCP tool answers `installed: false` or `available: false` | The package behind it (Tekton, kpack, Kargo, k8sgpt or the `Model` API) is not installed. This is an answer, not a failure | Turn on the package named in `note`, or ignore it if you do not use it |
+| An `observability_*` tool answers `NoObservabilityTenant` | The caller's token names no organisation. Every `AgentWorkload` token is like this | Ask from a person's account. For agents, see [MCP Servers → Limits](/docs/reference/mcp-servers#limits) |
+| An MCP write answers `WriteNotPermitted: repo '…' is not in the allowed set` or `path '…' … is outside the allowed prefixes` | Writes may only target the `packages` and `environments` repositories | Use one of those repositories. A service's own repository cannot be a target |
+| The agent says autonomy is `read-only` and refuses a write, though you are `platform-admin` | The runtime or CLI ceiling, or the level you picked, is `read-only`. A direct MCP call does not check autonomy, but agent runs do | `adhar ai autonomy`; pick `suggest` or higher, within the ceiling |
+| With `--mcp`, the agent opened a `catalog_scaffold` pull request without asking | A known issue: the CLI treats `catalog_scaffold` as a read, so it skips the prompt and the autonomy check | Close the pull request if unwanted. Leave out `--mcp` for runs that must not write |
+| The Console says the runtime granted a lower level than you picked | The ceiling is lower, or you are not in `platform-admin`, or you sent no token | `adhar ai autonomy`, `adhar auth whoami` |
+
+**Check:**
+
+```bash
+adhar ai status                                           # every part, and the next step
+adhar ai key status                                       # which key slots are set
+kubectl -n adhar-system get externalsecret adhar-ai-llm   # Ready once a key entry exists
+kubectl -n adhar-system logs deploy/adhar-ai-runtime --tail=50
 ```
 
 ## Common mistakes

@@ -288,6 +288,7 @@ One flat block for the whole platform.
 | `enableHAMode` | true/false | `false` | No | Runs the foundation with extra copies: Argo CD's HA install (two application controllers, three Redis copies, disruption budgets), a two-instance database for Gitea, two Crossplane copies. The control plane stays one machine. See [Production](/docs/operations/production#ha-mode) | `true` |
 | `dnsProvider` | text | empty | No | Who runs public DNS for `defaultHost`, used for DNS records and wildcard certificates. See the values below | `cloudflare` |
 | `batch` | block | — | No | How much of the cluster batch jobs may hold. See [globalSettings.batch](#globalsettingsbatch) | — |
+| `ai` | block | models on for a cloud, off on Kind | No | The platform's own models and an optional external AI provider. See [globalSettings.ai](#globalsettingsai) | — |
 | `adharContext` | text | `adhar-mgmt` | Yes (default fills it) | **Not read.** Checked for being non-empty, then ignored. It does not name the kube-context | `adhar-mgmt` |
 | `defaultHttpPort` | number | `80` | Yes (default fills it) | **Not read.** Must be 1–65535. A cloud platform always uses 80 and 443 | `80` |
 | `defaultHttpsPort` | number | `8443` | Yes (default fills it) | **Not read.** Must be 1–65535. A cloud platform always serves HTTPS on 443, so URLs have no port | `443` |
@@ -332,6 +333,62 @@ globalSettings:
 ```
 
 Rules: every value must be a valid quantity above zero. A `prodDeserved` value larger than `capacity` is rejected. A value below `4500m` / `7Gi` is accepted, but `adhar up` warns that a prod job of that size could never take its share back. See [Batch Jobs](/docs/core-concepts/batch#capacity-and-priority).
+
+### globalSettings.ai
+
+Sets the platform's **self-hosted models**: open language models that run inside your cluster, on a node group of their own called `models`. It also turns on an optional **external provider** (Anthropic, OpenAI, OpenRouter or any OpenAI-compatible service) behind them. It applies to every environment in the file. See [Self-Hosted Models](/docs/core-concepts/models).
+
+```yaml
+globalSettings:
+  ai:
+    models:
+      enabled: true          # unset: true on a cloud, false on Kind and with clusterMode: provided
+      placement: auto        # auto | gpu | cpu
+      machineType: ""        # CPU models machine; empty = the cloud's 8 vCPU / 64 GiB type
+      gpuMachineType: ""     # GPU models machine; empty = the smallest that holds the largest model
+      nodes: 1               # machines in the models pool
+      default: qwen4         # the catalogue entry that also answers local/default
+      catalog:               # unset = qwen4, fast, embedding
+        - qwen4
+        - fast
+        - embedding
+        # - llama            # a preset; gated, so it needs ADHAR_HF_TOKEN
+    external:
+      enabled: false
+      # provider: openrouter # anthropic | openai | openrouter | openai-compatible
+      # model: <model id>
+      # endpoint: ""         # required for openai-compatible
+```
+
+`ai.models`:
+
+| Key | Type | Default | Required | What it does | Example |
+|---|---|---|---|---|---|
+| `enabled` | true/false | `true` on every cloud; `false` on `kind` and with `clusterMode: provided` | No | Serve models on this platform. A value you write wins. On Kind no node can hold them, so leave it off there | `true` |
+| `placement` | text | `auto` | No | `auto`: a GPU machine when the account has GPU quota for one, else the CPU machine if the whole catalogue fits it, else no pool and models off for this bring-up (with a warning). `gpu` or `cpu` forces one, and fails the preflight when it cannot be built | `cpu` |
+| `machineType` | text | the cloud's high-memory CPU type | No | The CPU models machine | `n2-highmem-16` |
+| `gpuMachineType` | text | the smallest listed GPU type that holds the largest model | No | The GPU models machine | `a2-ultragpu-1g` |
+| `nodes` | whole number | `1` | No, `0` or more (`0` means `1`) | How many machines the models pool has. The node autoscaler keeps it at this size | `2` |
+| `default` | text | `qwen4` when listed, else the first chat model | No | The catalogue entry that also answers `local/default`. Must be a chat model in the catalogue | `fast` |
+| `catalog` | list | `qwen4`, `fast`, `embedding` | No | The models to serve. Each item is a built-in or preset name, an object naming one with fields to change, or an object with a new `name` and every field. The fields are those of the [Model API](/docs/reference/model-api#specparameters) | see above |
+
+`ai.external`:
+
+| Key | Type | Default | Required | What it does | Example |
+|---|---|---|---|---|---|
+| `enabled` | true/false | `false` | No | Use an external provider: the secondary model when models are on, the primary when they are off | `true` |
+| `provider` | text | `ADHAR_AI_LLM_PROVIDER`, else read from the key's prefix | No | `anthropic`, `openai`, `openrouter` or `openai-compatible` | `openrouter` |
+| `model` | text | `ADHAR_AI_LLM_MODEL`, else the provider's default | No | The model at the provider | `openai/gpt-4o-mini` |
+| `endpoint` | text | `ADHAR_AI_LLM_ENDPOINT`, else the provider's default | Yes for `openai-compatible` when enabled | The provider's base URL | `https://llm.example.com/v1` |
+
+Rules:
+
+- **Keys never go in this file.** The external provider's key comes from `ADHAR_AI_LLM_API_KEY` before `adhar up`, or `adhar ai key set` later. The Hugging Face token for gated models comes from `ADHAR_HF_TOKEN`.
+- **The catalogue is checked twice.** `adhar config validate` checks each entry's shape: names, served names, pinned 40-character revisions, and the default. `adhar up` then checks each against Hugging Face before it builds anything, and stops on a gated model with no token, a missing revision, or a model no models machine can hold.
+- **The node group name `models` is reserved.** Size the pool here, not in `nodeGroups`.
+- **To change the catalogue** of a running platform, edit this block and run `adhar up -f <file>` again. `adhar upgrade` does not read the file.
+
+The machine types and quotas on each cloud are in [Providers Overview → Models node pool](/docs/providers/overview#models-node-pool). Every key is in the [Model API reference](/docs/reference/model-api#configyaml-globalsettingsai).
 
 ### providers
 
@@ -676,7 +733,7 @@ environments:
 
 | Key | Type | Default | Required | What it does |
 |---|---|---|---|---|
-| `name` | text | — | Yes | Lower-case letters, digits and `-`, at most 20 characters, unique. `workers` and `batch` are reserved |
+| `name` | text | — | Yes | Lower-case letters, digits and `-`, at most 20 characters, unique. `workers`, `batch` and `models` are reserved |
 | `machineType` | text | the provider's worker size | No | The group's machine size |
 | `count` | whole number | — | Yes, at least 1 | Machines to start with |
 | `labels` | map | — | No | Labels on the group's machines |
@@ -1181,6 +1238,7 @@ Pass the same `--name` you gave `adhar up`. `--purge-orphaned-volumes` also dele
 | Credentials already on disk | A path, not a value: `credentials_file`, `clientSecretFile`, `serviceAccountKeyFile`. Keep the file itself out of Git |
 | No long-lived credential at all | Workload identity: `useManagedIdentity` / `useAzureCLI` (Azure), `useApplicationDefault` (GCP), an instance role or `AWS_PROFILE` (AWS) |
 | Secrets your apps need while running | External Secrets, reading from the platform's secret store. Git holds a pointer; the store holds the value |
+| An AI provider key, or a Hugging Face token for gated models | `ADHAR_AI_LLM_API_KEY` and `ADHAR_HF_TOKEN` before `adhar up`, or `adhar ai key set` later. Both land in the platform's secret store |
 
 The inline credential fields (`token`, `accessKeyId`, `secretAccessKey`, `sessionToken`, `clientSecret`, `serviceAccountKey`) are for quick experiments only. They are removed before the provider settings are saved in the cluster as the `adhar-cluster-spec` ConfigMap. The credential paths `credentials_file` and `serviceAccountKeyFile` are removed too.
 
@@ -1189,6 +1247,8 @@ The inline credential fields (`token`, `accessKeyId`, `secretAccessKey`, `sessio
 ## Changing what the platform ships
 
 This file sets the cluster's shape, not what runs on it. To turn a package on or off, edit a copy of the stack and run `adhar upgrade`, as in [Quick Start](/docs/getting-started/quick-start). [Customization](/docs/operations/customization) covers chart values and your own packages.
+
+One block is the exception: `globalSettings.ai.models` turns the `adhar-models` package on or off and writes its catalogue, whatever the profile says. See [globalSettings.ai](#globalsettingsai).
 
 ## Troubleshooting
 
@@ -1216,6 +1276,9 @@ This file sets the cluster's shape, not what runs on it. To turn a package on or
 | The autoscaler ignores `minWorkers` from the template | The environment has its own `autoscaling` block, which replaces the template's | Write the whole block wherever you write it |
 | `"workers" is the primary node group` | A `nodeGroups` entry named `workers` | Size `workers` with `nodeCount` and `nodeSize`; use `nodeGroups` only for extra groups |
 | `a batch pool needs at least 1 node` | `batchPool.minNodes: 0` | Set `minNodes: 1` or more |
+| `"models" is reserved for the models node pool` | A `nodeGroups` entry named `models` | Size the models pool with `globalSettings.ai.models` |
+| `globalSettings.ai.models.catalog: … must be a 40-character commit SHA (pin it)` | A catalogue entry names a branch such as `main` | Use the commit SHA from the model's page on Hugging Face |
+| `adhar up` warns "Self-hosted models are OFF for this platform" | `placement: auto` found no GPU quota and no room for the CPU models machine | Raise the quota it names, or set `placement: cpu` with a `machineType`, then run `adhar up` again |
 | `the prod share is larger than the batch ceiling` | `globalSettings.batch.prodDeserved` above `capacity` | Lower `prodDeserved` or raise `capacity` |
 | `autoScale: "true"` in `clusterConfig` does nothing | Nothing reads that key | Use the `autoscaling:` block |
 | Install stops with an error about `oidcAuth` | Refused on purpose: Kubernetes would wait for a Keycloak that does not exist yet | Remove it. Turn on OIDC once the platform runs |

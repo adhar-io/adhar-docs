@@ -134,6 +134,24 @@ The default is node-local, a folder on the machine's own disk. A cloud disk uses
 
 The trade-off: a node-local volume **does not survive its node**, and it cannot grow in place. Data is kept safe by CNPG replication plus backups to object storage. A workload that needs a network disk sets `storageClassName: adhar-block`. Civo in compute mode and the custom provider have no cloud CSI, so node-local is all there is.
 
+### Models node pool
+
+A cloud platform serves its own [self-hosted models](/docs/core-concepts/models) on a node group of their own, `models`, sized by `globalSettings.ai.models`. With `placement: auto`, `adhar up` builds a **GPU** machine when the account has GPU quota for one, and otherwise the **high-memory CPU** machine. A **GPU** is a chip that runs a model much faster than CPUs; clouds ration it with a quota, which is 0 on most new accounts.
+
+| Cloud | CPU machine | Smallest GPU machine | GPU quota to raise | Rule worth knowing |
+|---|---|---|---|---|
+| GCP | `n2-highmem-8` | `a2-ultragpu-1g` (1 × A100 80 GB) | `NVIDIA_A100_80GB_GPUS` in the region, and `GPUS_ALL_REGIONS` | The 200 GB `pd-balanced` disk counts against `SSD_TOTAL_GB`. GKE installs its own NVIDIA device plugin |
+| AWS | `r6i.2xlarge` | `p5.4xlarge` (1 × H100) | `L-417A185B` Running On-Demand P instances, in vCPUs | `p5.4xlarge` is On-Demand only in `eu-west-2`, `ap-south-1`, `ap-southeast-3`, `ap-northeast-1` and `sa-east-1` |
+| Azure | `Standard_E8bds_v5` | `Standard_NC24ads_A100_v4` (1 × A100 80 GB) | The size's family vCPUs, and Total Regional vCPUs | The disk is 256 GiB Premium SSD |
+| DigitalOcean | `m-8vcpu-64gb` | `gpu-h100x1-80gb` | None published: the size must be in your account's size list | GPU droplets exist only in `nyc2`, `ams3` and `tor1` |
+| Civo | compute `g3.2xlarge` (32 GB); managed `g4c.kube.large` | managed only: `an.g1.l40s.kube.x1` (1 × L40S 48 GB) | Off on a new account; ask Civo support | The compute-mode CPU machine is too small for the default catalogue, so `auto` builds no pool there |
+
+- **Kind** has no models pool, and models are off there.
+- **`clusterMode: provided`** builds no pool: label and taint one of your nodes yourself to serve models.
+- **No quota for either machine** with `placement: auto`: no pool is built, self-hosted models are off for that bring-up, and `adhar up` warns you with what was short.
+
+Every machine type, quota and rule is in the [Model API reference](/docs/reference/model-api#models-node-pool).
+
 ### Inside a provider
 
 `platform/providers/interface.go` declares one Go `Provider` interface. Each of `kind/`, `aws/`, `azure/`, `gcp/`, `digitalocean/`, `civo/` and `custom/` implements it:
@@ -171,7 +189,7 @@ Every cloud needs three things from you:
 
 1. **Credentials.** Give them through environment variables, a file path or workload identity. Never put them in `config.yaml`; that file gets committed.
 2. **A DNS zone** (recommended). `globalSettings.defaultHost` should be a subdomain, such as `platform.example.com`, that you **delegate** to the cloud's DNS. Delegating means adding NS records at your registrar that say "the cloud answers for this name". Without it, the platform runs on a self-signed certificate. cert-manager issues a trusted one by itself once DNS is fixed.
-3. **Quota.** A **quota** is the cloud's limit on how much you may run. You need enough vCPU and machines for `maxWorkers`, not only the starting size. New accounts often start low (AWS 5 vCPU, Azure 4, GCP 12 project-wide).
+3. **Quota.** A **quota** is the cloud's limit on how much you may run. You need enough vCPU and machines for `maxWorkers`, not only the starting size. New accounts often start low (AWS 5 vCPU, Azure 4, GCP 12 project-wide). Self-hosted models add one [models machine](#models-node-pool), and a GPU machine needs GPU quota of its own.
 
 > **Warning: the parent domain must resolve.** Let's Encrypt reads CAA records up the tree, so issuing `*.platform.example.com` also asks about `example.com`. If `example.com` is delegated to nameservers that hold no zone for it, orders fail with `SERVFAIL looking up CAA`. Check with `dig +short NS <host>` and `dig +noall +comment CAA <apex>`. An empty answer is correct; SERVFAIL is not.
 

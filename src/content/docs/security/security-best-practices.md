@@ -59,6 +59,8 @@ Each control stops one specific attack. Knowing the attack tells you what a gap 
 | Cosign verification | An image that never came out of your pipeline |
 | Pod Security Standards (Baseline) | Escape from a container through privileged mode, hostPath or host namespaces |
 | Falco / Tetragon | Attacker behaviour after a break-in that no policy covered |
+| Read-only AI agents that write only through pull requests | Text planted in a log or an issue steering an AI agent into changing the cluster. See [AI agents](#ai-agents) |
+| AI gateway: token check, group rules, prompt masking, budgets | Anyone calling a paid model, a provider key leaking to a laptop or a prompt, and a looping agent running up a bill |
 
 ## Identity and access
 
@@ -220,13 +222,13 @@ A platform built before these limits existed gets them with `adhar upgrade`.
 
 For people who sign in to OpenBao itself, OpenBao maps Keycloak groups to policies:
 
-| Group | Rights on `secret/*` | Platform-owned paths (`adhar/*`, `adhar-ai/*`, `vllm/*`) |
+| Group | Rights on `secret/*` | Platform-owned paths (`adhar/*`, `adhar-ai/*`, `vllm/*`, `huggingface`) |
 |---|---|---|
 | `platform-admin` | Full | Full |
 | `platform-developer` | create, read, update, delete, list, patch | Explicit `deny` on `secret/data/…` and `secret/metadata/…` |
 | `platform-viewer` | read, list | Explicit `deny` on `secret/data/…` and `secret/metadata/…` |
 
-In OpenBao a `deny` beats a broad grant. So neither `platform-developer` nor `platform-viewer` can read or overwrite the break-glass passwords.
+In OpenBao a `deny` beats a broad grant. So neither `platform-developer` nor `platform-viewer` can read or overwrite the break-glass passwords, the AI provider keys or the Hugging Face token.
 
 The setup Job writes these policies only once OpenBao's Keycloak sign-in is configured (it waits for the `openbao-oidc` client secret). If its log says the OIDC prerequisites never arrived, the people policies were not written.
 
@@ -335,6 +337,26 @@ validationFailureActionByPolicy:
 
 Falco and Tetragon (production profile) watch what running containers do. They report, they do not block, so someone needs to review what they find.
 
+## AI agents
+
+[Adhar AI](/docs/core-concepts/adhar-ai) is on in the production profile. Its safety does not rest on the model behaving well. It rests on what the agent is *able* to do:
+
+- **No path to apply.** The `adhar-ai` ServiceAccount can only get, list and watch, and cannot read Secrets other than its own two. No tool can apply, patch, delete, restart or sync. The only write is a Gitea pull request opened by `adhar-ai-bot`, in the `packages` or `environments` repository.
+- **Writes need an admin.** The gateway lets only `platform-admin` call write tools, and the agent runtime holds everyone else at `read-only`.
+- **One door for AI traffic.** Every model call and every shared tool call passes the AI gateway, which checks a token on every request, masks credentials in prompts, and counts budgets.
+- **Keys stay server-side.** Provider keys live in OpenBao and reach only the gateway.
+- **A backstop policy.** `adhar-ai-guardrails` reports any change the agent's account makes directly. It is in Audit mode.
+
+What to know, and what to do about it:
+
+| Gap | What to do |
+|---|---|
+| The agent runtime's address, `https://agent.<host>`, answers callers with **no token** at `read-only`, using its cluster-wide read access | On a platform reachable from the internet, set `ADHAR_AI_REQUIRE_AUTH: "true"` on the `adhar-ai-runtime` Deployment (`packages/ai/adhar-ai/manifests/agent-runtime.yaml` in your stack), then `adhar upgrade` |
+| The runtime and the shared MCP tools read as one shared account, so every allowed person sees the same cluster-wide view (Secrets excluded). Reads scoped to each person come later | Grant `platform-developer` only to people who may see the whole cluster read-only |
+| The guardrails ship lenient: credentials are masked, personal data is only counted, and masking does not apply to streamed answers | Once the dashboards show what fires, change `Mask` to `Reject` and `Audit` to `Mask` in `guardrails.yaml` |
+| Budgets count per kind of caller and per gateway replica | Keep the gateway at one replica, or lower the limits to match |
+| A program calling the shared MCP write tools directly skips the autonomy ladder | Keep `platform-admin` small. The repository and path allow-list still applies |
+
 ## Production hardening checklist
 
 Work through this in order; later steps assume earlier ones. You need cluster-admin access, and a checkout of the platform repository for the scripts it names.
@@ -350,6 +372,7 @@ Work through this in order; later steps assume earlier ones. You need cluster-ad
 9. **Turn on WireGuard** and limit API-server access to a VPN or allowlist.
 10. **Move the Pod Security Baseline policies** from Audit to Enforce one at a time, reading PolicyReports between each.
 11. **Schedule the drills:** quarterly supply-chain and disaster-recovery restore; monthly Keycloak access review; weekly scan review.
+12. **Close the agent runtime to callers without a token** (`ADHAR_AI_REQUIRE_AUTH: "true"`). See [AI agents](#ai-agents).
 
 ## Verify
 

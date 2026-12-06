@@ -101,7 +101,7 @@ Every platform package installs into the shared **`adhar-system`** namespace (a 
 
 **Dependencies.** Some packages are only useful with another:
 
-- `agentgateway` sits in front of `adhar-ai`.
+- `agentgateway` sits in front of `adhar-ai`: it is the one door for every model call and shared AI tool. Turn the two on together. See [Adhar AI](/docs/core-concepts/adhar-ai).
 - `adhar-supply-chain` builds images, pushes them to `harbor` and signs them with the cosign tool (from its own pipeline Tasks, not from the retired `cosign` package).
 - `adhar-cost-governance` reads OpenCost's metrics.
 
@@ -124,10 +124,10 @@ The contract knows nine categories, which match the folders on disk. Seven have 
 | **core** | Portal, fleet, batch and backup | `adhar-console`, `vcluster`, `karmada`, `kamaji`, `velero`, `adhar-batch`, `adhar-batch-volcano`, `volcano` |
 | **infrastructure** | Provisioning engines and node runtimes | `crossplane`, `terraform`, `kata-containers`, `gpu-operator` |
 | **security** | Sign-in, secrets, policy, runtime and supply-chain security | `keycloak`, `adhar-local-budget` (on locally only), `openbao`, `vault`, `external-secrets`, `cert-manager`, `kyverno`, `adhar-kyverno-policies`, `adhar-policy-packs`, `adhar-policy-reporter`, `adhar-supply-chain-policies`, `adhar-supply-chain-policies-enforce`, `adhar-tenant-quotas`, `adhar-credential-rotation`, `falco`, `tetragon`, `trivy`, `cosign` |
-| **observability** | Metrics, logs, traces, profiles, network flows, cost, alerts | `kube-prometheus`, `mimir`, `loki`, `tempo`, `alloy`, `faro`, `beyla`, `pyroscope`, `pixie`, `hubble`, `hubble-l7-visibility`, `metrics-server`, `victoria-metrics`, `fluent-bit`, `opencost`, `adhar-cost-governance`, `oncall`, `headlamp` |
+| **observability** | Metrics, logs, traces, profiles, network flows, cost, alerts | `kube-prometheus`, `mimir`, `loki`, `tempo`, `alloy`, `faro`, `beyla`, `pyroscope`, `pixie`, `hubble`, `hubble-l7-visibility`, `metrics-server`, `victoria-metrics`, `fluent-bit`, `opencost`, `adhar-cost-governance`, `oncall`, `headlamp`, `langfuse` (AI call tracing) |
 | **application** | Delivery, supply chain, runtimes and developer tools | `tekton`, `buildpack`, `harbor`, `nexus`, `adhar-supply-chain`, `adhar-supply-chain-kyverno`, `adhar-libraries`, `adhar-scorecards`, `adhar-preview-environments`, `adhar-preview-environments-kyverno`, `argo-events`, `argo-rollout`, `argo-workflows`, `temporal`, `kargo`, `keda`, `knative`, `dapr`, `external-dns`, `coder`, `k6`, `litmus`, `n8n`, `posthog`, `plane`, `penpot`, `baserow`, `strapi`, `tolgee`, `tooljet` |
 | **data** | Databases, streaming, object storage, lakehouse, ML and BI | `cnpg`, `mongodb`, `mysql-operator`, `mariadb-operator`, `neo4j`, `valkey`, `valkey-admin`, `redis`, `rabbitmq`, `kafka-operator`, `kafka-ui`, `opensearch`, `rustfs`, `minio`, `trino`, `airbyte`, `dagster`, `prefect`, `spark-operator`, `kubeflow`, `jupyterhub`, `mlflow`, `metabase`, `open-metadata`, `libredb-studio` |
-| **ai** | Model serving and the AI agent layer | `adhar-ai`, `agentgateway`, `k8sgpt`, `pr-agent`, `llm-d`, `llm-d-cpu`, `llm-d-gpu`, `vllm`, `vllm-cpu`, `vllm-gpu` |
+| **ai** | The AI agent layer ([Adhar AI](/docs/core-concepts/adhar-ai)) and model serving ([Self-Hosted Models](/docs/core-concepts/models)) | `adhar-ai`, `agentgateway`, `k8sgpt`, `pr-agent`, `adhar-models`, `llm-d`, `llm-d-cpu`, `llm-d-gpu`, `vllm`, `vllm-cpu`, `vllm-gpu` |
 
 The full searchable list, with logos, is on the [Integrations explorer](/integrations).
 

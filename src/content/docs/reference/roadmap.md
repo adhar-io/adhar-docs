@@ -131,10 +131,17 @@ do-roadmap-phases
 | Package marketplace | `status:complete` | Every package has a checked contract; the Console turns packages on and off |
 | Tenant isolation | `status:complete` | Each team gets its own namespace, RBAC and a default-deny rule for incoming traffic |
 | Policy packs | `status:complete` | Optional CIS- and SOC2-style Kyverno profiles, in Audit mode |
-| Adhar AI | `status:complete` | MCP tools across seven areas, step-by-step autonomy levels, and changes made only by opening Gitea pull requests |
-| AI gateway | `status:complete` | agentgateway: one OpenAI-compatible endpoint and one MCP endpoint, with identity, safety checks and budgets |
-| Grounding | `status:complete` | A pgvector knowledge base over the docs, the package catalogue and live cluster state |
-| Self-hosted LLMs | `status:complete` | Run open models inside the cluster: vLLM serves an OpenAI-compatible API, and `llm-d` sends requests for `local/*` models to it through the AI gateway, so prompts and data never leave the platform |
+| [Adhar AI](/docs/core-concepts/adhar-ai) | `status:complete` | An agent runtime with specialist agents and event-driven helpers, 37 MCP tools across eight areas, four autonomy levels with the ceiling kept in Git, changes made only by opening Gitea pull requests, the Console assistant and `adhar ai`. Every model call is traced in Langfuse |
+| AI gateway | `status:complete` | agentgateway: one OpenAI-compatible endpoint and one MCP endpoint, with a token check on every call, group rules, prompt masking, budgets per kind of caller, routing by model name and traces |
+| Grounding | `status:complete` | A Qdrant search index and a Neo4j knowledge graph over the docs, the platform's repositories, the tools and the live cluster, refreshed every 30 minutes. The nightly re-index Job cannot embed new content with the current `adhar-ai` image; the runtime's own refresh does |
+| AI agent workloads (`AgentWorkload`) | `status:complete` | An agent you build gets its own namespace, gateway identity, allowed models and tools, network limits and budget alerts. See the [Adhar AI API reference](/docs/reference/ai-api#agentworkload) |
+| PR review and cluster checks | `status:complete` | PR-Agent reviews every Gitea pull request; k8sgpt explains broken objects every ten minutes. Both call models through the AI gateway under their own identity and budget |
+| AI reads and budgets per person | `status:planned` | Today the runtime reads with one shared read-only account, and budgets count per kind of caller per gateway replica. Reads as the asking person, and budgets per person, need token exchange and a rate-limit service |
+| [Self-hosted models](/docs/core-concepts/models) | `status:complete` | The platform serves its own open models by default on a cloud: a `Model` object, a checked catalogue with presets, pinned weights downloaded once, llama.cpp on CPUs, an OpenAI-compatible Service, and each name routed through the AI gateway, so prompts and data never leave the platform. The optional `llm-d` router still answers other `local/*` names |
+| Models node pool | `status:complete` | A `models` node group on AWS, Azure, GCP, DigitalOcean and Civo, chosen from the account's GPU quota, checked against the catalogue before anything is built, and kept at its size by the node autoscaler |
+| Model monitoring | `status:complete` | Per-model alerts, fleet alerts, the Model Serving dashboard and gateway traces in Langfuse |
+| GPU model serving | `status:in-progress` | vLLM on a GPU models node, with the NVIDIA driver, the device plugin and the GPU machine choice. Built; still to run on GPU machines |
+| Team models | `status:in-progress` | A `Model` in a team's namespace serves on its own Service. No team role grants `models` yet, and the Hugging Face token Secret exists only in `adhar-system` |
 | Kubernetes API server OIDC | `status:in-progress` | Works on Kind; on cloud clusters it is a later step you apply once Keycloak is running |
 | API server OIDC at provisioning (`oidcAuth`) | `status:blocked` | The API server cannot trust a Keycloak that is not running yet, so `oidcAuth: "true"` in `clusterConfig` is rejected. Use the later step |
 | GPU inference (`vllm-gpu`) | `status:in-progress` | Needs a run on real GPU nodes |

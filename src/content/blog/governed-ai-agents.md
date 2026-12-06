@@ -55,7 +55,7 @@ When the agent decides a change is warranted, it uses a write tool. Write tools 
 Two more controls sit behind that:
 
 - **A write allow-list.** The runtime's `writePolicy` limits which repositories and path prefixes a proposal may touch. The shipped values are the `packages` and `environments` repositories.
-- **A policy backstop.** The `adhar-ai-guardrails` Kyverno ClusterPolicy, in Audit mode, flags any AI-originated resource that skips the pull-request path.
+- **A policy backstop.** The `adhar-ai-guardrails` Kyverno policy, in Audit mode, flags any AI-originated resource that skips the pull-request path.
 
 The result is that the agent's authority is exactly a contributor's. If you would not merge a change from a colleague without reading it, you do not have to merge one from the agent either.
 
@@ -134,14 +134,11 @@ Agentic commands also take `--max-steps`, `--quiet`, `--mcp` and `--yes`. The st
 
 ## Bring your own model, or run one
 
-You choose where completions go. `adhar ai key set` accepts `anthropic` (the default), `openai`, `openrouter`, or `local`, which needs no key at all.
+You choose where completions go. `adhar ai key set` accepts `anthropic` (the default), `openai`, `openrouter`, `openai-compatible`, or `local`, which needs no key at all.
 
-For self-hosted inference, two packages serve `local/*` models behind the gateway:
+For self-hosted inference, the platform serves its own open models as `Model` objects, on CPUs with llama.cpp or on GPUs with vLLM. On a cloud they are on by default, and `local/default` answers. The opt-in `llm-d` router can serve other `local/*` names. See [Self-Hosted Models](/docs/core-concepts/models).
 
-- **`vllm`** serves an OpenAI-compatible endpoint, with a CPU profile for development and a GPU profile for real serving.
-- **`llm-d`** puts an endpoint-picker router in front of vLLM model servers. Both its CPU and GPU profiles answer to `local/default`.
-
-When a hosted provider is the primary, `adhar-ai` names `local/default` as its secondary model. If the primary fails, the agent can fall back to in-cluster inference. Because model names route at the gateway, switching is a matter of naming a different model:
+When the platform serves its own models, `local/default` is the primary and a hosted provider, if you add a key, is the secondary: if the primary fails, the agent falls back to it. Without your own models, the hosted provider is the primary and there is no fallback. Because model names route at the gateway, switching is a matter of naming a different model:
 
 ```bash
 adhar ai ask "summarise the platform" --model local/default
@@ -149,10 +146,10 @@ adhar ai ask "summarise the platform" --model local/default
 
 ## Where it runs, and how mature it is
 
-The AI layer is on in the production profile and off in the local profile. On a laptop the platform runs without it. The packages are not marked safe for a single Kind node by default, and vLLM in particular needs headroom you have to free first. To try it locally, enable the gateway and the agent together, since each depends on the other:
+The AI layer is on in the production profile and off in the local profile. On a laptop the platform runs without it. The packages are not marked safe for a single Kind node by default, and vLLM in particular needs headroom you have to free first. To try it locally, enable the gateway and the agent together, since each depends on the other, plus OpenBao, where the key is kept:
 
 ```bash
-adhar stack enable adhar-ai agentgateway
+adhar stack enable openbao adhar-ai agentgateway
 ```
 
 The platform also degrades gracefully. If `adhar-ai` is installed but has no key, the agent stays read-only and nothing else is affected. No other package depends on it.

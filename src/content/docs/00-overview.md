@@ -50,7 +50,7 @@ Each row is a job most teams pay a separate service for. Adhar ships an open-sou
 | Security scanning | Snyk | **Trivy**, with **Kyverno** policies | On by default |
 | Deployments and promotion | A hosted CD service | **Argo CD**, **Kargo** and **Argo Rollouts** | On by default |
 | Cloud dev environments | GitHub Codespaces | **Coder** | On by default |
-| AI pull-request review | A hosted AI review bot | **PR-Agent** | On by default |
+| AI pull-request review | A hosted AI review bot | **PR-Agent**: describes, reviews and suggests improvements on every Gitea pull request | On by default |
 | Workflows, approvals and runbooks | A hosted workflow engine | **Argo Workflows**; **Temporal** for long-running, durable workflows | Argo Workflows on by default; Temporal opt-in |
 
 ### Plan and design
@@ -70,6 +70,7 @@ Each row is a job most teams pay a separate service for. Adhar ships an open-sou
 | You need | Usually a paid service such as | In Adhar | Default |
 |---|---|---|---|
 | Monitoring, logs and traces | Datadog, New Relic | **Prometheus**, **Grafana**, **Loki**, **Tempo**, **Mimir** | On by default |
+| AI call tracing and cost | A hosted LLM observability service | **Langfuse**: every model call, its tokens, cost and time | On by default |
 | On-call and incident alerts | PagerDuty, Opsgenie | **Grafana OnCall** | On by default |
 | Company sign-on | Okta, Auth0 | **Keycloak** | On by default |
 | Secrets management | A hosted secrets vault | **OpenBao**, with **External Secrets** | On by default |
@@ -86,7 +87,8 @@ Each row is a job most teams pay a separate service for. Adhar ships an open-sou
 | Data warehouse | Snowflake | **Trino** on an Iceberg lakehouse | On by default |
 | Business dashboards | Looker, Tableau | **Metabase** | On by default |
 | Event streaming | A managed Kafka service | **Kafka** (Strimzi) | On by default |
-| Large language models | A hosted model API | **vLLM** with **llm-d**: open models served inside your cluster | Opt-in (needs GPU nodes for large models) |
+| Large language models | A hosted model API | **Your own models**: open models served inside your cluster, on CPUs (llama.cpp) or GPUs (vLLM). See [Self-Hosted Models](/docs/core-concepts/models) | On by default on a cloud; off locally |
+| AI assistant and agents | A hosted AI copilot or AI SRE tool | **Adhar AI**: ask about your platform, diagnose a failing app, and get fixes as pull requests, all through one governed AI gateway. See [Adhar AI](/docs/core-concepts/adhar-ai) | On by default |
 
 The [Integrations](/integrations) page lists all 100+ packages, searchable.
 
@@ -223,6 +225,7 @@ Everything below is on in the *production profile*, which cloud installs use. Th
 | **Promotion** | Kargo moves each signed image from `dev` to `test` to `prod`; Argo Rollouts rolls it out | Yes |
 | **Secure supply chain** | Tekton and buildpacks build, Cosign signs, Harbor stores, Kyverno blocks unsigned Harbor `library/*` images | Yes. The wider policy packs are production-only |
 | **Workflows** | Argo Workflows for step-by-step jobs, approvals and game days. Temporal, opt-in, for durable workflows that can wait for days or months. See [Workflows](/docs/core-concepts/workflows) | No |
+| **Adhar AI** | An assistant in the Console and the `adhar ai` command that read the real cluster, find why something is broken and propose the fix as a pull request a person merges. One AI gateway signs in every call, hides secrets, keeps budgets and records a trace. Answers come from the platform's own models, or a provider key you add. See [Adhar AI](/docs/core-concepts/adhar-ai) | No |
 | **Developer portal** | Adhar Console (built on Backstage): catalogue, templates, cloud shell, production-readiness scorecards | Yes, without scorecards |
 | **Backup and rotation** | Daily and weekly Velero backups, and rotation of the first-day passwords | No |
 
@@ -268,6 +271,9 @@ Each guide walks through one task from start to finish, with a check after every
 8. [Preview Environments per Pull Request](/docs/guides/preview-environments): one namespace per pull request
 9. [Deploy a Function](/docs/guides/deploy-a-function): a function that scales to zero when idle
 10. [Deploy a Batch Job](/docs/guides/deploy-a-batch-job): a scheduled Spring Batch job with a deadline and a test run
+11. [Build a Workflow](/docs/guides/build-a-workflow): a durable workflow with a step that waits for a person to approve
+12. [Host a Model](/docs/guides/host-a-model): run an open model on your own platform and call it through the AI gateway
+13. [Use Adhar AI](/docs/guides/use-adhar-ai): ask questions, diagnose a failing app, and let an agent propose a fix as a pull request
 
 ### Background and reference
 
