@@ -185,13 +185,19 @@ You do not write this entry by hand: `adhar up` (from `ADHAR_AI_LLM_*`) and `adh
 
 The Secret `adhar-ai-llm` also carries values worked out from `globalSettings.ai`, which the runtime, the Console and the CLI read:
 
-| Key | Your own models on | Your own models off |
-|---|---|---|
-| `PRIMARY_MODEL` | `local/default` | `MODEL` |
-| `SECONDARY_MODEL` | The external `MODEL` when one is keyed, else `local/fast` | empty: no fallback |
-| `FAST_MODEL` | `local/fast`, when served | empty: the primary is used |
-| `EMBEDDING_MODEL` | `local/embedding`, when served | empty |
-| `MODELS_ENABLED`, `EXTERNAL_ENABLED` | `true` / `false`: the platform's AI posture | |
+| Key | Your own models on, answering everything | Your own models on, interactive requests sent out | Your own models off |
+|---|---|---|---|
+| `PRIMARY_MODEL` | `local/default` | The external `MODEL` | `MODEL` |
+| `SECONDARY_MODEL` | The external `MODEL` when one is keyed, else `local/fast` | `local/default` | empty: no fallback |
+| `FAST_MODEL` | `local/fast`, when served | The external `MODEL` | empty: the primary is used |
+| `EMBEDDING_MODEL` | `local/embedding`, when served | `local/embedding`, when served | empty |
+| `MODELS_PLACEMENT` | `gpu` or `cpu`: where the models run | `gpu` or `cpu` | empty |
+| `MODELS_SERVE` | The `serve` setting: `auto`, `interactive` or `background` | `auto` or `background` | `auto` |
+| `MODELS_ENABLED`, `EXTERNAL_ENABLED` | `true` / `false`: the platform's AI posture | | |
+
+Interactive requests are sent out when the external provider is on and holds a key, and either the models run on a CPU node or `globalSettings.ai.models.serve` is `background`. `serve: interactive` keeps every request local. Until a key is set, the first column applies. The Console and the agent runtime use `PRIMARY_MODEL` and `SECONDARY_MODEL`; the runtime's query rewrite and rerank use `FAST_MODEL`. Embeddings and the knowledge re-index always use `EMBEDDING_MODEL`, and k8sgpt stays on the platform's own models too. The rules are in the [Model API reference](/docs/reference/model-api#which-model-answers).
+
+The Console and the agent runtime read these values when they start. The CronJob `adhar-ai-secret-reload` checks every two minutes and restarts them when a value they read has changed, so a new key or model takes effect without a manual restart.
 
 Environment variables `adhar up` reads (never put the key in a file):
 
@@ -211,7 +217,8 @@ globalSettings:
   ai:
     models:                     # the platform's own models
       enabled: true             # on by default on a cloud; off on Kind
-    external:                   # an external provider, the secondary model
+      serve: auto               # auto | interactive | background: what the models answer once a key is set
+    external:                   # an external provider: the secondary on GPU nodes, the interactive model on a CPU node
       enabled: false
       provider: anthropic       # anthropic | openai | openrouter | openai-compatible
       model: ""                 # default: the provider's default

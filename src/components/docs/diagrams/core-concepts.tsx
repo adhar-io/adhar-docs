@@ -108,11 +108,11 @@ const LayerStack = () => (
     layers={[
       {
         id: "L3", name: "Developer Experience", tone: "accent",
-        items: "Adhar Console (Backstage) · Adhar CLI · Headlamp · Hubble UI · Grafana",
+        items: "Adhar Console · Adhar CLI · Headlamp · Hubble UI · Grafana",
       },
       {
         id: "L2", name: "Platform Services — GitOps packages", tone: "primary",
-        items: "Security · Observability · Delivery · Data · AI (opt-in)",
+        items: "Security · Observability · Delivery · Data · AI",
       },
       {
         id: "L1", name: "Cluster Foundation — bootstrap, embedded manifests",
@@ -144,7 +144,7 @@ const Bootstrap = () => (
       { name: "1 · Seed Git", detail: "once, in Gitea",
         adds: ["adhar/packages and adhar/environments from the", "stack; adhar/adhar-templates as a pull mirror"] },
       { name: "1 · ApplicationSets", detail: "the handoff", tone: "accent",
-        adds: ["ArgoCD repo credentials + the profile's", "ApplicationSet, re-applied on every pass"] },
+        adds: ["ArgoCD repo credentials + the profile's", "ApplicationSet, created again if it is missing"] },
       { name: "2 · GitOps", detail: "ArgoCD, continuous", tone: "primary",
         adds: ["one Application per enabled package, synced from", "Gitea with prune and self-heal"] },
       { name: "Crossplane control plane", detail: "after the ApplicationSets",
@@ -376,7 +376,7 @@ const BatchProfiles = () => (
 /* ---------------- workflows: the two engines ---------------- */
 const WfTwoEngines = () => (
   <Split
-    label="The two workflow engines. Argo Workflows runs short workflows where every step is a pod: automation, BatchJob chains, platform maintenance tasks and game days, drawn and test-run in the Console's designer and operated with adhar workflow; it is on in the production profile. Temporal runs durable workflows that survive restarts and can wait for days or months for an approval, a signal or a timer, and undo finished steps with compensation; you write a DurableWorkflow in Argo's DAG words and the platform's interpreter runs it; it is off by default in both profiles."
+    label="The two workflow engines. Argo Workflows runs short workflows where every step is a pod: automation, BatchJob chains, platform maintenance tasks and game days, drawn and test-run in the Console's designer and operated with adhar workflow; it is on in the production profile. Temporal runs durable workflows that survive restarts and can wait for days or months for an approval, a signal or a timer, and undo finished steps with compensation; you write a DurableWorkflow in Argo's DAG words and the platform's interpreter runs it; it is on in the production profile and off locally."
     caption="Same DAG words in both. Pick the engine by how long a run lives and what it waits for."
     width={760}
     left={{
@@ -398,7 +398,7 @@ const WfTwoEngines = () => (
         "approvals, signals, timers",
         "compensation undoes finished steps",
         "a DurableWorkflow, run by the interpreter",
-        "off by default in both profiles",
+        "on in the production profile",
       ],
     }}
   />

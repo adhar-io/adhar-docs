@@ -165,7 +165,7 @@ const RequestPath = () => (
         adds: [
           "4. HTTPS listener presents Secret/adhar-cert",
           "cloud: cert-manager wildcard *.<defaultHost> (DNS-01)",
-          "local: self-signed platform certificate",
+          "local: signed by a local CA this machine trusts",
         ],
       },
       {
@@ -177,7 +177,7 @@ const RequestPath = () => (
         ],
       },
       {
-        name: "Service/adhar-console",
+        name: "Service/console",
         adds: ["pods"],
       },
     ]}
@@ -260,7 +260,7 @@ function ObservabilitySignals() {
       {/* fan out — one labelled push per store */}
       {[
         { cx: 297, url: "HUB_LOKI_URL", target: "(loki:3100)" },
-        { cx: 492, url: "HUB_TEMPO_URL", target: "(tempo:4318)" },
+        { cx: 492, url: "HUB_TEMPO_URL", target: "(tempo-tenant-router:4318)" },
         { cx: 727, url: "HUB_MIMIR_URL", target: "(mimir-gateway)" },
       ].map((p) => (
         <g key={p.url}>

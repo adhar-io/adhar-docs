@@ -113,7 +113,7 @@ nkb-commons-request
 | `HIGHEST_PRECEDENCE + 30` | `ApiVersionHeaderFilter` | On `/api/v<major>` paths, sets `API-Version` to the full version. Rejects a request whose `API-Version` header names another major |
 | — | `IdempotencyAspect` | Runs around `@Idempotent` methods |
 | — | `SpringGlobalExceptionHandler` | `@RestControllerAdvice` that turns exceptions into `ErrorResponse` |
-| — | `ProblemDetailsResponseAdvice` | Rewrites an `ErrorResponse` with status ≥ 400 as RFC 9457 `application/problem+json` on `/api/v<major>` paths |
+| — | `ProblemDetailsResponseAdvice` | Rewrites an `ErrorResponse` with status ≥ 400 as RFC 9457 `application/problem+json` on `/api/v<major>` paths. Also sets `instance` on every problem detail that has none |
 
 The *MDC* is the logging context: key-value pairs that appear on every log line of the request. Both context filters clear their thread-local value and MDC keys in a `finally` block, so a reused thread never carries a tenant into the next request. The clear always happens: a tenant set earlier on the same thread is gone once the filter finishes.
 
@@ -137,6 +137,8 @@ Throw a kit exception, and the handler picks the status from `getHttpStatus()`:
 | Anything else | 500, fixed message | ERROR |
 
 The body is `ErrorResponse` (`code`, `message`, `details`, `fieldErrors`, `validationErrors`, `requestId`, `path`, `timestamp`). The handler adds the request path, and the request id from `CorrelationContext` (or else the `X-Request-ID` header). Messages are translated through `ErrorCatalog`, which reads the bundled `adhar-errors` bundle (English and French; code `XYZ` reads key `adhar.error.XYZ`). If your app has its own `MessageSource`, it becomes the bundle's parent, so you can add codes without replacing the catalog.
+
+**Problem details always name the request.** A *problem detail* is the RFC 9457 error body (`title`, `status`, `detail`, `instance`). Every one that leaves through Spring MVC carries the request path as `instance`. That includes a `ProblemDetail` your controller returns, and the ones Spring Boot's own handler writes when `spring.mvc.problemdetails.enabled` is `true`. Spring Framework 7.1 no longer fills `instance` in by itself, so the kit does, whatever `adhar.commons.exception-handler.problem-details` is set to. An `instance` you set yourself is kept.
 
 ### Context off the request thread
 

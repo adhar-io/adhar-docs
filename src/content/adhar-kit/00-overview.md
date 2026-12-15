@@ -13,7 +13,7 @@ path: "/adhar-kit"
 
 | | |
 |---|---|
-| What it is | 29 Maven artifacts: 27 library modules, plus `adhar-kit-bom` and `adhar-kit-parent` |
+| What it is | 30 Maven artifacts: 28 library modules, plus `adhar-kit-bom` and `adhar-kit-parent` |
 | Coordinates | `com.adhar.kit:<artifactId>:0.1.0` |
 | Entry point | `com.adhar.kit.starter.AdharFacade`, in `adhar-kit-starter` |
 | Java | 25 or later. The jars are built for Java 25 |
@@ -72,7 +72,7 @@ kit-facade-layers
 |---|---|
 | Foundation | commons, core, config, logging, metrics, tracing, cache, resilience, health, persistence |
 | Integration | messaging, grpc, graphql, notification, docs |
-| Platform and advanced | security, event-sourcing, analytics, batch, ai, dapr, kubernetes, perf-profiler |
+| Platform and advanced | security, event-sourcing, analytics, batch, temporal, ai, dapr, kubernetes, perf-profiler |
 | Tooling | starter, maven-plugin, test-commons, rewrite |
 | Build | bom, parent |
 
@@ -88,7 +88,7 @@ The [Modules Overview](/adhar-kit/modules/overview) describes each module, its s
 
 ## How it relates to the Adhar Platform
 
-Adhar Kit is a library inside your application. The [Adhar Platform](/docs) is the infrastructure your application can run on. You can use either one without the other. The kit runs on a laptop or on any Kubernetes cluster. The platform's Spring Boot templates (web, gateway, hexagonal and batch) already use `adhar-kit-parent` and `adhar-kit-starter`, so a new service from one of them starts with the kit set up. The other templates, Quarkus included, do not use the kit.
+Adhar Kit is a library inside your application. The [Adhar Platform](/docs) is the infrastructure your application can run on. You can use either one without the other. The kit runs on a laptop or on any Kubernetes cluster. The platform's Spring Boot templates (web, hexagonal, batch and Temporal worker) already use `adhar-kit-parent` and `adhar-kit-starter`, so a new service from one of them starts with the kit set up. The gateway template uses `adhar-kit-parent` and picks single modules. The other templates, Quarkus included, do not use the kit.
 
 ## Where to go next
 

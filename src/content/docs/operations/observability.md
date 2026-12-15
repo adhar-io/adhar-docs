@@ -85,12 +85,12 @@ The platform is shared by several **organisations** (see [Tenants](/docs/core-co
 nop-observability-tenancy
 ```
 
-The organisation always comes from the **namespace label**, never from the data. Only the platform writes namespace labels, so a workload cannot claim to be another organisation by setting a label, an OTLP attribute or an `X-Scope-OrgID` header. Those are removed or overwritten before the data is stored.
+The organisation always comes from the **namespace label**, never from the data. The label is `adhar.io/org` (set by the Console) or `adhar.io/organisation` (set by the control plane); if a namespace has both, `adhar.io/org` wins. Only the platform writes namespace labels, so a workload cannot claim to be another organisation by setting a label, an OTLP attribute or an `X-Scope-OrgID` header. Those are removed or overwritten before the data is stored.
 
 | Signal | How it is split |
 |---|---|
 | **Metrics** | Alloy stamps each series with `adhar_organisation`. `mimir-tenant-router` removes the label and pushes each organisation's series to its own Mimir tenant |
-| **OTLP** | Alloy's collector deletes any organisation the sender claimed, then sets it from the sending pod's namespace |
+| **OTLP** | Alloy's collector deletes any organisation the sender claimed, and any `loki.*` hint, then sets the organisation from the sending pod's namespace. OTLP it cannot tie to a pod is filed under `adhar` |
 | **Logs** | Alloy picks the Loki tenant per stream. Loki refuses any request that names no tenant (`401 no org id`) |
 | **Traces** | `tempo-tenant-router` sends each organisation's spans to its own Tempo tenant. Spans of a brand-new organisation are dropped for about the first minute, never filed under `adhar` |
 | **Rules and alerts** | A `PrometheusRule` in a team namespace only ever sees that namespace: Prometheus pins every selector, and the alert's `namespace` label, to the rule's own namespace. A rule labelled `adhar.io/rules-target: mimir` is loaded into its organisation's Mimir tenant and can query only that tenant |
@@ -100,13 +100,15 @@ Who reads what:
 | Reader | Sees |
 |---|---|
 | Platform staff (`platform-admin`, `platform-engineer`, `platform-developer`, `platform-viewer`, `super-admin`) | Grafana's main organisation, whose data sources read every tenant at once. The in-cluster Prometheus is for staff only |
-| Members of `org-<org>` (Viewer) and `org-<org>-admin` (Editor) | Only their organisation's Grafana organisation, whose `mimir`, `loki` and `tempo` data sources read only their tenant. Dashboards are provisioned into the main organisation only, so a member starts with Explore |
+| Members of `org-<org>` (Viewer) and `org-<org>-admin` (Editor) | Only their organisation's Grafana organisation, whose `mimir`, `loki` and `tempo` data sources read only their tenant. Dashboards are provisioned into the main organisation only, so a member starts with Explore. Kubernetes state and container metrics live only in the staff-only Prometheus, so members do not see them |
 | Anyone else | Grafana refuses the sign-in |
 | Pods outside `adhar-system` | No direct connection to Prometheus, Alertmanager, Mimir, Loki or Tempo. Cilium network policies admit only `adhar-system`, the API server's service proxy and node probes |
 
-Inside an organisation, teams are not separated in Grafana. The Console keeps the team boundary: it limits each person's queries to their team's namespaces.
+Inside an organisation, teams are not separated in Grafana. The Console keeps the team boundary: it reads metrics and logs as the caller's organisation and limits each person's queries to their team's namespaces. Traces in the Console are for staff only, because a trace query cannot be held to a team's namespaces.
 
-> **Note:** Data stored before the split stays in the old shared tenants (`anonymous` in Mimir, `fake` in Loki, `single-tenant` in Tempo), readable by staff only. Loki's and Tempo's copies age out with their normal retention.
+A new organisation needs no setup. Its data is routed by the namespace label at once. Its Grafana organisation and rule loader appear within about 30 seconds, and Grafana restarts once to load the new organisation mapping.
+
+> **Note:** Data stored before the split stays in the old shared tenants (`anonymous` in Mimir, `fake` in Loki, `single-tenant` in Tempo), readable by staff only. Loki's and Tempo's copies age out with their normal retention. Mimir's stays until an operator deletes it.
 
 ## What ships enabled
 
@@ -115,7 +117,7 @@ The two profiles differ on purpose: the local set keeps a laptop usable.
 | Package | Local | Prod | What it gives you |
 |---|---|---|---|
 | `observability/metrics-server` | on | on | `kubectl top`, input for autoscaling |
-| `observability/kube-prometheus` | on | on | Prometheus, Grafana, Alertmanager, and 100+ chosen dashboards (the chart's own defaults are off) |
+| `observability/kube-prometheus` | on | on | Prometheus, Grafana, Alertmanager, and about 30 generated dashboards grouped in folders (the chart's own defaults are off) |
 | `observability/alloy` | off | on | OTLP receiver, log shipping, sending to the hub |
 | `loki` (`observability/loki-stack`) | off | on | Log storage |
 | `observability/tempo` | off | on | Trace storage and span metrics |
@@ -130,7 +132,7 @@ The two profiles differ on purpose: the local set keeps a laptop usable.
 ## What you get with no setup
 
 - **Pod logs.** Alloy reads every container's output. Before saving to Loki, it labels each stream with `namespace`, `pod`, `container`, `node` and `app`. That is what lets you filter by namespace and see Grafana's log-volume panel.
-- **Kubernetes and node metrics**, plus every platform part. Each package ships its own `ServiceMonitor` or `PodMonitor` and a Grafana dashboard.
+- **Kubernetes and node metrics**, plus every platform part. Each package ships its own `ServiceMonitor` or `PodMonitor`, and the dashboards cover every area of the platform.
 - **Network flows** from Hubble (production profile): every connection and every allow/deny decision.
 - **Cost** per namespace, from OpenCost (production profile).
 - **Automatic pickup.** Prometheus runs with `serviceMonitorSelector`, `podMonitorSelector` and `ruleSelector` all empty, and `*NilUsesHelmValues: false`. So it finds monitors and rules in any namespace, with no extra label. Grafana's dashboard sidecar uses `searchNamespace: ALL` for the same reason.
@@ -278,7 +280,7 @@ metadata:
   labels:
     grafana_dashboard: "1"          # Grafana's sidecar loads ConfigMaps with this label
   annotations:
-    grafana_folder: "Application"   # Platform | Application
+    grafana_folder: "Applications"  # a Grafana folder: Applications, Kubernetes, Data, Delivery, ...
 data:
   checkout.json: |
     { "title": "Checkout", "panels": [ ... ] }
@@ -335,7 +337,7 @@ Loki and Mimir write to the platform's S3-compatible object store (RustFS). So g
 |---|---|---|
 | Prometheus | `10d` | Inside the pod (`emptyDir`, no PVC by default). A moved pod starts empty; Mimir is the lasting copy |
 | Mimir | Object-store lifecycle | Buckets `mimir-blocks`, `mimir-ruler`, `mimir-alertmanager` |
-| Loki | `retention_period: 720h` (30d) | Bucket `loki`, plus a 50Gi index/cache PVC |
+| Loki | `retention_period: 720h` (30d) | Bucket `loki`, plus a 50Gi index/cache PVC on the `adhar-block` StorageClass |
 | Tempo | `block_retention: 24h` | `local` backend inside the pod, no PVC: traces are lost when the pod restarts. Point `storage.trace` at the object store to keep more |
 | Alertmanager | `120h` | Inside the pod (no PVC by default). Notification state, not telemetry |
 

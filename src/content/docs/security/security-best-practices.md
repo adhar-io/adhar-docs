@@ -296,7 +296,7 @@ Cilium is the network layer in every profile. It runs with `enable-policy: defau
 
 Write egress policy for app namespaces from Hubble flow data, starting with your most valuable team, and turn on WireGuard.
 
-TLS at the edge: local platforms use a self-signed certificate, and production uses cert-manager with Let's Encrypt. The platform **wildcard** (`*.<defaultHost>`) needs a DNS-01-capable provider. See [Accessing the Platform](/docs/operations/accessing-the-platform).
+TLS at the edge: local platforms use a certificate signed by a local CA that `adhar up` adds to your machine's trust store, and production uses cert-manager with Let's Encrypt. The platform **wildcard** (`*.<defaultHost>`) needs a DNS-01-capable provider. See [Accessing the Platform](/docs/operations/accessing-the-platform).
 
 ## Supply chain and admission
 

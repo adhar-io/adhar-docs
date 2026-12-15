@@ -64,6 +64,8 @@ ngb-access-domain
 | Harbor | `https://harbor.<defaultHost>` |
 | Nexus | `https://nexus.<defaultHost>` |
 
+The table shows the main ones. OpenBao is on in the production profile only. The local profile also serves Grafana, Tekton, Kargo and RustFS at `grafana.`, `tekton.`, `kargo.` and `rustfs.`. To list every URL your platform serves, run `kubectl get httproute -A`.
+
 On a cloud the port is the standard 443. So sign-in addresses such as `https://keycloak.<defaultHost>/realms/adhar` have no port number to keep in step.
 
 ### Local Kind versus cloud
@@ -71,9 +73,9 @@ On a cloud the port is the standard 443. So sign-in addresses such as `https://k
 | | Local (Kind) | Cloud / on-prem |
 |---|---|---|
 | Base domain | `adhar.localtest.me` (public DNS points it at 127.0.0.1) | `globalSettings.defaultHost`, a DNS zone you hand to your DNS provider |
-| Reaching the Gateway | Your port `8443` → node port `30443` | A cloud load balancer on 443 |
+| Reaching the Gateway | Your port `8443` → node port `30443` | A cloud load balancer on 443. Where there is none (Civo compute mode, `custom` hosts), the Gateway listens on 80/443 on every node |
 | Gateway Service | `NodePort`, fixed at 30080/30443 | `LoadBalancer` with an external address |
-| Certificate | Self-signed, so a browser warning is expected | A Let's Encrypt wildcard `*.<defaultHost>` through DNS-01 |
+| Certificate | Signed by a local CA that `adhar up` makes this machine trust, so browsers show no warning | A Let's Encrypt wildcard `*.<defaultHost>` through DNS-01 |
 | DNS setup | None needed, and none possible | Hand the zone to your DNS provider **before** `adhar up` |
 
 `adhar up --port 9443` moves the local HTTPS port (default `8443`). The HTTP port is *port − 363*, so `9443` gives `9080`. If a port is taken, Kind moves up to the next free one and tells you. Read the output; do not assume 8443.
@@ -90,7 +92,7 @@ kubectl get nodes
 export KUBECONFIG=~/.adhar/clusters/dev/kubeconfig
 ```
 
-- Running `adhar up` again for the same cluster **replaces** those entries. If the same name now points at a different API server, the old entry is kept as `<name>@<host>`.
+- Running `adhar up` again for the same cluster **replaces** those entries. If the same name now points at a different API server, the old entry is kept as `<name>@<old host>`, and the old file as `kubeconfig.<old host>` beside the new one.
 - Every `adhar` command finds its cluster in this order: `--kubeconfig`, then `$KUBECONFIG`, then `~/.kube/config`.
 
 ## Credentials
@@ -316,26 +318,36 @@ ngb-access-debug-ladder
    kubectl -n adhar-system describe pod <pod>
    ```
 
-To remove the local browser warning, save the platform's certificate authority (CA) and trust it in your operating system or browser:
+### The local certificate
+
+A new local platform does not show a browser warning. `adhar up` signs the platform certificate with a local certificate authority (CA) and makes this machine trust that CA:
+
+- The CA is created once, in `~/.adhar/ca`. If you already use mkcert, its CA is used instead.
+- Trust is added once per machine, for your user only, with no `sudo`: the login keychain on macOS, the CurrentUser Root store on Windows, and Chrome's and Firefox's certificate databases on Linux (this needs `certutil`). macOS and Windows show their own confirmation window once.
+- A run with no terminal, such as CI, skips the trust step. The certificate is still signed by the CA.
+- The certificate is chosen when the cluster is created. A cluster made by an older CLI keeps its self-signed certificate until `adhar up --recreate`.
+- `ADHAR_LOCAL_TLS=self-signed adhar up` keeps the old self-signed certificate.
+
+On a cluster that still has a self-signed certificate, you can save that certificate and trust it in your operating system or browser yourself:
 
 ```bash
 kubectl -n default get secret adhar-cert \
   -o jsonpath='{.data.ca\.crt}' | base64 -d > adhar-ca.crt
 ```
 
-The CA copy lives in the `default` namespace. The `adhar-cert` Secret in `adhar-system` is the Gateway's serving certificate and has no `ca.crt` key.
+This copy lives in the `default` namespace. The `adhar-cert` Secret in `adhar-system` is the Gateway's serving certificate and has no `ca.crt` key.
 
 ## Troubleshooting
 
 | Symptom | Cause | Fix |
 |---|---|---|
 | `HTTP 000` on every URL | The Gateway never became Programmed | Run `adhar up` again; see [Troubleshooting](/docs/reference/troubleshooting) |
-| Browser TLS warning locally | The local certificate is self-signed, on purpose | Trust the CA, or ignore it |
+| Browser TLS warning locally | The cluster was created before local CA signing, or the trust confirmation was declined | `adhar up --recreate`, and accept the confirmation. See [The local certificate](#the-local-certificate) |
 | DNS works, TLS fails | No DNS-01 provider, or an expired cloud credential | Check `adhar-dns-provider` and the cert-manager logs |
 | `adhar get secrets -p <name>` prints nothing | `-p` (`--provider`) takes a credential-set name, and nothing has that name | Use a name from `adhar get secrets --help`, e.g. `-p argocd` |
 | Locked out after rotation | Rotation ran before SSO worked for a normal user | Read the break-glass copy at `secret/adhar/bootstrap-credentials` as `platform-admin` or with the OpenBao root token |
 | `adhar cluster list` says "No clusters found" | Without `--file` it knows no cloud; it lists only local Kind clusters | `adhar cluster list --file config.yaml` |
-| `adhar up -f config.yaml` built everything | Without `--env`, **every** environment in the file is built | Always pass `--env <name>` |
+| `adhar up -f config.yaml` built everything | Without `--env`, **every** environment in the file is built: those with `isolation: namespace` (the default) as namespaces on one shared cluster, each `isolation: cluster` one as its own cluster | Pass `--env <name>` to act on one |
 
 ## Next steps
 

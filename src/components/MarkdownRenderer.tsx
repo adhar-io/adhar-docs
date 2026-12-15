@@ -112,11 +112,11 @@ const Callout = ({ children }: { children: ReactNode }) => {
   return (
     <blockquote
       className={cn(
-        "docs-callout my-6 flex gap-3 rounded-lg border-l-[3px] py-3.5 pl-4 pr-4 text-foreground/85",
+        "docs-callout my-6 flex items-start gap-3 rounded-lg border-l-[3px] py-3.5 pl-4 pr-4 text-foreground/85",
         kind.box,
       )}
     >
-      <Icon aria-hidden="true" className={cn("mt-[3px] h-4 w-4 shrink-0", kind.icon)} />
+      <Icon aria-hidden="true" className={cn("mt-[5px] h-4 w-4 shrink-0 self-start", kind.icon)} />
       <div className="min-w-0 flex-1 [&>p]:mb-2 [&>p:last-child]:mb-0 [&>ul]:my-2 [&>ol]:my-2">
         {children}
       </div>

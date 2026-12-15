@@ -108,10 +108,12 @@ The collection includes these families. The live list comes from the mirror, so 
 
 | Family | Templates |
 |---|---|
-| Web services | `go-web-service`, `nodejs-web-service`, `python-web-service`, `quarkus-web-service`, `springboot-web-service` |
+| Web services | `go-web-service`, `nodejs-web-service`, `python-web-service`, `quarkus-web-service`, `springboot-web-service`, `springboot-hexagon-service`, `springboot-gateway-service` |
 | Frontends | `react-spa-app`, `angular-spa-app`, `tanstack-start-fullstack-app` |
 | Functions | `function-go-service`, `function-nodejs-service`, `function-python-service`, `function-java-service`, `function-deno-service` |
 | Batch | `springboot-batch-service`, `springboot-batch-partitioned` |
+| Durable workflows | `springboot-temporal-worker` |
+| AI agents | `agent-service` |
 
 **What the new service gets.** This is what makes the templates paths, not just starter code:
 

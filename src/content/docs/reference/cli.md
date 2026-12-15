@@ -33,7 +33,7 @@ npb-cli-map
 | Group | For | Start with |
 |---|---|---|
 | [Administer](#administer-platform-lifecycle) | Creating, changing and removing the platform; rules and access | `adhar up` |
-| [Operate](#operate-day-2) | Upgrades, clusters, scaling, backups | `adhar upgrade --diff-only` |
+| [Operate](#operate-day-2) | Upgrades, clusters, game days, scaling, backups | `adhar upgrade --diff-only` |
 | [Observe](#observe-health-logs-metrics-and-traces) | Health, logs, metrics, traces | `adhar get status` |
 | [Develop](#develop-build-ship-and-self-serve) | Shipping applications and asking for resources yourself | `adhar application deploy` |
 | [Utilities](#utilities) | Tooling | `adhar version` |
@@ -58,7 +58,8 @@ Many `create` commands just write a Kubernetes resource for you. If you want the
 Some things have only a YAML form, and the CLI just runs them:
 
 - **Batch jobs.** A `BatchJob` file lives in the job's repository. `adhar batch` starts and operates its runs. See the [BatchJob API reference](/docs/reference/batch-job-api).
-- **Workflows.** Workflow templates and schedules live in Git. `adhar workflow` starts and operates their runs. See the [Workflow API reference](/docs/reference/workflow-api).
+- **Workflows.** Workflow templates, schedules, triggers and `DurableWorkflow` definitions live in Git. `adhar workflow template publish` sends a file there as a pull request, and `adhar workflow` starts and operates the runs. See the [Workflow API reference](/docs/reference/workflow-api).
+- **Game days.** A `GameDay` plan is a YAML file. `adhar gameday plan new` writes one from a template, and `adhar gameday` applies and runs it.
 
 ## How the CLI finds its config and cluster
 
@@ -160,6 +161,7 @@ How disks are handled:
 - `adhar up` gives each cluster an install id, and every disk the cluster creates is tagged with it. Once the cluster is gone, `adhar down` lists exactly those disks, asks, deletes them, and checks with the cloud that each one is gone. Running it again finishes anything left over.
 - `--yes` never deletes disks you chose to keep before, disks from before install ids existed, or disks of a cluster Adhar never saw deleted. Those need you to type a confirmation in a terminal.
 - If a lookup cannot finish, the teardown stops. It never assumes "already gone".
+- If the config file cannot be loaded or is not valid, `adhar down` stops before it asks you to confirm, and deletes nothing.
 - A `clusterMode: provided` cluster loses nothing.
 
 ### `adhar config`
@@ -277,6 +279,35 @@ adhar cluster scale adhar --node-group batch --workers 2 --env prod -f config.ya
 
 `cluster scale` rebuilds the provider the way `adhar up` built it for that environment: its region, cluster settings and batch pool. So when a batch pool has lost every node, `--node-group batch` adds nodes of the pool's own machine type. Pass `--env` whenever several environments share one cluster name (with the default `isolation: namespace`, they all use `adhar`). Without it, the CLI falls back to the provider settings alone.
 
+On a cluster whose nodes serve traffic directly, with no load balancer (Civo, and `custom` hosts), `cluster scale` also updates the list of node addresses the platform publishes in DNS. DNS follows within a few minutes.
+
+### `adhar gameday`
+
+Plans, runs and reviews [game days](/docs/core-concepts/workflows#game-days): a planned failure with a stated expectation, run on purpose to see whether the system copes. Aliases: `gamedays`, `gd`.
+
+| Command | What it does | Key flags |
+|---|---|---|
+| `gameday templates` | List the plan templates and scenarios in the catalogue | — |
+| `gameday plan new <template> <name>` | Print a plan as YAML, made from a template. It creates nothing | `--app`, `--env dev\|test\|prod` (default `test`), `--database`, `--batch-job`, `--mode attended\|unattended` |
+| `gameday plan apply` | Apply a plan, as you. The platform validates it | `-f/--file` |
+| `gameday plan show <plan>` | A plan's validation result, estimate, target namespace and template | — |
+| `gameday run <plan>` | Start a run of a plan, as you | `--wait`, `--timeout` (default `4h`), `--allow-failure`, `--out <dir>` |
+| `gameday status <run>` | A run's stages, checkpoints, fault verdicts and outcome | — |
+| `gameday approve <run>` | Answer a waiting checkpoint: go on, or stop there with `--abort` | `--abort`, `--node`, `--note`, `--token` |
+| `gameday abort <run>` | Stop a run. The revert and the report still run | `--reason` |
+| `gameday safety [status\|engage\|release]` | Read or set the safety lever. While it is engaged, every game day stops | `--reason` |
+| `gameday draft <name>` | Draft a plan from an incident write-up with the platform's model. It writes a file and never runs anything | `--from-incident <file>` (or `-` for stdin), `--app`, `--env` (default `test`), `--incident-id`, `--model` (default `local/default`), `--out <file>`, `--ai-endpoint` |
+
+Flags for every `gameday` command: `-n/--namespace` (the project's home namespace, where its plans live), `-o table|json|yaml`.
+
+```bash
+adhar gameday plan new <template> checkout-drill --app checkout --env test > drill.yaml
+adhar gameday plan apply -f drill.yaml -n payments
+adhar gameday run checkout-drill -n payments --wait
+```
+
+With `--wait`, `gameday run` exits non-zero unless the verdict is Passed; `--allow-failure` makes it exit `0` whatever the verdict. Every command is described in the [Workflow API reference](/docs/reference/workflow-api#game-days).
+
 ### `adhar scale`
 
 Changes how many copies of a Deployment or StatefulSet run, or adds an autoscaler. Subcommands: `up`, `down`, `auto`, `status`, `optimize`.
@@ -341,8 +372,8 @@ The test users (`user1@noreply.com`, `user2@noreply.com`) exist only on the loca
 | `health report` | Write a health report | `-f/--format table\|json\|yaml\|html`, `-o/--output <file>` |
 | `health history` | Health over time | `-d/--days` (default `30`), `-c/--component` |
 | `logs` (`search [query]`, `stream`, `export`) | Platform logs | `-c/--component`, `-n/--namespace`, `-s/--search`, `-l/--lines` (default `100`), `-f/--follow`, `--level`, `--since`, `--until` |
-| `events list` | Recent platform events | `--since <duration>`, `--domain` (`platform`, `cluster`, `tenancy`, `delivery`, `ai`), `--type`, `--subject`, `--limit` (default `200`), `-o table\|json` |
-| `events tail` / `events topics` | Follow new events / describe the topics | `--domain`, `--type`, `--subject` on `tail` |
+| `events list` | Recent platform events | `--since <duration>`, `--domain` (`platform`, `cluster`, `tenancy`, `delivery`, `ai`, `batch`, `workflow`, `resilience`), `--type`, `--subject`, `--limit` (default `200`), `--bridge <url>`, `-o table\|json` |
+| `events tail` / `events topics` | Follow new events / describe the eight topics, one per domain | `--domain`, `--type`, `--subject`, `--bridge <url>` on `tail` |
 | `network diagnose` | Network plugin (CNI) status and network resources | `-n/--namespace` |
 | `network connectivity` | Whether two services can reach each other | `-f/--from`, `-t/--to`, `-n/--namespace` |
 | `network traffic` / `network policy` | Traffic-path status / list or manage NetworkPolicies | `-a/--action apply\|validate\|delete`, `-f/--file` on `policy` |
@@ -573,7 +604,7 @@ Runs and operates [batch jobs](/docs/core-concepts/batch). The job itself is def
 | `batch hold <job>` / `release <job>` | Pause or resume a job's schedule | `--reason` (required on `hold`) |
 | `batch backfill <job>` | Run once for each business date in a range, at most 366 dates | `--from`, `--to` (`yyyy-mm-dd`), `--parallel` (default `1`), `-p/--param`, `--wait` |
 | `batch history <job>` | The job's `adhar.batch` events (90 days) and the run-summary archive for older runs | `--since`, `--limit` (default `200`), `--archive` (default `true`), `--archive-url` |
-| `batch dlq <job>` | Counts of failed items set aside (dead-lettered) per execution; `--replay` processes them again | `--replay`, `--execution`, `--wait` |
+| `batch dlq <job>` | Counts of failed items set aside (dead-lettered) per execution; `--replay` processes them again | `--replay`, `--execution`, `--wait`, `--no-events` (count only the runs still on the cluster) |
 | `batch recover <run>` / `abandon <run>` | Recover an execution left `STARTED` by a process that died / mark one `ABANDONED` so the same run can start again | `--execution`, `--wait` |
 | `batch queues` / `schedules` | Volcano queues / schedules that services report | `--team <org>-<team>` on `queues`; `-A` on `schedules` |
 
@@ -587,34 +618,65 @@ With `--wait`, `batch run` exits with the run's exit code. The [BatchJob API ref
 
 ### `adhar workflow`
 
-Runs and operates [workflows](/docs/core-concepts/workflows): a set of steps that run in order, can wait for a person to approve, and can be retried. Templates and schedules are kept in Git. This command starts runs from them, watches them and acts on them. The Console's Workflows area does the same things to the same objects. Aliases: `wf`, `workflows`.
+Runs and operates [workflows](/docs/core-concepts/workflows): a set of steps that run in order, can wait for a person to approve, and can be retried. It covers both engines: Argo Workflows, and durable workflows on Temporal. Definitions are kept in Git. This command publishes them, starts runs, watches them and acts on them. The Console's Workflows area does the same things to the same objects. Aliases: `wf`, `workflows`.
+
+**Runs.**
 
 | Command | What it does | Key flags |
 |---|---|---|
-| `workflow list` | List runs | `-A/--all-namespaces`, `--template`, `--phase`, `--mine`, `--archived`, `--since 7d`, `--limit` (default `200`) |
-| `workflow submit` | Start a run from a saved template or schedule | `--from template/NAME\|cluster-template/NAME\|cron/NAME` (required), `-p/--parameter key=value`, `--wait`, `--watch`, `--timeout` |
-| `workflow get <run>` / `watch <run>` / `logs <run>` | Show a run as a tree of steps / follow it to the end / print its step logs | `--node`, `-c/--container main\|wait\|init`, `-f/--follow` on `logs` |
+| `workflow list` (alias `ls`) | List runs | `-A/--all-namespaces`, `--template`, `--phase`, `--mine`, `--archived`, `--since 7d`, `--limit` (default `200`); for Temporal: `--definition`, `--status`, `--code` |
+| `workflow submit` | Start a run from a saved template or schedule | `--from template/NAME\|cluster-template/NAME\|cron/NAME`, `-p/--parameter key=value`, `--wait`, `--watch`, `--timeout`; for Temporal: `--type`, `--task-queue`, `-d/--data`, `--parameters-json` |
+| `workflow get <run>` / `watch <run>` / `logs <run>` | Show a run as a tree of steps / follow it to the end / print its step logs | `--timeout` on `watch`; `--node`, `-c/--container main\|wait\|init`, `-f/--follow` on `logs` |
 | `workflow approve <run>` / `reject <run>` | Decide a step that waits for approval | `--node`, `--comment` |
-| `workflow stop` / `terminate --yes` / `suspend` / `resume` / `delete` | Stop a run (its clean-up steps still run) / end it at once / pause / continue / delete it | — |
+| `workflow stop` / `cancel` / `terminate --yes` / `suspend` / `resume` / `delete` | Stop a run (its clean-up steps still run; `cancel` is the same and also works on a durable run) / end it at once / pause / continue / delete it | `--reason` on `cancel` and `terminate` |
 | `workflow retry <run>` / `resubmit <run>` | Re-run the failed steps of the same run / start a new run with the same inputs | `--restart-successful`, `--node-field-selector`, `-p`; `--memoized` on `resubmit` |
-| `workflow archive list` / `get` / `retry` / `resubmit` | Finished runs kept in the archive | `--since`, `--template`, `--phase`, `--limit` (default `50`) |
-| `workflow cron list` / `suspend` / `resume` | Schedules (CronWorkflows) | `-A` on `list` |
-| `workflow wait` | Wait until a Deployment, StatefulSet, Argo Rollout or Job is healthy. Workflow steps use it | `--kind`, `--name` (both required), `--timeout` (default `10m`) |
-| `workflow lint -f <file>` | Check a `DurableWorkflow` file the way the engine will when it starts. Needs no cluster | `-f/--file` (required) |
+| `workflow archive list` / `get` / `retry` / `resubmit` | Finished Argo runs kept in the archive | `--since`, `--template`, `--phase`, `--limit` (default `50`) |
+
+`list`, `get`, `watch`, `submit`, `approve`, `reject`, `cancel`, `terminate` and `resubmit` take `--engine argo|temporal`. Without it the engine comes from the run's name, else it is Argo. A durable run is named `temporal:NAMESPACE/SCOPE/WORKFLOW-ID`.
+
+**Durable runs only (Temporal).**
+
+| Command | What it does | Key flags |
+|---|---|---|
+| `workflow history <run>` | The run's event history | `--follow` |
+| `workflow query <run> <name>` | Ask the run a query. It changes nothing | — |
+| `workflow signal <run> <name>` | Send a signal the definition declares | `-d/--data` (JSON or `@file.json`), `--reason` |
+| `workflow reset <run>` | Take the run back to an earlier point | `--to first\|last-completed\|<event id>` (default `last-completed`), `--exclude-signals`, `--reason` |
+| `workflow requests list` | The request objects in a namespace (`DurableRun`, `DurableApproval`, `DurableRunAction`) and what became of them | `--pending` |
+| `workflow durable list` / `get <name>` | `DurableWorkflow` definitions | — |
+| `workflow durable lint` (or `workflow lint`) | Check a `DurableWorkflow` file the way the engine will when it starts. Needs no cluster | `-f/--file` |
+| `workflow durable convert` | Rewrite a `WorkflowTemplate` as a `DurableWorkflow`, or back | `-f/--file`, `--to argo\|temporal` |
+| `workflow worker list` | The `DurableWorker`s of a namespace, the workflow types they declare and whether anything polls their task queues | — |
+
+**Definitions, schedules and triggers.**
+
+| Command | What it does | Key flags |
+|---|---|---|
+| `workflow template publish` | Send definitions to their home in Git, as a pull request from you | `-f/--filename` (repeatable; `-` reads stdin), `--home app:ORG/REPO\|project:NAME` (required), `--branch` (default `main`), `--title`, `--description`, `--commit` (commit to the branch, no pull request), `--dry-run` |
+| `workflow template history <name>` / `diff <name>` | The commits and open pull requests that change a definition / compare Git with the cluster, or with `--file` | `--home` (required), `--kind template\|cron\|trigger\|durable` (default `template`), `--branch`, `--limit` (default `20`) on `history` |
+| `workflow cron list` / `get` / `suspend` / `resume` | Schedules (Argo CronWorkflows). `list` and `get` also read durable schedules with `--engine temporal` | `-A` on `list`; `--engine` on `list` and `get` |
+| `workflow cron run-now <cron>` / `cron trigger <id>` | Start one run of an Argo schedule now / start a run of a durable schedule's definition now, as you | `--wait`; `--watch`, `--timeout` on `run-now` |
+| `workflow trigger create-webhook <name>` | A webhook that starts a template, and the identity its sender uses | `--template`, `--cluster-template`, `--selector`, `--param name=expression`, `--dry-run` |
+| `workflow trigger subscribe <name>` | Start a template when a platform event about this project is published | `--event <type>`, `--subject`, `--template`, `--cluster-template`, `--selector`, `--param`, `--dry-run` |
+| `workflow trigger list` / `get` / `token` / `rotate` / `test` / `delete --yes` | Look at triggers / show a webhook's URL and token / replace the token / post a test event / delete | `-A` on `list`; `-d/--data` on `test` |
+| `workflow wait` | Wait until a Deployment, StatefulSet, Argo Rollout or Job is healthy. Workflow steps use it | `--kind`, `--name`, `--timeout` (default `10m`) |
+
+`template` has the aliases `templates` and `tpl`; `cron` has `crons`, `schedule` and `schedules`; `trigger` has `triggers`, `binding` and `bindings`. The `template` commands talk to Gitea with your own access token: `--gitea-token`, else `$ADHAR_GITEA_TOKEN`, then `$GITEA_TOKEN`.
 
 Flags for every `workflow` command:
 
 - `-n/--namespace`. Default: the namespace of your kubeconfig context, else `dev`. A run can also be written `NAMESPACE/NAME`.
 - `-o table|json|yaml`.
-- `--token`. Most commands act through your kubeconfig, as you. Retry, memoized resubmit, approve, reject and the archive go through the Argo Workflows server instead, which needs a login token. A kubeconfig that signs in with a client certificate has none, so pass `--token "$(adhar auth token)"`.
+- `--token` and `--console-url`. Most commands act through your kubeconfig, as you. Retry, memoized resubmit, approve, reject, the archive and reads of durable runs go through the Console instead. The Console checks your rights in the run's namespace (and, for an approval, that you are one of its approvers) before it acts. These commands use your `adhar auth login` session; `--token "$(adhar auth token)"` passes a token yourself. `--console-url` defaults to `$ADHAR_CONSOLE_URL`, else it is worked out from where you signed in.
 
 ```bash
 adhar workflow submit --from template/nightly-report -p env=test --watch
 adhar workflow approve release-x7k2p --node approve --comment "LGTM"
 adhar workflow retry nightly-report-x7k2p      # failed steps only
+adhar workflow template publish -f nightly-report.yaml --home project:payments
 ```
 
-The Argo Workflows package is on in the production profile and off locally. Every verb, with exit codes and durable-workflow details, is in the [Workflow API reference](/docs/reference/workflow-api#command-line).
+The Argo Workflows and Temporal packages are on in the production profile and off locally. Every verb, with exit codes and durable-workflow details, is in the [Workflow API reference](/docs/reference/workflow-api#command-line).
 
 ### `adhar environment` and `adhar gitops`
 
@@ -646,11 +708,11 @@ The AI packages are on in the production profile and off locally. Locally, turn 
 
 | Command | What it shows | Flags |
 |---|---|---|
-| `ai status` (alias `st`) | Each part on its own line: the gateway, the provider key, the agent runtime, the MCP tool servers, the platform models, the primary and secondary model, the autonomy ceiling and your sign-in. Ends with the one next step | `--json` |
+| `ai status` (alias `st`) | Each part on its own line: the gateway, the provider key, the agent runtime, the MCP tool servers, the platform models, the primary and secondary model (or the routing summary: where the models run, and where interactive and background requests go), the autonomy ceiling and your sign-in. Ends with the one next step | `--json` |
 | `ai tools` (alias `capabilities`) | The tools an `ai agent` run may call, which one writes, and the autonomy it runs at | `--json` |
 | `ai autonomy` | The four autonomy levels, which ones this platform allows, and the step and tool-call limits | — |
 | `ai budget` | The per-run limits and autonomy ceiling from `adhar-ai-config`, and the token figures stored with the key. The hourly limits the gateway enforces are in its `agentgateway-budget` policy | `--json` |
-| `ai key status` (aliases `get`, `show`) | Which provider key slots hold a key, never the key, and the primary and secondary model | `--json` |
+| `ai key status` (aliases `get`, `show`) | Which provider key slots hold a key, never the key. Then which model answers what, with the reason: the primary, the secondary, the rewrite and rerank model, and the background model, plus a one-line routing summary | `--json` |
 
 **Give it a key.**
 
@@ -693,7 +755,7 @@ Both use the `ai` flags below: `--endpoint https://mcp.<host>` to go through the
 
 | Command | What it does | Flags |
 |---|---|---|
-| `ai models list` (alias `ls`) | Every model the platform serves (served names, engine, node, readiness, endpoint) and the external one | `--available` (every built-in model and preset, no cluster needed), `--routes` (how the gateway routes a model name), `--json` |
+| `ai models list` (alias `ls`) | Every model the platform serves (served names, engine, node, readiness, endpoint) and the external one, then the primary and secondary model and the routing summary | `--available` (every built-in model and preset, no cluster needed), `--routes` (how the gateway routes a model name), `--json` |
 | `ai models add <name>` | Serves one more model: a built-in or preset by name, or any open model on Hugging Face. Checks the repository, revision, licence, gating and memory first, and pins the revision | `--hf <owner>/<repo>` (vLLM, GPU), `--revision <sha>`, `--gguf <file>` (llama.cpp, CPU), `--gguf-repo`, `--gguf-revision`, `--task chat\|embedding\|rerank` (default `chat`), `--served-name` (repeatable, default `local/<name>`), `--engine auto\|vllm\|llamacpp` (default `auto`), `--gpus <n>`, `--context-length <n>`, `--dry-run` (print the `Model`, create nothing), `--skip-check` (no Hugging Face check, for mirrors) |
 | `ai models remove <name>` (aliases `rm`, `delete`) | Stops serving a model added with `models add`. Refuses a model from the catalogue in `config.yaml` | — |
 
@@ -815,9 +877,11 @@ Commands that wait for something to finish return its outcome:
 | Command | Exit codes |
 |---|---|
 | `batch run --wait` | The run's own exit code |
-| `workflow watch`, `workflow submit --wait` | `0` succeeded, `1` failed, `2` error, `4` stopped or terminated, `3` a server action had no usable token |
+| `workflow watch`, `workflow submit --wait`, `workflow cron run-now --wait` | `0` succeeded, `1` failed or timed out, `2` error or refused, `4` stopped, cancelled or terminated. `3`: a command that goes through the Console had no sign-in the Console accepts |
+| `gameday run --wait` | `0` only when the verdict is Passed (or with `--allow-failure`) |
 | `workflow wait` | `0` healthy, `1` can no longer become healthy, `2` still progressing when `--timeout` passed |
-| `workflow lint` | `1` when the file is refused |
+| `workflow lint`, `workflow durable convert` | `1` when the file is refused |
+| `workflow template diff` | `1` when Git and the cluster differ |
 
 ```bash
 adhar get status -o json | jq -r '.OverallStatus'
@@ -835,8 +899,8 @@ adhar get status >/dev/null 2>&1 || echo "platform unhealthy"
 | `adhar get apps` is empty on a new platform | It lists *your* applications, not platform packages | `adhar stack list` for packages |
 | `adhar cluster list/status/scale/upgrade` with no `--file` | The default config has no cloud provider, so it says "No clusters found" | Pass `--file config.yaml` |
 | `adhar upgrade` cannot find the platform on a cloud cluster | `--name` defaults to `adhar`, but the `AdharPlatform` is named after the environment | `adhar upgrade --name <env>` |
-| `-f` means different things | `--file` on `up`, `down`, `cluster`, `config`, `policy`, `application deploy` and `workflow lint`; `--force` on `application delete`, `database delete`, `environment delete` and `backup delete`; `--follow` on `logs`, `batch logs` and `workflow logs`; `--output` on `metrics`, `traces`, `gitops`, `secrets`, `scale`, `storage`, `network`, `pipeline`, `routes` and `webhook` | Write out long flags in scripts |
-| `-n` means different things | `--name` on `database`, `secrets`, `storage`, `pipeline`, `routes` and `webhook`; `--namespace` on `application`, `get`, `cache`, `bucket`, `repo`, `release`, `function`, `batch`, `workflow`, `policy` and `ai`. Where `-n` is the name, the namespace flag is `-s` (or `--namespace` on `database`) | Write out `--namespace` |
+| `-f` means different things | `--file` on `up`, `down`, `cluster`, `config`, `policy`, `application deploy`, `gameday plan apply`, `workflow lint` and `workflow durable`; `--filename` on `workflow template publish`; `--force` on `application delete`, `database delete`, `environment delete` and `backup delete`; `--follow` on `logs`, `batch logs` and `workflow logs`; `--output` on `metrics`, `traces`, `gitops`, `secrets`, `scale`, `storage`, `network`, `pipeline`, `routes` and `webhook` | Write out long flags in scripts |
+| `-n` means different things | `--name` on `database`, `secrets`, `storage`, `pipeline`, `routes` and `webhook`; `--namespace` on `application`, `get`, `cache`, `bucket`, `repo`, `release`, `function`, `batch`, `workflow`, `gameday`, `policy` and `ai`. Where `-n` is the name, the namespace flag is `-s` (or `--namespace` on `database`) | Write out `--namespace` |
 | `-p` means different things | `--provider` on `get secrets` and `cluster`; `--project` on `release`; `--parameter` on `workflow` and `--param` on `batch`; `--package` on `up` | Write out long flags in scripts |
 | `--tier staging` | The `environment config` help lists `staging`, but Project and Environment tiers are `dev`, `test` and `prod` only | Use `dev`, `test` or `prod` |
 | `adhar cache create --engine redis` | Refused: a `Cache` is always Valkey | Leave `--engine` off (Valkey speaks the Redis protocol), or `adhar database create --engine redis` |

@@ -158,7 +158,7 @@ $ adhar config validate ./config.yaml
     dev (digitalocean): control plane g-8vcpu-32gb, 2 × s-8vcpu-16gb workers
 ```
 
-Without `controlPlaneMachineType`, the control plane gets the cloud's built-in size, and validation warns that it is too small:
+Without `controlPlaneMachineType`, the control plane gets the cloud's built-in size (`m-4vcpu-32gb` on DigitalOcean), which passes the size check. A control plane you set below 32 GiB gets a warning:
 
 ```terminal
     dev (digitalocean): control plane s-8vcpu-16gb, 2 × s-8vcpu-16gb workers
@@ -285,7 +285,7 @@ One flat block for the whole platform.
 |---|---|---|---|---|---|
 | `defaultHost` | text | `platform.adhar.io` | Yes (default fills it) | Your domain. Every URL is `<app>.<defaultHost>`, and the wildcard certificate covers `*.<defaultHost>`. Public DNS and real certificates are set up only when it is not `adhar.localtest.me` | `platform.example.com` |
 | `email` | text | `admin@adhar.io` | Yes, not empty | The Let's Encrypt (ACME) account address for your certificates | `admin@example.com` |
-| `enableHAMode` | true/false | `false` | No | Runs the foundation with extra copies: Argo CD's HA install (two application controllers, three Redis copies, disruption budgets), a two-instance database for Gitea, two Crossplane copies. The control plane stays one machine. See [Production](/docs/operations/production#ha-mode) | `true` |
+| `enableHAMode` | true/false | `false` | No | Runs the foundation with extra copies: Argo CD's HA install (two application controllers, three Redis copies, disruption budgets), a two-instance database for Gitea, two Crossplane copies. In `compute` mode on a cloud it also asks for three control-plane machines behind an API load balancer (`status:in-progress`); `controlPlaneReplicas: "1"` keeps one. See [Production](/docs/operations/production#ha-mode) | `true` |
 | `dnsProvider` | text | empty | No | Who runs public DNS for `defaultHost`, used for DNS records and wildcard certificates. See the values below | `cloudflare` |
 | `batch` | block | — | No | How much of the cluster batch jobs may hold. See [globalSettings.batch](#globalsettingsbatch) | — |
 | `ai` | block | models on for a cloud, off on Kind | No | The platform's own models and an optional external AI provider. See [globalSettings.ai](#globalsettingsai) | — |
@@ -344,6 +344,7 @@ globalSettings:
     models:
       enabled: true          # unset: true on a cloud, false on Kind and with clusterMode: provided
       placement: auto        # auto | gpu | cpu
+      serve: auto            # auto | interactive | background
       machineType: ""        # CPU models machine; empty = the cloud's 8 vCPU / 64 GiB type
       gpuMachineType: ""     # GPU models machine; empty = the smallest that holds the largest model
       nodes: 1               # machines in the models pool
@@ -366,6 +367,7 @@ globalSettings:
 |---|---|---|---|---|---|
 | `enabled` | true/false | `true` on every cloud; `false` on `kind` and with `clusterMode: provided` | No | Serve models on this platform. A value you write wins. On Kind no node can hold them, so leave it off there | `true` |
 | `placement` | text | `auto` | No | `auto`: a GPU machine when the account has GPU quota for one, else the CPU machine if the whole catalogue fits it, else no pool and models off for this bring-up (with a warning). `gpu` or `cpu` forces one, and fails the preflight when it cannot be built | `cpu` |
+| `serve` | text | `auto` | No | Which requests the platform's own models answer when an external provider has a key. `auto`: every request on a GPU pool; on a CPU pool only background work (k8sgpt, embeddings, the knowledge reindex), while the console and the agents go to the external model. `interactive`: every request stays local, even on CPU. `background`: only background work stays local, even on GPU. With no external key, every request is local | `interactive` |
 | `machineType` | text | the cloud's high-memory CPU type | No | The CPU models machine | `n2-highmem-16` |
 | `gpuMachineType` | text | the smallest listed GPU type that holds the largest model | No | The GPU models machine | `a2-ultragpu-1g` |
 | `nodes` | whole number | `1` | No, `0` or more (`0` means `1`) | How many machines the models pool has. The node autoscaler keeps it at this size | `2` |
@@ -376,7 +378,7 @@ globalSettings:
 
 | Key | Type | Default | Required | What it does | Example |
 |---|---|---|---|---|---|
-| `enabled` | true/false | `false` | No | Use an external provider: the secondary model when models are on, the primary when they are off | `true` |
+| `enabled` | true/false | `false` | No | Use an external provider. With models on, `serve` decides which requests it answers; with models off, it answers all of them | `true` |
 | `provider` | text | `ADHAR_AI_LLM_PROVIDER`, else read from the key's prefix | No | `anthropic`, `openai`, `openrouter` or `openai-compatible` | `openrouter` |
 | `model` | text | `ADHAR_AI_LLM_MODEL`, else the provider's default | No | The model at the provider | `openai/gpt-4o-mini` |
 | `endpoint` | text | `ADHAR_AI_LLM_ENDPOINT`, else the provider's default | Yes for `openai-compatible` when enabled | The provider's base URL | `https://llm.example.com/v1` |
@@ -385,6 +387,7 @@ Rules:
 
 - **Keys never go in this file.** The external provider's key comes from `ADHAR_AI_LLM_API_KEY` before `adhar up`, or `adhar ai key set` later. The Hugging Face token for gated models comes from `ADHAR_HF_TOKEN`.
 - **The catalogue is checked twice.** `adhar config validate` checks each entry's shape: names, served names, pinned 40-character revisions, and the default. `adhar up` then checks each against Hugging Face before it builds anything, and stops on a gated model with no token, a missing revision, or a model no models machine can hold.
+- **`serve: background` needs the external provider.** With `external.enabled: false` it is refused, because there would be nowhere to send the console and the agents.
 - **The node group name `models` is reserved.** Size the pool here, not in `nodeGroups`.
 - **To change the catalogue** of a running platform, edit this block and run `adhar up -f <file>` again. `adhar upgrade` does not read the file.
 
@@ -449,8 +452,8 @@ Region patterns that validation checks (the same check runs on `environments.<na
 
 | Value | What you get | Notes |
 |---|---|---|
-| `compute` (default) | Plain cloud machines that Adhar sets up as Kubernetes itself (with **kubeadm**, the standard Kubernetes installer) | One control-plane machine. Adhar installs the cloud's load balancer and disk drivers (Civo: none, the Gateway listens on the machines' ports 80/443) |
-| `managed` | The cloud's own Kubernetes: EKS, AKS, GKE, DOKS or Civo k3s | The cloud runs the control plane, so control-plane size keys are ignored |
+| `compute` (default) | Plain cloud machines that Adhar sets up as Kubernetes itself (with **kubeadm**, the standard Kubernetes installer) | One control-plane machine, or three with `enableHAMode` (`status:in-progress`). Adhar installs the cloud's load balancer and disk drivers (Civo: none, the Gateway listens on the machines' ports 80/443) |
+| `managed` | The cloud's own Kubernetes: EKS, AKS, GKE or DOKS | The cloud runs the control plane, so control-plane size keys are ignored. On Civo this mode is refused by the preflight: see [Civo](/docs/providers/civo#why-managed-k3s-is-refused) |
 | `provided` | A cluster you already have | Adhar installs onto it and never creates, scales or deletes it. `region` is not needed. See [Provided cluster](#provided-cluster) |
 
 You can set `clusterMode` on the provider block, or per environment as a `clusterConfig` entry. Inside `config:` only the spelling `cluster_mode` works. Cloud-service names (`eks`, `aks`, `gke`, `doks`, `k3s`) and the old `useManagedK8s` key are refused when `adhar up` runs. `adhar config validate` does not check this value.
@@ -462,7 +465,7 @@ How each cloud finds its credentials, strongest first. Never write a secret in t
 | Cloud | Where the credential comes from |
 |---|---|
 | DigitalOcean | `token` → a token file in `credentials_file` → `DIGITALOCEAN_TOKEN` → `DIGITALOCEAN_ACCESS_TOKEN`. The variables are read even without `useEnvironment`; with `useEnvironment: true` an empty variable is an error. DNS setup ignores `credentials_file`, so prefer the variable |
-| Civo | `token` → `CIVO_TOKEN`, but **only with `useEnvironment: true`**. Otherwise the build stops with "Civo token is required". `credentials_file` is not read |
+| Civo | `token` → `CIVO_TOKEN` (or `CIVO_API_KEY`) from the shell. `credentials_file` is not read |
 | AWS | `accessKeyId` + `secretAccessKey` (+ `sessionToken`) → the AWS SDK's normal chain: `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_SESSION_TOKEN`, then `AWS_PROFILE` and `~/.aws` files (SSO and assume-role profiles included), then an instance role. `useEnvironment` changes nothing |
 | Azure | A client secret (from `clientSecret` → `clientSecretFile` → `AZURE_CLIENT_SECRET` → a file named in `AZURE_CLIENT_SECRET_FILE`) with `clientId` and `tenantId` (or `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`) → `credentials_file` → `useManagedIdentity` → `useAzureCLI` → `useEnvironment` → Azure's default chain. Subscription from `config.subscriptionId` or `AZURE_SUBSCRIPTION_ID` |
 | GCP | `credentials_file` → `serviceAccountKeyFile` → `serviceAccountKey` → Application Default Credentials (`GOOGLE_APPLICATION_CREDENTIALS`, or your `gcloud` login). DNS setup reads only `serviceAccountKey`, `serviceAccountKeyFile` or `GOOGLE_APPLICATION_CREDENTIALS`, so prefer `serviceAccountKeyFile` |
@@ -478,8 +481,8 @@ When the same Azure secret can come from several places, the order is: written i
 
 | Key | Type | Default | What it does | Example |
 |---|---|---|---|---|
-| `controlPlaneMachineType` | text | `s-8vcpu-16gb` | Control-plane droplet size (`compute`) | `g-8vcpu-32gb` |
-| `workerMachineType` | text | `s-8vcpu-16gb` | Size of any worker group that names none, DOKS pools included | `s-8vcpu-16gb` |
+| `controlPlaneMachineType` | text | `m-4vcpu-32gb` | Control-plane droplet size (`compute`) | `m-4vcpu-32gb` |
+| `workerMachineType` | text | `g-8vcpu-32gb` | Size of any worker group that names none, DOKS pools included | `g-8vcpu-32gb` |
 | `droplet_size` | text | — | Older single size for every droplet. Used only when the two keys above are missing | `s-8vcpu-16gb` |
 | `image` | text | `ubuntu-22-04-x64` | Droplet image (`compute` only) | `ubuntu-22-04-x64` |
 | `vpc_cidr` | CIDR | `10.0.0.0/16` | Address range of the cluster's own VPC, `adhar-<name>-vpc` (`compute`). If it overlaps another, Adhar tries `10.20.0.0/16` to `10.27.0.0/16` | `10.10.0.0/16` |
@@ -496,8 +499,8 @@ A **CIDR** is a range of private IP addresses written as `10.10.0.0/16`. The fir
 
 | Key | Type | Default | What it does | Example |
 |---|---|---|---|---|
-| `controlPlaneMachineType` | text | `g3.large` | Control-plane instance size (`compute`) | `g3.2xlarge` |
-| `workerMachineType` | text | `g3.xlarge` (`compute`), `g4s.kube.large` (`managed`) | Size of any worker group that names none | `g4s.kube.large` |
+| `controlPlaneMachineType` | text | `g3.2xlarge` | Control-plane instance size (`compute`) | `g3.2xlarge` |
+| `workerMachineType` | text | `g3.2xlarge` | Size of any worker group that names none | `g3.2xlarge` |
 | `size` | text | — | Older single size. Used only when the keys above are missing | `g3.xlarge` |
 | `image` (also `computeImage`) | text | `ubuntu-jammy` | Instance image (`compute` only) | `ubuntu-jammy` |
 | `network_id` | text | — | Use this existing network. Never deleted by `adhar down` | `b3c…` |
@@ -515,8 +518,8 @@ AWS has network keys on the provider block (`vpcConfig`) and the rest in `config
 | `vpcConfig.cidr` (or `config.vpcCidr`) | provider | CIDR | `10.0.0.0/16` | The VPC's address range | `10.0.0.0/16` |
 | `vpcConfig.subnetCidrs` (or `config.subnetCidrs`) | provider | list | `[10.0.1.0/24, 10.0.2.0/24]` | First: the public subnet all machines use. Second: the private subnet for internal load balancers | `[10.0.1.0/24, 10.0.2.0/24]` |
 | `vpcConfig.availabilityZones` (also `zones`) | provider | list | the region's first two zones | The zones for the two subnets. One entry means both use it | `[ap-southeast-1a, ap-southeast-1b]` |
-| `controlPlaneMachineType` (also `controlPlaneInstanceType`) | `config:` | text | `m6i.xlarge` | Control-plane instance type (`compute`) | `r6i.xlarge` |
-| `workerMachineType` (also `workerInstanceType`) | `config:` | text | `r6i.xlarge` | Size of any worker group that names none, EKS node groups included | `r6i.xlarge` |
+| `controlPlaneMachineType` (also `controlPlaneInstanceType`) | `config:` | text | `r6i.xlarge` | Control-plane instance type (`compute`) | `r6i.xlarge` |
+| `workerMachineType` (also `workerInstanceType`) | `config:` | text | `r6i.2xlarge` | Size of any worker group that names none, EKS node groups included | `r6i.2xlarge` |
 | `diskSizeGb` (also `diskSize`, `rootVolumeSize`) | `config:` | number | `256` | Root disk size in GiB (`compute`) | `256` |
 | `diskType` (also `volumeType`, `rootVolumeType`) | `config:` | text | `gp3` | Root disk type (`compute`) | `gp3` |
 | `ami` (also `amiId`, `imageId`) | `config:` | text | looked up | A fixed machine image, which skips the lookup (`compute`) | `ami-0abc…` |
@@ -525,7 +528,7 @@ AWS has network keys on the provider block (`vpcConfig`) and the rest in `config
 | `imageArchitecture` (also `arch`) | `config:` | text | `x86_64` | Image architecture | `arm64` |
 | `instance_types` | `config:` | block | — | **Not read.** Checked for empty values only | — |
 
-In `managed` mode (EKS) the control-plane size, image, disk and pod range are ignored; network keys and worker sizes still apply. The security group, SSH user (`ubuntu`) and tags are fixed.
+In `managed` mode (EKS) the control-plane size, image, disk and pod range are ignored; network keys and worker sizes still apply. Pods take their addresses from the node subnets there, so each subnet must be a `/22` or larger; the defaults become `10.0.0.0/20` and `10.0.16.0/20`. The security group, SSH user (`ubuntu`) and tags are fixed.
 
 #### Azure
 
@@ -537,11 +540,11 @@ In `managed` mode (EKS) the control-plane size, image, disk and pod range are ig
 | `resourceGroup` (also `rg`) | text | `<cluster>-rg` | The resource group for everything, AKS included. If set, it must already exist | `adhar-rg` |
 | `dnsResourceGroup` | text | `AZURE_DNS_RESOURCE_GROUP` | The resource group of your DNS zone. Needed for public DNS | `adhar-rg` |
 | `location` (also `region`) | text | the provider's `region` | Azure region. Beats the environment's `region`, so leave it out if environments choose | `centralindia` |
-| `controlPlaneMachineType` (also `controlPlaneVmSize`) | text | `Standard_D4s_v5` | Control-plane VM size (`compute`) | `Standard_E4bds_v5` |
-| `workerMachineType` (also `workerVmSize`) | text | `Standard_E4bds_v5` | Size of any worker group that names none, AKS included | `Standard_E4bds_v5` |
+| `controlPlaneMachineType` (also `controlPlaneVmSize`) | text | `Standard_E4bds_v5` | Control-plane VM size (`compute`) | `Standard_E4bds_v5` |
+| `workerMachineType` (also `workerVmSize`) | text | `Standard_E8bds_v5` | Size of any worker group that names none, AKS included | `Standard_E8bds_v5` |
 | `vmSize` (also `machineType`) | text | — | Older single size for every VM | `Standard_E4bds_v5` |
 | `diskSizeGb` (also `diskSize`) | number | `256` | OS disk size in GiB. **Only read here**, not from `clusterConfig` | `256` |
-| `diskType` | text | `Standard_LRS` | OS disk type | `Premium_LRS` |
+| `diskType` | text | `Premium_LRS` | OS disk type | `Premium_LRS` |
 | `imagePublisher`, `imageOffer`, `imageSku` | text | `Canonical`, `0001-com-ubuntu-server-jammy`, `22_04-lts-gen2` | VM image (`compute`) | — |
 | `vnetCidr` | CIDR | `10.1.0.0/16` | VNet address range. An existing VNet with another range is an error | `10.30.0.0/16` |
 | `subnetCidr` | CIDR | `10.1.1.0/24` | Subnet range | `10.30.1.0/24` |
@@ -558,11 +561,11 @@ In `managed` mode (EKS) the control-plane size, image, disk and pod range are ig
 | `vpc_name` | text | `default-vpc` | VPC name; created if missing | `adhar-vpc` |
 | `subnet_name` | text | `default-subnet` (GKE: `<cluster>-subnet`) | Subnet name | `adhar-subnet` |
 | `subnet_cidr` | CIDR | `10.0.0.0/24` | Subnet range. Also the source range of the internal firewall rules | `10.20.0.0/16` |
-| `controlPlaneMachineType` | text | `e2-standard-4` | Control-plane size (`compute`) | `e2-highmem-4` |
-| `workerMachineType` | text | `e2-standard-4` | Size of any worker group that names none, GKE pools included | `e2-standard-8` |
+| `controlPlaneMachineType` | text | `e2-highmem-4` | Control-plane size (`compute`) | `e2-highmem-4` |
+| `workerMachineType` | text | `e2-highmem-8` | Size of any worker group that names none, GKE pools included | `e2-highmem-8` |
 | `machine_type` | text | — | Older single size for every machine, control plane included | `e2-standard-4` |
 | `disk_size_gb` | number | `256` | Boot disk size in GB | `256` |
-| `disk_type` | text | `pd-standard` | Boot disk type. Also used for the `adhar-block` storage class | `pd-balanced` |
+| `disk_type` | text | `auto` | Boot disk type. `auto` picks `pd-balanced` when the SSD quota holds the boot disks, else `pd-standard`, and keeps the `adhar-block` storage class on `pd-standard`. A fixed type is also used for `adhar-block` | `pd-balanced` |
 | `image_family`, `image_project` | text | `ubuntu-2204-lts`, `ubuntu-os-cloud` | Machine image (`compute`) | — |
 | `node_service_account` | text | the key's account, else the default compute account | Service account on the machines | `adhar@my-proj.iam.gserviceaccount.com` |
 | `admin_source_ranges` | list | `0.0.0.0/0` (with a warning) | Who may reach SSH (22) and the API (6443) (`compute`) | `[203.0.113.0/24]` |
@@ -576,7 +579,9 @@ The `custom` provider builds Kubernetes on machines you already run, over SSH. N
 
 | Key | Type | Default | Required | What it does | Example |
 |---|---|---|---|---|---|
-| `masterIPs` | list | — | Yes | The control-plane machine. Exactly one: more is refused (no HA without a load balancer) | `[192.0.2.10]` |
+| `masterIPs` | list | — | Yes | The control-plane machines. One, or 3, 5 or 7 together with `controlPlaneEndpoint` | `[192.0.2.10]` |
+| `controlPlaneEndpoint` | text | — | With more than one control plane | The load balancer or virtual IP you run in front of the control-plane machines, on port 6443. Not one of the machines' own addresses | `192.0.2.100` |
+| `edgeAddresses` | list | `masterIPs` plus `workerIPs` | No | The public addresses DNS should carry, when they differ from the machine IPs | `[203.0.113.10]` |
 | `workerIPs` | list | empty | No | The worker machines | `[192.0.2.11, 192.0.2.12]` |
 | `nodeIPs` | list | — | No | Older form: first entry is the control plane, the rest are workers. Used only without `masterIPs` | — |
 | `sshUser` (older: `username`) | text | — | Yes | SSH user. Not `root` needs password-less `sudo` | `ubuntu` |
@@ -598,8 +603,10 @@ With `clusterMode: provided`, Adhar uses a cluster that already exists:
 |---|---|---|---|
 | `kubeconfig` (also `kubeConfig`, `kubeconfigPath`, `kubeconfig_path`) | path | first entry of `$KUBECONFIG`, then `~/.kube/config` | The kubeconfig to use. `~` and `$VAR` are expanded; the file must exist |
 | `kubeContext` (also `kube_context`, `context`) | text | the file's current context | Which context. An unknown name is an error |
+| `edge` | text | `loadBalancer` | How the Gateway is reached. `loadBalancer`: the cluster gives a LoadBalancer Service an address. `hostNetwork`: Envoy listens on ports 80 and 443 of every node, for a cluster with no load-balancer support. Any other value is refused |
+| `edgeAddresses` | list | the nodes' ExternalIP addresses | With `edge: hostNetwork`: the public addresses DNS should point at |
 
-Put both on the provider block. Before installing, Adhar checks the cluster: Kubernetes 1.28 or newer, at least one node, and no other network plugin (Calico, Flannel, Weave, the AWS or Azure CNI, kindnet and others are refused). An existing Cilium is kept if it has Gateway API turned on. A missing default storage class is only a warning. `--recreate`, `batchPool` and node groups are refused.
+Put them on the provider block. Before installing, Adhar checks the cluster: Kubernetes 1.28 or newer, at least one node, and no other network plugin (Calico, Flannel, Weave, the AWS or Azure CNI, kindnet and others are refused). An existing Cilium is kept if it has Gateway API turned on. A missing default storage class is only a warning. `--recreate`, `batchPool` and node groups are refused.
 
 #### Built-in machine defaults
 
@@ -607,13 +614,13 @@ What you get when you set no size. `config create` also uses the region.
 
 | Cloud | Region | Control plane | Workers | Disk | A control plane that passes the size check |
 |---|---|---|---|---|---|
-| AWS | `us-east-1` | `m6i.xlarge` | `r6i.xlarge` | 256 GiB `gp3` | `r6i.xlarge` |
-| Azure | `eastus` | `Standard_D4s_v5` | `Standard_E4bds_v5` | 256 GiB `Standard_LRS` | `Standard_E4bds_v5` |
-| GCP | `us-central1` | `e2-standard-4` | `e2-standard-4` | 256 GB `pd-standard` | `e2-highmem-4` |
-| DigitalOcean | `nyc1` | `s-8vcpu-16gb` | `s-8vcpu-16gb` | the droplet's | `g-8vcpu-32gb` |
-| Civo | `LON1` | `g3.large` | `g3.xlarge` (managed: `g4s.kube.large`) | the instance's | `g3.2xlarge` |
+| AWS | `us-east-1` | `r6i.xlarge` | `r6i.2xlarge` | 256 GiB `gp3` | `r6i.xlarge` |
+| Azure | `eastus` | `Standard_E4bds_v5` | `Standard_E8bds_v5` | 256 GiB `Premium_LRS` | `Standard_E4bds_v5` |
+| GCP | `us-central1` | `e2-highmem-4` | `e2-highmem-8` | 256 GB, type `auto` | `e2-highmem-4` |
+| DigitalOcean | `nyc1` | `m-4vcpu-32gb` | `g-8vcpu-32gb` | the droplet's | `m-4vcpu-32gb` |
+| Civo | `LON1` | `g3.2xlarge` | `g3.2xlarge` | the instance's | `g3.2xlarge` |
 
-Every cloud starts with **2 workers** unless you set `nodeCount`. The size check wants a control plane with at least 4 vCPU and 32 GiB, so the built-in control-plane sizes all get a warning: always set `controlPlaneMachineType`.
+Every cloud starts with **2 workers** unless you set `nodeCount`. The size check wants a control plane with at least 4 vCPU and 32 GiB. The built-in control-plane sizes all pass it, so the warning appears only for a smaller size you set yourself.
 
 ### environmentTemplates
 
@@ -621,7 +628,7 @@ A template holds settings several environments share. It is a map: `environmentT
 
 | Key | Type | Default | Required | What it does | Example |
 |---|---|---|---|---|---|
-| `clusterConfig` | list of `{key, value}` | — | Yes, not empty | Shared cluster settings, placed **before** the environment's. See [clusterConfig keys](#clusterconfig-keys) | `- key: nodeSize` |
+| `clusterConfig` | list of `{key, value}` | — | No | Shared cluster settings, placed **before** the environment's. See [clusterConfig keys](#clusterconfig-keys) | `- key: nodeSize` |
 | `coreServices` | map | — | Yes, not empty | **Recorded, not used.** See [coreServices and addons](#coreservices-and-addons) | `cilium: …` |
 | `addons` | list | — | No | **Recorded, not installed** | — |
 | `autoscaling` | block | — | No | The default autoscaling block. An environment's own block replaces it | see [autoscaling](#autoscaling) |
@@ -673,7 +680,7 @@ Each entry is `{key: <name>, value: "<text>"}`. Values are always text, so quote
 | `nodeCount` (`numNodes`, `workerReplicas`) | whole number | `2` (raised to `autoscaling.minWorkers` if that is higher) | How many workers to start with | `"3"` |
 | `nodeSize` (`machineType`, `workerMachineType`, `instanceType`, `nodeInstanceType`) | text | the provider's worker size | Worker machine size. Must not be empty | `s-8vcpu-16gb` |
 | `controlPlaneMachineType` (`controlPlaneInstanceType`, `masterMachineType`) | text | the provider's control-plane size | Control-plane machine size | `g-8vcpu-32gb` |
-| `controlPlaneReplicas` | whole number | `1` | How many control-plane machines. Anything above `1` is refused; use `clusterMode: managed` for a control plane the cloud keeps highly available | `"1"` |
+| `controlPlaneReplicas` | whole number | `1`, or `3` with `enableHAMode` in `compute` mode on a cloud | How many control-plane machines. `"1"` keeps a single control plane when `enableHAMode` is on. The config check refuses anything above `1`; see [Highly available control plane](/docs/providers/overview#highly-available-control-plane) | `"1"` |
 | `kubeVersion` (`version`) | text | `v1.37.0` | The Kubernetes version. See [Kubernetes version order](#kubernetes-version-order) | `v1.37.0` |
 | `podCIDR` (`podNetworkCIDR`) | CIDR | `10.244.0.0/16` | The address range for pods. Change it before joining a Cluster Mesh | `10.245.0.0/16` |
 | `diskSizeGb` (`diskSize`, `rootVolumeSize`) | whole number | the provider's | Disk size in GiB, for AWS and GCP. Azure ignores it here and warns | `"200"` |
@@ -702,7 +709,7 @@ Turns the worker count into a range. The cluster starts with `nodeCount` workers
 | `enabled` | true/false | `false` | No | Turns the node autoscaler on | `true` |
 | `minWorkers` | whole number | `1` | No | The fewest workers you keep. Must not be above `maxWorkers` | `2` |
 | `maxWorkers` | whole number | `5` | Yes, when `enabled` | The most workers you pay for. `0` with `enabled: true` is refused | `4` |
-| `nodeGroup` | text | `workers` | No | Which node group to scale. Lower-case letters, digits and `-` | `workers` |
+| `nodeGroup` | text | `workers` | No | Which node group to scale. Lower-case letters, digits and `-`. Not `cp` or `master`: the autoscaler only grows workers | `workers` |
 | `scaleDownUtilizationThreshold` | text | `"50%"` | No | CPU **and** memory must both stay below this before a worker is removed | `"60%"` |
 | `scaleDownDelay` | duration | `"10m"` | No | How long they must stay below it before a worker is drained | `"15m"` |
 | `scaleUpCooldown` | duration | `"3m"` | No | The shortest gap between two added workers | `"5m"` |
@@ -733,7 +740,7 @@ environments:
 
 | Key | Type | Default | Required | What it does |
 |---|---|---|---|---|
-| `name` | text | — | Yes | Lower-case letters, digits and `-`, at most 20 characters, unique. `workers`, `batch` and `models` are reserved |
+| `name` | text | — | Yes | Lower-case letters, digits and `-`, at most 20 characters, unique. `workers`, `batch`, `models`, `cp` and `master` are reserved |
 | `machineType` | text | the provider's worker size | No | The group's machine size |
 | `count` | whole number | — | Yes, at least 1 | Machines to start with |
 | `labels` | map | — | No | Labels on the group's machines |
@@ -821,8 +828,8 @@ providers:
     useEnvironment: true                   # token from DIGITALOCEAN_TOKEN
     clusterMode: compute                   # droplets set up by Adhar
     config:
-      controlPlaneMachineType: g-8vcpu-32gb
-      workerMachineType: s-8vcpu-16gb
+      controlPlaneMachineType: m-4vcpu-32gb
+      workerMachineType: g-8vcpu-32gb
       vpc_cidr: 10.10.0.0/16               # the cluster's own VPC
 ```
 
@@ -834,10 +841,11 @@ providers:
     type: civo
     region: LON1
     primary: true
-    useEnvironment: true                   # required: reads CIVO_TOKEN
-    clusterMode: managed                   # Civo's own k3s
+    useEnvironment: true                   # reads CIVO_TOKEN
+    clusterMode: compute                   # instances set up by Adhar; managed is refused
     config:
-      workerMachineType: g4s.kube.large
+      controlPlaneMachineType: g3.2xlarge
+      workerMachineType: g3.2xlarge
 ```
 
 **AWS** ([provider page](/docs/providers/aws)). Credentials come from `AWS_PROFILE` or the `AWS_*` variables:
@@ -854,7 +862,7 @@ providers:
       availabilityZones: [ap-southeast-1a, ap-southeast-1b]
     config:
       controlPlaneMachineType: r6i.xlarge
-      workerMachineType: r6i.xlarge
+      workerMachineType: r6i.2xlarge
       diskSizeGb: 256
       diskType: gp3
 ```
@@ -875,7 +883,7 @@ providers:
       resourceGroup: adhar-rg              # must already exist
       dnsResourceGroup: adhar-rg           # where your DNS zone lives
       controlPlaneMachineType: Standard_E4bds_v5
-      workerMachineType: Standard_E4bds_v5
+      workerMachineType: Standard_E8bds_v5
       diskSizeGb: 256                      # Azure reads disk size only here
       diskType: Premium_LRS
       vnetCidr: 10.30.0.0/16
@@ -896,9 +904,9 @@ providers:
       zone: asia-southeast1-a              # inside the region above
       subnet_cidr: 10.20.0.0/16
       disk_size_gb: 256
-      disk_type: pd-standard
+      disk_type: auto                      # SSD when the quota holds it
       controlPlaneMachineType: e2-highmem-4
-      workerMachineType: e2-standard-8
+      workerMachineType: e2-highmem-8
 ```
 
 **Your own machines** ([provider page](/docs/providers/custom)):
@@ -915,7 +923,7 @@ providers:
     region: on-premises                    # any text
     primary: true
     config:
-      masterIPs: [192.0.2.10]              # exactly one control plane
+      masterIPs: [192.0.2.10]              # one, or 3 / 5 / 7 with controlPlaneEndpoint
       workerIPs: [192.0.2.11, 192.0.2.12]
       sshUser: ubuntu
       sshKeyPath: ~/.ssh/id_ed25519        # no passphrase
@@ -931,6 +939,7 @@ providers:
     clusterMode: provided                  # install onto it; never create or delete it
     kubeconfig: ~/.kube/config
     kubeContext: my-existing-cluster
+    # edge: hostNetwork                   # when the cluster has no load-balancer support
 ```
 
 ### dev, test and prod in one file
@@ -1222,7 +1231,7 @@ Pass the config file. Without `--file`, `adhar down` only looks at Kind. A cloud
 adhar down -f config.yaml --env dev
 ```
 
-Pass the same `--name` you gave `adhar up`. `--purge-orphaned-volumes` also deletes unattached `pvc-*` volumes in the region that carry no other cluster's tag. Use it only when no other Kubernetes cluster runs in that region. `--keep-volumes` keeps the cluster's disks and their data instead.
+Pass the same `--name` you gave `adhar up`. `--purge-orphaned-volumes` also deletes unattached `pvc-*` volumes in the region that carry no other cluster's tag. Use it only when no other Kubernetes cluster runs in that region. `--keep-volumes` keeps the cluster's disks and their data instead. If the file does not load, `adhar down` stops with `Nothing was deleted` before it asks you to confirm.
 
 **Check:** the provider console shows no load balancers or volumes left behind. Ones created by your apps (not by Adhar) are the most likely to survive and keep costing money.
 
@@ -1263,8 +1272,8 @@ One block is the exception: `globalSettings.ai.models` turns the `adhar-models` 
 | `not a digitalocean region name (expected something like "blr1")` | A region in the wrong form | Use the cloud's own region name. On GCP, a zone goes in `config.zone` |
 | `zone is in region … but the provider region is …` | GCP `config.zone` outside the region | Pick a zone inside the region |
 | A `config:` key has no effect | Wrong spelling after keys are lowered, or a key placed directly on the provider block | Use the spellings in the provider tables, inside `config:` |
-| `⚠ environment dev: control plane … has 16 GiB` | No control-plane size, so the built-in one is used | Set `controlPlaneMachineType` to a size with 4+ vCPU and 32+ GiB |
-| `only a single control-plane node is supported` | `controlPlaneReplicas` above `1` | Remove it, or use `clusterMode: managed` |
+| `⚠ environment dev: control plane … has 16 GiB` | The control-plane size you set is too small | Set `controlPlaneMachineType` to a size with 4+ vCPU and 32+ GiB, or remove it to get the built-in one |
+| `only a single control-plane node is supported` | `controlPlaneReplicas` above `1` | Remove it. For a control plane the cloud keeps highly available, use `clusterMode: managed` |
 | `clusterMode "doks" names a cloud service` | A service name instead of a mode | Use `managed` |
 | `useManagedK8s has been removed` | The old key | Use `clusterMode: managed` (or `compute`) |
 | `adhar-cluster-spec` shows a different `kubernetesVersion` from the one running | The template and the environment both set `kubeVersion` | Set each key at exactly one layer |
@@ -1283,7 +1292,7 @@ One block is the exception: `globalSettings.ai.models` turns the `adhar-models` 
 | `autoScale: "true"` in `clusterConfig` does nothing | Nothing reads that key | Use the `autoscaling:` block |
 | Install stops with an error about `oidcAuth` | Refused on purpose: Kubernetes would wait for a Keycloak that does not exist yet | Remove it. Turn on OIDC once the platform runs |
 | An environment ignores its template | The `template` name has a typo; validation does not catch it | Fix the name, then check `adhar config export --resolve` |
-| `Civo token is required` | Civo reads `CIVO_TOKEN` only with `useEnvironment: true` | Add `useEnvironment: true` and export `CIVO_TOKEN` |
+| `Civo token is required` | No token in the file and none in the shell | Export `CIVO_TOKEN` |
 | Certificates never arrive; URLs show the self-signed certificate | `defaultHost` is not delegated to the cloud, `dnsProvider` is misspelt, or `dnsProvider: none` | Delegate the domain before you build (check with `dig NS <zone> +short`) and fix `dnsProvider` |
 | `no environments are defined` though the file has some | A stray YAML `...` line earlier in the file stops the reader there | Remove the `...` line |
 | Comments vanished from the file | `adhar config set` rewrote it | Keep the file in Git and edit it by hand |

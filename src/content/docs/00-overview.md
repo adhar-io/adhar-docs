@@ -51,7 +51,7 @@ Each row is a job most teams pay a separate service for. Adhar ships an open-sou
 | Deployments and promotion | A hosted CD service | **Argo CD**, **Kargo** and **Argo Rollouts** | On by default |
 | Cloud dev environments | GitHub Codespaces | **Coder** | On by default |
 | AI pull-request review | A hosted AI review bot | **PR-Agent**: describes, reviews and suggests improvements on every Gitea pull request | On by default |
-| Workflows, approvals and runbooks | A hosted workflow engine | **Argo Workflows**; **Temporal** for long-running, durable workflows | Argo Workflows on by default; Temporal opt-in |
+| Workflows, approvals and runbooks | A hosted workflow engine | **Argo Workflows**; **Temporal** for long-running, durable workflows | On by default |
 
 ### Plan and design
 
@@ -217,16 +217,16 @@ Everything below is on in the *production profile*, which cloud installs use. Th
 | Capability | What ships | On locally? |
 |---|---|---|
 | **GitOps delivery** | Argo CD and Gitea, with Git as the single source of truth | Yes |
-| **Self-service infrastructure** | Crossplane: ask for databases, caches, buckets, repositories and clusters as Kubernetes files | Yes. CloudNativePG, Valkey and RustFS serve local requests |
+| **Self-service infrastructure** | Crossplane: ask for databases, caches, buckets, repositories and clusters as Kubernetes files | Yes. CloudNativePG and RustFS serve local requests. Valkey is off locally; turn it on to serve a `Cache` request |
 | **Tenancy** | Organisations, teams and projects. Each organisation gets its own Git organisation, registry project, buckets and secret store, and its own slice of metrics, logs and traces | Yes, without per-team quotas or the per-organisation telemetry split |
 | **Sign-on** | Keycloak (OIDC): one login for every service and for the Kubernetes API | Yes |
 | **Secrets** | External Secrets Operator and OpenBao, a Vault-compatible store. Secret values never go in Git | External Secrets only |
 | **Monitoring** | Prometheus and Grafana (metrics), Loki (logs), Tempo (traces), Mimir (long-term metrics), Hubble (network flows) | Prometheus and Grafana only |
 | **Promotion** | Kargo moves each signed image from `dev` to `test` to `prod`; Argo Rollouts rolls it out | Yes |
 | **Secure supply chain** | Tekton and buildpacks build, Cosign signs, Harbor stores, Kyverno blocks unsigned Harbor `library/*` images | Yes. The wider policy packs are production-only |
-| **Workflows** | Argo Workflows for step-by-step jobs, approvals and game days. Temporal, opt-in, for durable workflows that can wait for days or months. See [Workflows](/docs/core-concepts/workflows) | No |
+| **Workflows** | Argo Workflows for step-by-step jobs, approvals and game days. Temporal for durable workflows that can wait for days or months. See [Workflows](/docs/core-concepts/workflows) | No |
 | **Adhar AI** | An assistant in the Console and the `adhar ai` command that read the real cluster, find why something is broken and propose the fix as a pull request a person merges. One AI gateway signs in every call, hides secrets, keeps budgets and records a trace. Answers come from the platform's own models, or a provider key you add. See [Adhar AI](/docs/core-concepts/adhar-ai) | No |
-| **Developer portal** | Adhar Console (built on Backstage): catalogue, templates, cloud shell, production-readiness scorecards | Yes, without scorecards |
+| **Developer portal** | Adhar Console: catalogue, templates, cloud shell, production-readiness scorecards | Yes, without scorecards |
 | **Backup and rotation** | Daily and weekly Velero backups, and rotation of the first-day passwords | No |
 
 Each package comes already connected to sign-on, the Gateway, policy and monitoring. That wiring is the product.

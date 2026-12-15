@@ -7,9 +7,9 @@ path: "/docs/reference/workflow-api"
 
 # Workflow API Reference
 
-This page lists everything you can write and read for durable workflows: the `DurableWorkflow` document, the three request objects, the `TemporalNamespace` and `DurableWorker` APIs, the step Jobs, the roles, the policies and the commands. It ends with the Argo Workflows step catalogue. Use it when you write or debug a workflow by hand. [Workflows](/docs/core-concepts/workflows) explains how the pieces fit.
+This page lists everything you can write and read for durable workflows: the `DurableWorkflow` document, the three request objects, the `TemporalNamespace` and `DurableWorker` APIs, the step Jobs, the roles, the policies and the commands of `adhar workflow` and `adhar gameday`. It ends with the Argo Workflows step catalogue. Use it when you write or debug a workflow by hand. [Workflows](/docs/core-concepts/workflows) explains how the pieces fit.
 
-> **Status:** `status:in-progress` — every field below is implemented, except those marked `status:planned`. The `temporal` package that serves the four `workflows.adhar.io` APIs is off by default in both profiles.
+> **Status:** `status:in-progress` — every field and command below is implemented. Parts marked `status:in-progress` are built and still being proven on running platforms. The `temporal` package that serves the four `workflows.adhar.io` APIs is on in the production profile and off locally.
 
 ## At a glance
 
@@ -46,7 +46,7 @@ A `DurableWorkflow` is a workflow in **contract 1**: Argo's DAG vocabulary, run 
 | `defaults.timeout` | duration | No | Checked as a duration; the interpreter does not use it yet |
 | `signals[]` | list | No | The signals a run accepts: `name` (not starting with `adhar.`) and an optional JSON `schema`. See [Signals](#signals) |
 | `onExit` | string | No | A template that runs when the run ends: after success, failure or cancellation, not after terminate. It sees the workflow parameters |
-| `schedules` | list | No | Kept as written. `status:planned`: nothing runs them yet |
+| `schedules` | list | No | Schedules that start this workflow. See [Schedules](#schedules) |
 
 Any other field is refused. Durations are Go durations (`90s`, `2h`) or a bare number of seconds.
 
@@ -115,15 +115,15 @@ Each task has a `name` (unique in its DAG) and **exactly one** of `template`, `t
 | Field | What it does |
 |---|---|
 | `template` | A template of this document. A DAG cannot run itself |
-| `templateRef` | Only `{name: adhar-steps, template: approval, clusterScope: true}`. See [Approval tasks](#approval-tasks) |
-| `workflow` | A code workflow in `<ns>`: `type` (required), `taskQueue` (set it: the step fails without one), `input` (an object), `timeout` (default `24h`) |
+| `templateRef` | `{name: adhar-steps, template: approval, clusterScope: true}` is an approval: see [Approval tasks](#approval-tasks). Any other name is an Argo template run as a step: see [Argo template tasks](#argo-template-tasks). The other `adhar-steps` steps are refused |
+| `workflow` | A code workflow in `<ns>`: `type` (required), `taskQueue` (set it: the step fails without one), `input` (an object; `{{…}}` tokens inside its strings are filled in), `timeout` (default `24h`) |
 | `workflowRef.name` | Another `DurableWorkflow` in the same namespace, run as a child. Nesting is at most 5 deep and may not loop |
 | `depends` | When the task may start. See [depends](#depends) |
 | `dependencies[]` | The older form: a list of task names, each of which must have Succeeded or been Skipped |
 | `arguments.parameters[]` | Values for the template's inputs. These may read `{{tasks.…}}`, `{{item}}` and `{{workflow.parameters.…}}` |
 | `when` | A CEL condition. See [when](#when) |
 | `withItems` | Run the task once per item, at most 100 items |
-| `compensate.template` | An undo step (a `container`, `script` or `http` template) recorded when this task succeeds |
+| `compensate.template` | An undo step (a `container`, `script` or `http` template) recorded when this task succeeds. Allowed only on a task that runs a `template` or an Argo template; refused on an approval, a `workflow` or a `workflowRef` task |
 
 ### Tokens
 
@@ -133,8 +133,10 @@ Each task has a `name` (unique in its DAG) and **exactly one** of `template`, `t
 |---|---|
 | `{{inputs.parameters.X}}` | A step template's `command`, `args`, `env` values, HTTP `url`, `body` and header values |
 | `{{workflow.parameters.X}}` | The same places, task arguments, and `retryStrategy.limit` |
-| `{{tasks.T.outputs.parameters.P}}`, `{{tasks.T.outputs.result}}` | Task arguments only, and only for a task `T` that this task depends on |
+| `{{tasks.T.outputs.parameters.P}}`, `{{tasks.T.outputs.result}}` | Task arguments and the strings of a `workflow` task's `input`, and only for a task `T` that this task depends on |
 | `{{item}}`, `{{item.K}}` | Task arguments of a `withItems` task. A string item is used as it is; anything else as JSON |
+
+In a `workflow` task's `input`, a token's value is always inserted as a string. Numbers you write stay numbers, and a parameter cannot change the input's shape.
 
 A step template reads only its inputs and the workflow's parameters. To use another task's output, pass it in as an argument.
 
@@ -164,6 +166,55 @@ A task with `templateRef: {name: adhar-steps, template: approval, clusterScope: 
 | `timeout` | `72h` | With no decision by then, the step fails with `decision=timeout` |
 
 The step's outputs are `decision`, `approver` and `comment`. **`reject` and a timeout fail the step.** Approvers are frozen when the run starts: a group added to the workflow later never counts for that run.
+
+### Argo template tasks
+
+`status:in-progress`
+
+A task whose `templateRef` names a `WorkflowTemplate` of the same namespace, or a `ClusterWorkflowTemplate` with `clusterScope: true`, hands that step to Argo Workflows.
+
+| Item | Value |
+|---|---|
+| `templateRef.name` | The template's name. `adhar-steps` is not allowed here |
+| `templateRef.template` | Required: the template inside it that the run starts at |
+| `arguments.parameters[]` | The Argo run's arguments. Every one needs a `value` |
+| The Argo run | One `Workflow` named `da-` and 10 hex characters, made from the run and the task, labelled `adhar.io/launched-by-durable`. A restarted interpreter finds the same one |
+| Outputs | The Argo run's output parameters, each at most 3 KiB and 16 KiB together |
+| Outcome | Argo `Failed` fails the step; Argo `Error` makes it Errored. Without Argo Workflows on the cluster the step fails |
+| Retries | One attempt. `defaults.retryStrategy` does not apply: the Argo template's own retries do |
+| Cancel | Cancelling the durable run **stops** the Argo run, so its exit handlers still run |
+
+### Schedules
+
+`status:in-progress`
+
+Each entry of `spec.schedules` becomes one Temporal schedule called `adhar-<workflow>-<name>` in `<ns>.adhar`. The namespace's interpreter creates it, updates it when the workflow's `spec` changes, and deletes it when the entry goes. An unknown field in an entry is refused.
+
+```yaml
+spec:
+  schedules:
+    - name: nightly
+      cron: ["0 2 * * 1-5"]
+      timezone: Asia/Singapore
+      overlap: Skip
+      catchupWindow: 10m
+      parameters: { order: nightly }
+```
+
+| Field | Default | What it does |
+|---|---|---|
+| `name` | — | Required. A DNS label, unique in the workflow |
+| `cron[]` | — | Cron expressions of 5, 6 or 7 fields, or an `@` macro such as `@daily` |
+| `calendar[]` | — | Calendar entries: `second`, `minute`, `hour`, `dayOfMonth`, `month`, `dayOfWeek`, `year` and `comment`. Each is `"*"`, a number, a range (`1-5`), a step (`*/15`) or a comma list. An empty `second`, `minute` or `hour` means `0`; the others mean every value |
+| `interval[]` | — | `every` (a duration) and an optional `offset` shorter than `every` |
+| `timezone` | `UTC` | An IANA time zone name |
+| `overlap` | `Skip` | What happens when the last run is still going: `Skip`, `BufferOne`, `BufferAll`, `CancelOther`, `TerminateOther` or `AllowAll` |
+| `catchupWindow` | `10m` | A run missed by more than this is skipped. At least `10s` |
+| `jitter` | none | A random delay of up to this long before each run |
+| `paused` | `false` | `true` pauses the schedule |
+| `parameters` | — | Workflow parameters for every run. Each must be declared in `spec.arguments.parameters` |
+
+A schedule needs at least one of `cron`, `calendar` or `interval`. A scheduled run always uses the parameters of the workflow as it is saved now. If the workflow stops being valid, its schedules stay as they were, each run they start is refused, and the alert `DurableScheduleDefinitionChanged` fires.
 
 ### retryStrategy
 
@@ -269,19 +320,25 @@ spec:
 
 ## DurableApproval
 
-Decides a waiting approval task of a canvas run.
+Decides a waiting approval: an approval task of a canvas run, or an Update of a code run.
 
 | Field | Required | What it does |
 |---|---|---|
 | `actor` | Yes | As on `DurableRun` |
 | `run.workflowId` | Yes | The run's `status.workflowId` |
 | `run.runId` | No | One execution of it |
-| `run.scope` | No | `canvas` (default) or `code`. `code` is refused: `status:planned` |
-| `node` | Yes | The waiting task's name, or its full node path (such as `main/approve`) when the name is not unique |
+| `run.scope` | No | `canvas` (default) or `code` |
+| `node` | Yes | Canvas: the waiting task's name, or its full node path (such as `main/approve`) when the name is not unique. Code: the name of an Update the workflow type declares in its `DurableWorker`'s `updates[]` |
 | `decision` | Yes | `approve` or `reject` |
 | `comment` | No | At most 2048 characters; it becomes the step's `comment` output |
 
-The interpreter refuses an approval for another run, for a node that is not waiting, from someone in none of the frozen `approvers`, from the run's starter under `forbidSelfApproval`, and any second decision of the same node.
+**On a canvas run**, the interpreter refuses an approval for another run, for a node that is not waiting, from someone in none of the frozen `approvers`, from the run's starter under `forbidSelfApproval`, and any second decision of the same node.
+
+**On a code run** (`status:in-progress`), the interpreter sends the Update named by `node` to the workflow, with one argument: `{actor, decision, comment}`. `actor` is the object's `spec.actor`, which admission checked. The run's workflow type and task queue are read from Temporal, never from the request.
+
+- The run must be running, and a `DurableWorker` in the namespace must declare its type with that Update. Otherwise nothing is sent.
+- **Who may approve is decided by the workflow's own code**, in the Update's validator. A refusal there leaves no trace in the run.
+- Sending the same object twice delivers one Update.
 
 ## DurableRunAction
 
@@ -292,8 +349,8 @@ Acts on a run.
 | `actor` | Yes | As on `DurableRun` |
 | `run.workflowId`, `run.runId`, `run.scope` | `workflowId` | Which run. `scope: code` acts on a code-first run in `<ns>` |
 | `action` | Yes | `signal`, `cancel`, `terminate` or `reset` |
-| `signal.name` | With `signal` | The signal. On a canvas run it must be declared in `spec.signals` |
-| `signal.payload` | No | An object. Checked against the declared schema on a canvas run |
+| `signal.name` | With `signal` | The signal. On a canvas run it must be declared in `spec.signals`; on a code run, in the workflow type's `signals[]` |
+| `signal.payload` | No | An object, at most 64 KiB. Checked against the declared schema |
 | `reset.to` | No | `first` (default), `last-completed` or `event` |
 | `reset.eventId` | With `to: event` | The history event to reset to, at least 1 |
 | `reset.excludeSignals` | No | Do not re-apply signals received after that point |
@@ -324,11 +381,19 @@ In a namespace labelled `adhar.io/tier: prod`, only `platform-admin`, `platform-
 | `DurableRun` | `Accepted` | The run started |
 | `DurableRun` | `Done` + `Succeeded`, `Failed`, `Cancelled`, `Terminated` or `TimedOut` | The run ended. On `Failed`, `message` is the error, such as `the definition changed…` or `DurableWorkflow … is not valid: …` |
 | `DurableRun` | `Refused` + `NotDeclared` | No `DurableWorker` in the namespace declares that type |
-| `DurableRun` | `Refused` + `InvalidRequest` | A canvas run with `input`, or an `input` over 64 KiB |
-| `DurableApproval` | `Accepted` + `Recorded` | The decision is recorded; `message` names the node |
-| `DurableApproval` | `Refused` + `Refused` or `NotSupported` | Not recorded; `message` says why |
+| `DurableRun` | `Refused` + `InvalidRequest` | A canvas run with `input`, an `input` over 64 KiB, or an `input` that does not fit the schema the `DurableWorker` declares |
+| `DurableApproval` | `Accepted` + `Recorded` | The decision is recorded; `message` names the node, or holds the Update's answer on a code run |
+| `DurableApproval` | `Refused` + `Refused` | Canvas: not recorded; `message` says why |
+| `DurableApproval` | `Refused` + `NotFound` or `RunNotRunning` | Code: there is no such run, or it has ended |
+| `DurableApproval` | `Refused` + `NotDeclared` | Code: no `DurableWorker` declares the run's type, or the type declares no such Update |
+| `DurableApproval` | `Refused` + `InvalidRequest` | Code: the decision does not fit the Update's declared schema |
+| `DurableApproval` | `Refused` + `RejectedByWorkflow` | Code: the workflow's validator refused it. Nothing was recorded |
+| `DurableApproval` | `Refused` + `UpdateFailed` | Code: the workflow accepted the Update and its handler then failed |
 | `DurableRunAction` | `Accepted` + `Done` | The action was carried out |
 | `DurableRunAction` | `Refused` + `Refused` or `InvalidRequest` | Not carried out; `message` says why |
+| `DurableRunAction` | `Refused` + `NotDeclared`, `NotFound` or `RunNotRunning` | Code: the signal is not declared, or the run is gone or has ended |
+
+`adhar workflow requests list` shows a request the interpreter has not acted on yet as `Pending`.
 
 ## Step Jobs
 
@@ -362,11 +427,13 @@ Every container, script and HTTP step attempt is a `batch/v1` Job in the run's n
 |---|---|
 | Workflow type | `adhar.interpreter`, task queue `adhar-interpreter`, in `<ns>.adhar` |
 | Deployment | `interp-<h>` in `adhar-system`, one per namespace (`h` is 10 hex characters of the namespace name's hash). Requests `20m` CPU and `48Mi`, limit `128Mi` |
-| Activities | `adhar.start`, `adhar.read-approval`, `adhar.verify-parent`, `adhar.step.job`, `adhar.step.codeworkflow` |
+| Versions | Each run is pinned to the interpreter build it started on. After an upgrade the previous build stays as `interp-<h>-<b8>` and serves only its own runs, until Temporal reports that none is left |
+| Activities | `adhar.start`, `adhar.read-approval`, `adhar.verify-parent`, `adhar.step.job`, `adhar.step.codeworkflow`, `adhar.step.argo` |
 | Updates and query | `adhar.decide` (approvals), `adhar.signal` (signals), `adhar.state` (the nodes, waiting approvals, waiting signals and compensations) |
 | Search attributes | `AdharDefinition`, `AdharSpecHash`, `AdharSubmitter`, `AdharProvenance` (`user`, `serviceaccount`, `parent`), `AdharAwaiting` (the nodes waiting for approval) |
-| Metrics, port `9464` | `adhar_durable_requests_total{kind, outcome}`, `adhar_durable_request_errors_total{kind}` |
-| Permissions in your namespace | Jobs, pods and pod logs; the four workflow kinds and their status; `durableworkers`. No Secrets |
+| Metrics, port `9464` | `adhar_durable_requests_total{kind, outcome}`, `adhar_durable_request_errors_total{kind}`, `adhar_durable_schedules_declared`, `adhar_durable_schedule_reconcile_errors_total` |
+| Events | On the platform's event bus, topic `adhar.workflow`: `io.adhar.workflow.run.started`, `.succeeded`, `.failed`, `.cancelled` and `.terminated`, and `io.adhar.workflow.approval.requested` and `.decided`, each with `engine: temporal`. For information only: without a bus nothing is sent, and a run is never held up |
+| Permissions in your namespace | Jobs, pods and pod logs; the four workflow kinds and their status; `durableworkers`; create, get and patch Argo `workflows`. No Secrets |
 
 ## TemporalNamespace
 
@@ -422,6 +489,7 @@ Printer columns: `NAMESPACE`, `PROVISIONED`, `INTERPRETER`, `READY`.
 | `adhar-system` | A request ConfigMap for Keycloak: the `read` roles of both namespaces for the team and the organisation's admins, and the interpreter's client |
 | `<ns>` | ServiceAccounts `adhar-durable-step` and `adhar-durable-resource`; ConfigMap `adhar-temporal-ca` (the server's CA, for your workers); ResourceQuota `adhar-durable-requests` (2000 of each request kind); RoleBinding `adhar-durable-approver`; Role and RoleBinding `adhar-interpreter` |
 | `adhar-system` | While the interpreter is wanted: its ServiceAccount, credential, Deployment `interp-<h>`, PodMonitor, network policy and KEDA `ScaledObject` (at least one replica) |
+| `adhar-system` | After an upgrade, for each earlier build that still has runs: Deployment `interp-<h>-<b8>` and Job `tns-<h>-drained-<b8>`, which removes it once its last run has ended |
 
 Deleting a Project does not run the composition again. The package's sweeper deprecates the Temporal namespaces and Keycloak removes the roles and clients.
 
@@ -456,7 +524,7 @@ spec:
 | Field | Required | Default | What it does |
 |---|---|---|---|
 | `application` | Yes | — | The `adhar.io/application` of the pods that run it |
-| `mode` | No | `worker` | `worker` or `client`. Both get the same credential |
+| `mode` | No | `worker` | `worker` runs workflow code. `client` only starts, signals and queries workflows. Both get the same credential |
 | `taskQueue` | No | the application | The task queue it polls |
 | `workflowTypes[]` | No | — | The catalogue: `name`, `description`, `input` (a schema), `signals[]` and `updates[]` (each `name` and `schema`) |
 | `schemas` | No | — | Shared schemas that `input` can reference |
@@ -471,11 +539,56 @@ The name must be a DNS label of at most 50 characters. `interpreter` and any nam
 
 Printer columns: `APPLICATION`, `QUEUE`, `READY`.
 
-**What it creates** beside it: a generated client secret `temporal-w-<name>`; ConfigMap `<name>-temporal`; a Role that lets Keycloak read that one Secret; a PodMonitor and alert rules; a network policy that adds the Temporal frontend and Keycloak to what the app may reach; and a request for the Keycloak client `temporal-w-<ns>-<name>`, holding `<ns>:write` and nothing else.
+**What it creates** beside it:
+
+| Object | Name | What it is for |
+|---|---|---|
+| Secret | `temporal-w-<name>` | The generated client secret |
+| ServiceAccount | `temporal-w-<name>` | The worker's own identity, with no token mounted by default. See [Signing in without a secret](#signing-in-without-a-secret) |
+| ConfigMap | `<name>-temporal` | The connection settings below |
+| Role and RoleBinding | `temporal-w-<name>-keycloak-read` | Lets Keycloak's set-up job read that one Secret |
+| PodMonitor and PrometheusRule | `<name>-temporal` | Scrapes the pods' `metrics` port; alerts when the worker is down or fails workflow tasks (`DurableWorkerTaskFailures`) |
+| CiliumNetworkPolicy | `<name>-temporal` | Adds the Temporal frontend (port `7233`) and Keycloak to what the app may reach. It only allows: it never blocks anything else |
+| Keycloak clients | `temporal-w-<ns>-<name>` and `temporal-w-<ns>.<name>` | The first signs in with the secret, the second with the ServiceAccount's token. Both hold `<ns>:write` and nothing else, never `<ns>.adhar` |
 
 **Connecting your service.** Add ConfigMap `<name>-temporal` with `envFrom`. Mount ConfigMap `adhar-temporal-ca` at `/etc/adhar/temporal-ca` and Secret `temporal-w-<name>` at `/etc/adhar/temporal-client`. The ConfigMap sets:
 
-`ADHAR_TEMPORAL_ADDRESS`, `ADHAR_TEMPORAL_NAMESPACE`, `ADHAR_TEMPORAL_TASK_QUEUE`, `ADHAR_TEMPORAL_TLS`, `ADHAR_TEMPORAL_TLS_SERVER_NAME`, `ADHAR_TEMPORAL_CA_FILE`, `ADHAR_TEMPORAL_OIDC_ISSUER`, `ADHAR_TEMPORAL_OIDC_TOKEN_URL`, `ADHAR_TEMPORAL_OIDC_CLIENT_ID`, `ADHAR_TEMPORAL_OIDC_CLIENT_SECRET_FILE` and `ADHAR_TEMPORAL_MODE`.
+`ADHAR_TEMPORAL_ADDRESS`, `ADHAR_TEMPORAL_NAMESPACE`, `ADHAR_TEMPORAL_TASK_QUEUE`, `ADHAR_TEMPORAL_TLS`, `ADHAR_TEMPORAL_TLS_SERVER_NAME`, `ADHAR_TEMPORAL_CA_FILE`, `ADHAR_TEMPORAL_OIDC_ISSUER`, `ADHAR_TEMPORAL_OIDC_TOKEN_URL`, `ADHAR_TEMPORAL_OIDC_CLIENT_ID`, `ADHAR_TEMPORAL_OIDC_CLIENT_SECRET_FILE`, `ADHAR_TEMPORAL_OIDC_SERVICE_ACCOUNT`, `ADHAR_TEMPORAL_OIDC_CLIENT_ASSERTION_FILE`, `ADHAR_TEMPORAL_OIDC_CLIENT_ASSERTION_AUDIENCE` and `ADHAR_TEMPORAL_MODE`.
+
+[The kit's Temporal module](/adhar-kit/modules/temporal) reads all of them. The `springboot-temporal-worker` template, and the `withTemporal` option of `springboot-web-service` (a `mode: client` worker), write the `DurableWorker` and the mounts for you.
+
+### Signing in without a secret
+
+`status:in-progress`
+
+A pod that runs as the ServiceAccount `temporal-w-<name>` can sign in to Keycloak with its own Kubernetes token, and needs no client secret. Mount a short-lived token for Keycloak at the path in `ADHAR_TEMPORAL_OIDC_CLIENT_ASSERTION_FILE`:
+
+```yaml
+spec:
+  serviceAccountName: temporal-w-orders-worker
+  volumes:
+    - name: keycloak-token
+      projected:
+        sources:
+          - serviceAccountToken:
+              audience: <the value of ADHAR_TEMPORAL_OIDC_CLIENT_ASSERTION_AUDIENCE>
+              expirationSeconds: 600
+              path: token
+  containers:
+    - name: app
+      volumeMounts:
+        - { name: keycloak-token, mountPath: /var/run/secrets/adhar/keycloak, readOnly: true }
+```
+
+The kit tries this token first. Without the file, or when Keycloak refuses it, the kit uses the client secret. The platform cannot add the volume for you, because it does not own your Deployment.
+
+### As an application
+
+A worker service is an `Application` with the label `adhar.io/workload: durable-worker`. `adhar` and the Console set the label when you create an application from a template named `*temporal-worker*`, or one that carries the label itself.
+
+- **It deploys as an ordinary container**, with its `DurableWorker` in `deploy/base/durableworker.yaml`.
+- **Its dashboard is `temporal-jvm`**: workflow and activity outcomes and latency, schedule-to-start time, task slots, pollers, the workflow-task failures that mean non-deterministic code, and the JVM.
+- **Its delivery checks read the worker's Temporal metrics.** It serves no traffic, so there is no rollout or Service to check.
 
 ## Permissions
 
@@ -505,22 +618,64 @@ In Temporal, people hold `read` on their own project's namespaces and nothing mo
 
 ## Command line
 
+`adhar workflow` (aliases `wf`, `workflows`) works on both engines, as you. Persistent flags:
+
+| Flag | What it does |
+|---|---|
+| `-n/--namespace` | The namespace. Default: the kubeconfig context's, then the `dev` environment |
+| `-o/--output` | `table` (default), `json` or `yaml` |
+| `--token` | Your platform token, for the commands that go through the Console. Default: your `adhar auth login` session. Example: `--token "$(adhar auth token)"` |
+| `--console-url` | The Console's address. Default: `$ADHAR_CONSOLE_URL`, else worked out from your sign-in |
+
+**Which engine.** A command uses the durable engine when you give it `--engine temporal`, a run named `temporal:<namespace>/<canvas|code>/<workflow id>`, or `submit --from durable/NAME` or `submit --type`. Otherwise it uses Argo.
+
 ### Durable workflows
 
-```bash
-adhar workflow lint -f order-review.yaml          # the interpreter's validator, offline
-adhar workflow lint -f order-review.yaml -o json  # {"specHash": …, "verdict": {errors, warnings, activities, events}}
-```
+`status:in-progress`, except `lint`.
 
-`lint` reads one YAML file, runs the same validator as the start step, and prints each `error` and `warning` with its path, then the activity count, the history-event estimate and the `spec-hash`. It exits `1` when it refuses. It needs no cluster.
+**Definitions.** These use your kubeconfig, and `lint` and `convert` need no cluster.
+
+| Command | What it does |
+|---|---|
+| `lint -f FILE`, `durable lint -f FILE` | Runs the interpreter's validator on one `DurableWorkflow` file. Prints each `error` and `warning` with its path, then the activity count, the history-event estimate and the `spec-hash`. Exits `1` when it refuses. `-o json` prints `{"specHash": …, "verdict": {errors, warnings, activities, events}}` |
+| `durable list` | The namespace's `DurableWorkflow`s: `NAME`, `SPEC-HASH`, `SCHEDULES`, `AGE` |
+| `durable get NAME` | One `DurableWorkflow`, as stored (`-o yaml` or `json`) |
+| `durable convert -f FILE --to argo\|temporal` | Rewrites a `WorkflowTemplate` as a `DurableWorkflow`, or back. The document goes to stdout and the report to stderr: `refused` (a field the other engine cannot run; nothing is written, exit `1`), `note` (a stated difference), `invalid` (written, but the interpreter would refuse it as it is; exit `1`) |
+| `worker list` | The namespace's `DurableWorker`s: `WORKER`, `TASK QUEUE`, `WORKFLOW TYPES`, `POLLERS`, `READY` |
+
+**Changing a run.** Each of these creates a request object with your kubeconfig, fills in `spec.actor` from the API server, waits up to 30 seconds for the interpreter, and prints what became of it. A refusal is an error.
+
+| Command | Creates | What it does |
+|---|---|---|
+| `submit --from durable/NAME [-p k=v]… [--parameters-json JSON] [--wait\|--watch] [--timeout D]` | `DurableRun` | Starts a canvas run of the workflow as it is saved now, with its `specHash`. Prints the run's name |
+| `submit --type TYPE [--task-queue Q] [-d JSON\|@file.json]` | `DurableRun` | Starts a code run of a type a `DurableWorker` declares, with `-d` as its input |
+| `resubmit <run> [-p k=v]…` | `DurableRun` | Starts a new canvas run with the same workflow and parameters |
+| `approve <run> --node N [--comment C]`, `reject …` | `DurableApproval` | Decides a waiting approval. `--node` is required: the task of a canvas run, or the Update of a code run |
+| `signal <run> NAME [-d JSON\|@file.json] [--reason R]` | `DurableRunAction` | Sends a declared signal |
+| `cancel <run> [--reason R]` | `DurableRunAction` | Cancels the run; compensation and the exit handler still run. On an Argo run, `cancel` is `stop` |
+| `terminate <run> --yes [--reason R]` | `DurableRunAction` | Ends the run at once, with no compensation or exit handler |
+| `reset <run> --to first\|last-completed\|EVENT_ID [--exclude-signals] [--reason R]` | `DurableRunAction` | Starts the run again from a point in its history. Default: `last-completed` |
+| `cron trigger ID [--wait]` | `DurableRun` | Starts one run of the workflow that declares schedule `adhar-<workflow>-<name>`, as you, with the schedule's parameters |
+| `requests list [--pending]` | — | Lists the namespace's request objects: `KIND`, `NAME`, `PHASE`, `REASON`, `ACTOR`, `AGE`, `MESSAGE` |
+
+`spec.actor` is always the identity of your kubeconfig, never of `--token`.
+
+**Reading a run.** These ask the Console, as you, with your platform sign-in. The CLI holds no Temporal credential. They work on one namespace: there is no `-A`.
+
+| Command | What it does |
+|---|---|
+| `list --engine temporal [--definition D] [--status S] [--code] [--mine] [--since 7d] [--limit N]` | Lists runs: `RUN`, `STATUS`, `DEFINITION`, `SUBMITTER`, `STARTED`, `WAITING FOR`. `--status` is `Running`, `Completed`, `Failed`, `Canceled`, `Terminated` or `TimedOut`. `--code` lists code runs instead of canvas runs |
+| `get <run>` | One run, and the approvals and signals it waits for |
+| `watch <run> [--timeout D]` | Prints the run's events until it ends, then exits with its outcome |
+| `history <run> [--follow]` | The run's Temporal history, one line per event. `-o json` prints the events as Temporal writes them |
+| `query <run> NAME` | Asks the run a query. A canvas run answers `adhar.state`; a code run answers the queries its code declares |
+| `cron list --engine temporal`, `cron get ID --engine temporal` | Durable schedules: `SCHEDULE`, `PAUSED`, `NEXT`, `RECENT` |
 
 `adhar workflow interpreter` is the interpreter itself. It is hidden, and only the platform runs it.
 
-`status:planned`: commands that start, approve, signal, cancel and list durable runs. Until then, create the request objects with `kubectl`.
-
 ### Argo Workflows
 
-`adhar workflow` (aliases `wf`, `workflows`) runs and operates Argo Workflows runs, as you. A run is `NAME` or `NAMESPACE/NAME`; the namespace defaults to `-n`, then the kubeconfig context's, then the `dev` environment.
+A run is `NAME` or `NAMESPACE/NAME`.
 
 | Command | What it does |
 |---|---|
@@ -534,19 +689,48 @@ adhar workflow lint -f order-review.yaml -o json  # {"specHash": …, "verdict":
 | `suspend <run>`, `resume <run>` | Pause before the next step, and continue |
 | `delete <run>` | Delete a run; its archived copy stays |
 | `retry <run> [--restart-successful] [--node-field-selector S] [-p k=v]…` | Re-run a failed run in place |
-| `resubmit <run> [--memoized] [-p k=v]…` | Start a new run with the same source and arguments |
+| `resubmit <run> [--memoized] [-p k=v]…` | Start a new run with the same source and arguments. `--memoized` reuses the steps that already succeeded |
 | `approve <run> [--node N] [--comment C]`, `reject …` | Decide an `adhar-steps` approval |
-| `archive list [--since 7d] [--template T] [--phase P] [--limit N]`, `archive get <uid>`, `archive retry <uid>`, `archive resubmit <uid>` | Finished runs from the archive |
-| `cron list [-A]`, `cron suspend <cron>`, `cron resume <cron>` | Schedules (CronWorkflows) |
+| `archive list [--since 7d] [--template T] [--phase P] [--limit N]`, `archive get <uid>`, `archive retry <uid>`, `archive resubmit <uid> [--memoized]` | Finished runs from the archive. `list` returns at most 100 runs a page |
+| `cron list [-A]`, `cron get <cron>`, `cron run-now <cron> [--wait\|--watch]`, `cron suspend <cron>`, `cron resume <cron>` | Schedules (CronWorkflows). `cron` is also spelled `schedule` |
+| `template publish -f FILE --home app:ORG/REPO\|project:NAME [--branch B] [--commit] [--dry-run]` | Opens a pull request that adds or changes a definition in its home in Git, as you. `--commit` writes the branch directly; `--dry-run` shows the plan |
+| `template history NAME --home … [--kind K] [--limit N]` | The commits that changed a definition, and the open pull requests that would |
+| `template diff NAME --home … [-n NS \| --file FILE] [--kind K]` | Compares the definition in Git with the one in the cluster, or with a file. Exits `1` when they differ |
+| `trigger list [-A]`, `trigger get <trigger>` | Triggers (WorkflowEventBindings) |
+| `trigger create-webhook <name> --template T [--selector EXPR] [--param name=expr]… [--dry-run]` | A webhook that starts a template, with a ServiceAccount `<name>-webhook` for its sender |
+| `trigger subscribe <name> --event TYPE [--subject S] --template T [--param name=expr]… [--dry-run]` | Starts a template when a platform event about the project is published |
+| `trigger token <trigger>`, `trigger rotate <trigger>` | Prints the webhook's URL and token; replaces the token, and the old one stops working at once |
+| `trigger test <trigger> [-d JSON\|@file.json]`, `trigger delete <trigger> --yes` | Posts an event as the sender would; deletes a trigger and its sender's identity |
 | `wait --kind K --name N [--for Healthy] [--timeout D]` | Wait until a Deployment, StatefulSet, Rollout or Job is healthy |
 
-Persistent flags: `-n` namespace, `-o table|json|yaml`, and `--token` for argo-server actions (retry, memoized resubmit, approve and reject, the archive) when your kubeconfig has no bearer token: `--token "$(adhar auth token)"`.
+- **Git homes.** The `template` commands sign in to Gitea with `--gitea-token`, else `$ADHAR_GITEA_TOKEN`, else `$GITEA_TOKEN`. `--kind` is `template` (default), `cron`, `trigger` or `durable`. A published file is named `<name>.yaml`, `<name>.cron.yaml`, `<name>.trigger.yaml` or `<name>.durable.yaml`.
+- **Through the Console.** `retry`, `resubmit --memoized`, `approve`, `reject`, the `archive` commands and `list --archived` go through the Console, as you. The Console checks your Kubernetes permission on the run and, for a decision, the approval step's own rules. The other commands use your kubeconfig.
+- **One step at a time.** `retry --node-field-selector` must name exactly one step: `id=<node id>`, or one `name=`, `displayName=` or `templateName=` that matches one step.
 
-Exit codes of `watch` and `submit --wait`: `0` succeeded, `1` failed, `2` error, `4` stopped or terminated, `3` an argo-server action without a usable token.
+**Exit codes** of `watch`, `submit --wait` and `cron run-now --wait`, on both engines: `0` succeeded, `1` failed or timed out, `2` error or refused, `4` stopped, cancelled or terminated. `3` means a command that goes through the Console had no platform sign-in it accepts: run `adhar auth login`.
+
+### Game days
+
+`status:in-progress`
+
+`adhar gameday` (aliases `gamedays`, `gd`) plans and runs [game days](/docs/core-concepts/workflows#game-days). `-n` is the project's home namespace, where its `GameDay` plans live.
+
+| Command | What it does |
+|---|---|
+| `templates` | Lists the plan templates and scenarios of the catalogue |
+| `plan new TEMPLATE NAME [--app A] [--env E] [--database D] [--batch-job B] [--mode M]` | Prints a plan made from a catalogue template. `--env` defaults to `test` |
+| `plan apply -f FILE` | Applies a `GameDay` plan as you. The platform validates it |
+| `plan show PLAN` | Shows a plan's validation, estimated duration, target namespace and template |
+| `run PLAN [--wait] [--timeout D] [--allow-failure] [--out DIR]` | Starts a run as you. `--wait` waits for the verdict (up to `4h` by default) and exits non-zero unless it is Passed |
+| `status RUN` | Shows a run: stages, checkpoints, fault verdicts and the outcome |
+| `approve RUN [--note N] [--abort] [--node N]` | Answers a waiting checkpoint: proceed, or `--abort` to stop there |
+| `abort RUN --reason TEXT` | Aborts a run. Its faults stop, and the revert and the report still run |
+| `safety [status\|engage\|release] [--reason R]` | Reads or sets the safety lever. Engaged stops every game day |
+| `draft --from-incident FILE --app APP NAME [--env E] [--out FILE]` | Drafts a plan from an incident write-up with the platform's AI model. The draft is attended, a dry run and never for prod. It is written to a file and never run |
 
 ## Argo step catalogue
 
-Two `ClusterWorkflowTemplate`s, written only by Argo CD. Call a step with `templateRef: {name: <template>, template: <step>, clusterScope: true}`. Every step runs as the workflow's ServiceAccount, `adhar-workflow` by default.
+Three `ClusterWorkflowTemplate`s, written only by Argo CD. Call a step with `templateRef: {name: <template>, template: <step>, clusterScope: true}`. Every step runs as the workflow's ServiceAccount, `adhar-workflow` by default.
 
 **`adhar-steps`**
 
@@ -556,12 +740,21 @@ Two `ClusterWorkflowTemplate`s, written only by Argo CD. Call a step with `templ
 | `http-check` | `url`, `method` (`GET`; `GET`, `HEAD` or `POST`), `successCondition` (`response.statusCode >= 200 && response.statusCode < 300`), `body` (`""`), `timeout` (`5m`) | — |
 | `wait-healthy` | `kind` (`Deployment`, `StatefulSet`, `Rollout` or `Job`), `name`, `timeout` (`10m`) | — |
 | `k6-load` | `url`, `vus` (`10`), `duration` (`60s`), `p95Ms` (`500`), `errorRate` (`0.01`), `failOnThresholds` (`"false"`) | `summary` |
+| `durable-run` | `definition` (a `DurableWorkflow` in the workflow's namespace), `parameters` (`{}`; a JSON object of strings), `timeout` (`23h`) | `result`: the `DurableRun` as JSON. The step succeeds only when the durable run succeeds. It is never retried, because a retry would start a second run. `status:in-progress` |
 
 **`adhar-batch-steps`**
 
 | Step | Inputs | What it does |
 |---|---|---|
 | `run` | `batchJob`, `parameters` (a JSON object) | Runs `adhar batch run <batchJob> --wait`. See the [BatchJob reference](/docs/reference/batch-job-api#from-a-workflow) |
+
+**`adhar-gameday-steps`** `status:in-progress`
+
+The steps a compiled game-day plan runs: `guard`, `preflight`, `checkpoint`, `fault`, `load`, `recover`, `revert` and `collect`. The platform writes these into the plan's template; you do not call them yourself. One step is for your own workflows:
+
+| Step | Inputs | Outputs |
+|---|---|---|
+| `run-gameday` | `plan`, `namespace` (the plan's home namespace; default: the workflow's own), `timeout` (`4h`), `allow-failure` (`"false"`) | `verdict`, `run` and `score`. Runs `adhar gameday run <plan> --wait`, so a release workflow can depend on a game day |
 
 ## Next steps
 

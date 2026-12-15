@@ -16,9 +16,9 @@ Most of the setup work is in the project itself. A new project has every API swi
 | | |
 |---|---|
 | **Provider key** | `gcp` |
-| **Status** | `status:complete` for compute mode · `status:in-progress` for managed GKE |
+| **Status** | `status:complete` |
 | **Default model** | GCE + kubeadm (`clusterMode: compute`; Ubuntu 24.04 with the shipped config, containerd, Cilium from the bootstrap) |
-| **Other modes** | `managed` = GKE (needs `gke-gcloud-auth-plugin`) · `provided` = an existing cluster |
+| **Other modes** | `managed` = GKE (needs `gke-gcloud-auth-plugin` and `roles/container.admin`) · `provided` = an existing cluster |
 | **Kubernetes** | `v1.37.0` unless pinned with `--kube-version` or `clusterConfig.kubeVersion` |
 | **Credentials** | A service-account key file (needed for DNS), or Application Default Credentials for building the cluster only |
 | **DNS / trusted TLS** | Cloud DNS DNS-01 wildcard; the solver needs a key file it can mount |
@@ -132,12 +132,12 @@ gcloud compute project-info describe --project $PROJECT \
   --format='table(quotas.metric,quotas.limit)' | grep CPUS_ALL_REGIONS
 ```
 
-Size the CPU quotas for the full cluster: control plane + (`maxWorkers` × worker vCPU), on both `CPUS` and `CPUS_ALL_REGIONS`. With the shipped file every node is an `e2-standard-8`, because an environment's `machineType` also sizes the control plane, overriding the provider's `machine_type`. So one control plane plus up to ten workers is 8 + (10 × 8) = **88 vCPU**. To need less:
+Size the CPU quotas for the full cluster: control plane + (`maxWorkers` × worker vCPU) + the models node, on both `CPUS` and `CPUS_ALL_REGIONS`. With the shipped file every node is an `e2-highmem-8` (8 vCPU). So one control plane, up to four workers and the 8-vCPU models node is 8 + (4 × 8) + 8 = **48 vCPU**. To need less:
 
-- lower `autoscaling.maxWorkers` (six workers, 48 vCPU of workers, carry the full production catalogue), or
-- add `- { key: controlPlaneMachineType, value: e2-highmem-4 }` to the environment. It has 4 vCPU and the 32 GiB a control plane needs; `e2-standard-4` (16 GiB) makes `adhar config validate` warn.
+- lower `autoscaling.maxWorkers`, or
+- set `controlPlaneMachineType: e2-highmem-4`. It has 4 vCPU and the 32 GiB a control plane needs; `e2-standard-4` (16 GiB) makes `adhar config validate` warn.
 
-For disks, a few 100 GB `pd-balanced` nodes already go past a default `SSD_TOTAL_GB`, and the create fails partway with `QUOTA_EXCEEDED`. That is why the shipped config uses `pd-standard`. For faster etcd and image pulls, raise `SSD_TOTAL_GB` and switch to `pd-balanced`.
+For disks, the shipped config uses `disk_type: auto`. At create time it reads `SSD_TOTAL_GB`. If the quota holds the boot disks at the starting size, with 50 GB to spare, every node gets `pd-balanced` (SSD). If not, the nodes get `pd-standard` at 300 GB, and a warning names the number to raise the quota to. `auto` never fails the run. With the shipped sizes the cluster uses about 500 GB of `SSD_TOTAL_GB`, so a default 250 GB quota falls back to `pd-standard`.
 
 ### DNS zone
 
@@ -169,15 +169,13 @@ You can skip DNS. The platform runs self-signed, and cert-manager issues a trust
 Start from the shipped example `examples/gcp-config.yaml` and change `defaultHost`, `email`, `projectId` and the key path. Here it is, shortened, with a comment on each important line. `test` is the same as `dev` except for its name.
 
 ```yaml
-apiVersion: v1alpha1
-kind: Config
-
 globalSettings:
   adharContext: adhar-mgmt
   defaultHost: cloud.example.com         # your Cloud DNS zone; every URL ends in this
   defaultHttpPort: 80
   defaultHttpsPort: 443                  # a real load balancer is in front, so URLs need no port
-  enableHAMode: false                    # true = extra ArgoCD, redis and CNPG copies
+  enableHAMode: false                    # true: extra ArgoCD, redis and CNPG copies, and in
+                                         # compute mode three control planes (see below)
   email: admin@example.com               # Let's Encrypt expiry notices
   dnsProvider: gcp                       # Cloud DNS for DNS records + DNS-01; `none` = self-signed
 
@@ -186,32 +184,27 @@ providers:
     type: gcp                            # use the Google Cloud provider
     region: asia-southeast1              # the GCP region
     primary: true                        # only GCP's Crossplane packages install
-    projectId: <project-id>              # needed by the DNS-01 issuer and DNS secret
+    projectId: <project-id>              # required; the DNS-01 issuer and DNS secret need it too
     serviceAccountKeyFile: /home/you/.config/gcloud/<project-id>-adhar.json   # full path
-    # useApplicationDefault: true        # alternative for building the cluster only
     clusterMode: compute                 # GCE + kubeadm; `managed` = GKE; `provided` = existing
     config:
-      project_id: <project-id>           # no default; required unless projectId is set
-      zone: asia-southeast1-a            # must lie in the provider region
+      zone: asia-southeast1-a            # must lie in the provider region (default <region>-a)
       vpc_name: adhar-vpc
       subnet_name: adhar-subnet
       subnet_cidr: 10.20.0.0/16          # node address range; the firewall rules are built from it
-      machine_type: e2-standard-4        # overridden by an environment's machineType
-      disk_type: pd-standard             # counts against DISKS_TOTAL_GB, not SSD_TOTAL_GB
-      disk_size_gb: 100                  # boot disk size of every node
+      controlPlaneMachineType: e2-highmem-8   # default e2-highmem-4 (4 vCPU / 32 GiB)
+      workerMachineType: e2-highmem-8         # 8 vCPU / 64 GiB (the default)
+      disk_type: auto                    # the default: SSD when the quota holds it (see below)
+      disk_size_gb: 100                  # boot disk of every worker
+      control_plane_disk_size_gb: 50     # boot disk of the control plane
       image_family: ubuntu-2404-lts-amd64   # the operating system image
       image_project: ubuntu-os-cloud
-      # admin_source_ranges:             # who may reach SSH (22) and the API (6443);
-      #   - 203.0.113.4/32               # left out = open to the internet, with a warning
-      labels:                            # GCP labels on the resources
-        environment: production
-        project: adhar
+      # admin_source_ranges: [203.0.113.4/32]   # who may reach SSH (22) and the API (6443);
+      #                                         # left out = open to the internet, with a warning
 
 environmentTemplates:
-  prod-defaults:
-    clusterConfig:
-      - { key: autoScale, value: "true" }
-    coreServices:                        # may not be empty; recorded, otherwise has no effect
+  defaults:
+    coreServices:                        # may not be empty; has no effect at install
       cilium:
         chart: { repoURL: https://helm.cilium.io/, name: cilium, version: 1.15.7 }
 
@@ -220,57 +213,57 @@ environments:                            # dev, test and prod: namespaces on ONE
     isolation: namespace                 # the default; `cluster` = a cluster of its own
     type: non-production
     provider: gcp                        # must match the provider block above
-    region: asia-southeast1
-    template: prod-defaults
+    template: defaults
     clusterConfig:
-      - { key: name,        value: adhar-dev }
-      - { key: machineType, value: e2-standard-8 }   # 8 vCPU / 32 GiB, every node
-      - { key: nodeCount,   value: "2" }             # workers at creation
-    autoscaling: { enabled: true, minWorkers: 2, maxWorkers: 10 }   # maxWorkers = spend and quota ceiling
+      - { key: name,      value: adhar-dev }   # the Cilium cluster-mesh name, not the cluster name
+      - { key: nodeCount, value: "2" }         # workers at creation
+    autoscaling: { enabled: true, minWorkers: 2, maxWorkers: 4 }   # maxWorkers = spend and quota ceiling
   # test: same as dev except name: adhar-test
-  prod:
-    isolation: namespace
-    type: production                     # sizes the shared cluster
-    provider: gcp
-    region: asia-southeast1
-    template: prod-defaults
-    clusterConfig:
-      - { key: name,        value: adhar-prod }
-      - { key: machineType, value: e2-standard-8 }
-      - { key: nodeCount,   value: "4" }
-    autoscaling: { enabled: true, minWorkers: 3, maxWorkers: 10 }
+  # prod: same except name: adhar-prod, type: production (it sizes the shared cluster)
+  #       and nodeCount: "3"
 ```
 
 ### What the main fields mean
 
 | Field | Meaning |
 |---|---|
-| `projectId` / `config.project_id` | The project has **no default**. Set `projectId` on the provider block (it wins, and the DNS step needs it) and keep `project_id` the same. The preflight stops on a missing or placeholder value before anything is created. |
+| `projectId` | The project has **no default**. Set `projectId` on the provider block; the DNS step needs it there. (`config.project_id` is the older spelling; the provider-level key wins.) The preflight stops on a missing or placeholder value before anything is created. |
 | `serviceAccountKeyFile` | Write a **full path**. Logging in expands a leading `~`, but the steps that copy the key into the cluster (the PD CSI driver and the DNS secret) read the path as written. |
 | `image_family` | The shipped file sets `ubuntu-2404-lts-amd64`. Without it, the provider uses `ubuntu-2204-lts`. |
+| `disk_type` | `auto` (the default), or a fixed `pd-balanced`, `pd-ssd` or `pd-standard`. Under `auto`, `adhar-block` volumes stay on `pd-standard` so they cannot use up `SSD_TOTAL_GB` later. |
+| `disk_size_gb`, `control_plane_disk_size_gb` | Boot disk sizes. A worker's disk holds the image cache (about 40 GB) and the small node-local volumes. The control plane's holds etcd and images only. |
 | `subnet_cidr` | The firewall rules are built from it: SSH (22), the API server (6443), all internal traffic from the subnet, HTTP/HTTPS plus the NodePort range, and Google's load-balancer health-check ranges. Without the last rule, a `LoadBalancer` Service has backends that never turn healthy. |
 | `admin_source_ranges` | Who may reach SSH and the API server. Left out, both are open to the internet. A range that leaves out the machine running `adhar` also blocks scaling and upgrades. |
-| `machineType` / `controlPlaneMachineType` | An environment's `machineType` sizes **every** node, the control plane included, unless you also set `controlPlaneMachineType`. |
+| `controlPlaneMachineType`, `workerMachineType` | The size of each role, set once under the provider's `config:`. The defaults are `e2-highmem-4` and `e2-highmem-8`. An environment's `clusterConfig` can override them (`controlPlaneMachineType`, and `machineType` for workers). |
 | `clusterConfig` keys | Matched ignoring case and separators. |
 | `clusterMode` | `compute`, `managed` or `provided`. `clusterMode: gke` and `useManagedK8s: true` are **rejected** with a message naming `managed`. |
 
 ### Node sizing
 
-The catalogue runs out of CPU first on `e2-standard-8` workers:
-
-| Workers (`e2-standard-8`) | vCPU | Full production catalogue |
+| Node | Size | Why |
 |---|---|---|
-| 2 | 16 | Pods cannot be scheduled; platform unusable |
-| 4 | 32 | Nodes fill up; a kubelet can go `NotReady` and Services lose endpoints |
-| 6 | 48 | Stable |
+| Control plane | 4 vCPU / 32 GiB or more (`e2-highmem-4`; the example uses `e2-highmem-8`) | The API server's memory grows with every resource the platform stores, so `adhar config validate` warns below 32 GiB. |
+| Workers | 8 vCPU / 64 GiB (`e2-highmem-8`), at least two | The platform's services run out of memory long before CPU. Three `e2-highmem-8` workers carry the production package set. |
 
-The shipped `prod` starts at 4 workers and lets the autoscaler add more as pods go `Pending`, up to `maxWorkers`. Keep the quotas in step with `maxWorkers`.
+The shipped `prod` starts at 3 workers and lets the autoscaler move between `minWorkers` and `maxWorkers`. Keep the quotas in step with `maxWorkers`.
 
-### Use managed GKE instead
+### Highly available control plane
 
 `status:in-progress`
 
-GKE is Google's managed Kubernetes. Change one line:
+A compute-mode cluster has one control plane by default. With `enableHAMode: true` it asks for **three**, with stacked etcd, behind a regional Network Load Balancer on port 6443 that Adhar creates (address `<cluster>-api-ip`). This path is built but has not yet run end to end.
+
+- The quota check counts every control plane, plus one more static address.
+- A highly available cluster is refused when `admin_source_ranges` restricts the API, because the workers reach the load balancer from their own public addresses.
+- To keep one control plane with `enableHAMode: true`, add `- { key: controlPlaneReplicas, value: "1" }` to the environment's `clusterConfig`.
+- A cluster built with one control plane cannot become highly available in place. Build a new cluster.
+- GKE ignores this setting: Google runs that control plane.
+
+### Use managed GKE instead
+
+`status:complete`
+
+GKE is Google's managed Kubernetes. Google runs the control plane, and every Adhar command works the same way. Change one line:
 
 ```yaml
 providers:
@@ -287,7 +280,14 @@ The kubeconfig logs in through `gke-gcloud-auth-plugin`, so the plugin must be o
 gcloud components install gke-gcloud-auth-plugin
 ```
 
-GKE adds a cluster-management charge. Installing Cilium on a managed control plane that ships its own network plugin is the least-proven part of managed mode.
+What differs from compute mode:
+
+- **One more role.** Give the service account `roles/container.admin`. It creates the cluster and also lets `adhar up` install the platform's CRDs and cluster-wide RBAC inside it. `roles/container.clusterAdmin` is not enough. The preflight asks GCP which permissions the account holds and names any that are missing.
+- **Volumes are cloud disks.** GKE keeps its own `pd-balanced` class as the default StorageClass, so the platform's volumes count against `SSD_TOTAL_GB`: about 600 GB, on top of the node disks. The preflight stops the run if the region's quota cannot hold them. `adhar-block` uses `pd-standard`, which counts against `DISKS_TOTAL_GB`.
+- **Cilium is still the network plugin.** The bootstrap installs it and moves GKE's own system pods onto it.
+- **Scaling is by hand.** Resize a node pool with `adhar cluster scale`. The Adhar autoscaler does not act on a managed pool.
+
+GKE adds a cluster-management charge. `adhar down` deletes the cluster, the `gke-<cluster>-*` firewall rules GKE added, and then the network.
 
 ## Deploy
 
@@ -310,12 +310,12 @@ adhar up -f config.yaml --env prod
 npb-gcp-sequence
 ```
 
-GCP has no per-action preflight, and the first check says so (shown with `--verbose`):
+The preflight runs first. It confirms the Compute Engine API answers for your project, then asks GCP which of the permissions this create needs the account holds. A missing permission stops the run and names the role that grants it. `--verbose` prints the passing checks:
 
 ```text
-preflight ● credentials and API access: the provider answered; note this provider
-            has no deep preflight yet, so quota and per-action permissions are
-            unverified
+preflight ● credentials and API access: the Compute Engine API answered for
+            project <project-id>
+preflight ● IAM permissions for the create
 ```
 
 Before creating anything, the provider then runs its own quota check against `CPUS`, `CPUS_ALL_REGIONS` and `SSD_TOTAL_GB` / `DISKS_TOTAL_GB`. A shortfall stops the run and names the metric, the shortfall and the fix.
@@ -326,8 +326,9 @@ The CLI then shows the same checklist as on every cloud, with `Cloud cluster` re
 
 - the `cloud-provider-gcp` manifest
 - the Persistent Disk CSI driver
-- the `adhar-block` StorageClass, on the same disk type as the nodes (`pd-standard` with the shipped file)
+- the `adhar-block` StorageClass (`pd-standard` under `disk_type: auto`, otherwise the nodes' disk type)
 - the CSI startup-taint toleration
+- `local-path-provisioner`, with the default node-local `adhar-local` StorageClass
 
 The CLI ends with a panel of platform URLs and warns if TLS is still self-signed. **The packages keep installing after the CLI returns**, and the autoscaler adds workers while they do. `--apps-timeout` (default 45m on a cloud) only sets how long the CLI waits.
 
@@ -387,10 +388,11 @@ On a cloud the `AdharPlatform` resource is named after the environment you built
 
 ```bash
 adhar down -f config.yaml --env prod
-adhar down -f config.yaml --env prod --purge-orphaned-volumes
+adhar down -f config.yaml --env prod --keep-volumes             # keep the cluster's persistent disks
+adhar down -f config.yaml --env prod --purge-orphaned-volumes   # also sweep unlabelled leftovers
 ```
 
-`adhar down` shows what it will delete and asks you to type `yes` (skip with `--force`).
+`adhar down` shows what it will delete and asks you to type `yes` (skip with `--yes` or `--force`).
 
 > **Warning:** `--env prod` removes the whole cluster. With `isolation: namespace`, `dev`, `test` and `prod` share the one cluster `adhar`, so tearing down any of them deletes all three. If you passed `--name` to `adhar up`, pass the same `--name` to `adhar down`.
 
@@ -398,7 +400,9 @@ adhar down -f config.yaml --env prod --purge-orphaned-volumes
 |---|---|
 | Instances, firewall rules, subnet, VPC | Yes |
 | The forwarding rule, target pool and `k8s-*` firewall rules that the cloud-controller-manager created | Always. They hold no data, and the firewall rule keeps the VPC from being deleted |
-| Unattached `pvc-*` disks | Only with `--purge-orphaned-volumes`, because a disk may hold data worth keeping. Without the flag, the output names them |
+| The API load balancer of a highly available control plane | Yes, after the instances and before the network |
+| Persistent disks labelled with this cluster's install id (`adhar-cluster-id`) | Yes, once the instances are gone; `--keep-volumes` keeps them |
+| Unattached `pvc-*` disks with no install id | Only with `--purge-orphaned-volumes`, because a disk may hold data worth keeping |
 
 Teardown finds the cluster again from the project by network tag and naming pattern, so a missing local state file does not block it.
 
@@ -427,11 +431,13 @@ No Cloud NAT is created. GKE adds a cluster-management charge.
 | `SERVICE_DISABLED` on a compute call | An API is off | `gcloud services enable …`; turn on Service Usage from the console first |
 | `AUTH_PERMISSION_DENIED` from `gcloud services list` | `roles/serviceusage.serviceUsageAdmin` is missing | Grant the role; this is not an API problem |
 | Managed mode fails calling the Container API | `container.googleapis.com` is off | Turn it on |
-| The run fails early naming the project | `projectId` / `project_id` is unset or a placeholder | Set both to your project ID |
+| The run fails early naming the project | `projectId` is unset or a placeholder | Set it to your project ID |
 | Fails at the CSI step or `configuring edge DNS (gcp)` reading the key | `serviceAccountKeyFile` is written with `~` | Use the full path |
 | Fails at `configuring edge DNS (gcp)` | Application Default Credentials alone, or no provider-level `projectId` | Set `serviceAccountKeyFile` **and** `projectId` |
 | The DNS-01 ClusterIssuer is rejected outright | The cert-manager `cloudDNS` solver requires a `project` field | Set `projectId` so the issuer is rendered with it |
-| Create fails partway with `QUOTA_EXCEEDED` on disks | `pd-balanced` / `pd-ssd` against a 250 GB `SSD_TOTAL_GB` | Use `disk_type: pd-standard`, or raise `SSD_TOTAL_GB` |
+| Create fails partway with `QUOTA_EXCEEDED` on disks | A fixed `pd-balanced` / `pd-ssd` against a 250 GB `SSD_TOTAL_GB` | Use `disk_type: auto`, or raise `SSD_TOTAL_GB` |
+| GKE: preflight `✖ SSD quota for platform volumes` | GKE puts the platform's volumes on SSD, and the region's `SSD_TOTAL_GB` cannot hold them | Raise `SSD_TOTAL_GB` to the number the fix line names, or use `clusterMode: compute` |
+| GKE: preflight `✖ IAM permissions for the create` | The service account lacks `roles/container.admin` | Grant the role the check names |
 | The last worker of a first deployment fails while the regional quota looks fine | Project-wide `CPUS_ALL_REGIONS` (default 12) | Raise the project-wide limit, not only the regional one |
 | Workers never finish joining | A firewall source range that does not match `subnet_cidr` drops node-to-node traffic | Set `subnet_cidr` to the range the nodes use |
 | `LoadBalancer` Service stays `<pending>` | Health-check ranges or CCM permissions are missing, so the address is never written back | Confirm the `*-allow-health-checks` rule exists and the CCM pod is running |

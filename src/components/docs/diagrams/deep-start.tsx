@@ -183,7 +183,7 @@ const Profiles = () => (
       tone: "primary",
       items: [
         "Chosen when provider is kind (or unset)",
-        "Console, Keycloak, CNPG, Valkey, RustFS",
+        "Console, Keycloak, CNPG, RustFS",
         "Tekton, buildpack, Harbor, Kargo, Argo Rollouts",
         "kube-prometheus, metrics-server",
         "Kyverno, External Secrets, cert-manager",
@@ -213,7 +213,7 @@ const OnYourComputer = () => (
     layers={[
       { id: "1", name: "adhar CLI", items: "one file on your PATH · the platform stack is built into it", tone: "primary" },
       { id: "2", name: "kubectl and git", items: "to look inside the cluster · to change your app's code" },
-      { id: "3", name: "Container engine", items: "Docker · Podman · nerdctl · Finch, with 8 GB of memory or more" },
+      { id: "3", name: "Container engine", items: "Docker · Podman · nerdctl · Finch, with 12 CPUs and 24 GB of memory or more" },
       { id: "4", name: "Created by adhar up", items: "Kind node adhar-control-plane · adhar-registry-cache-* containers", tone: "accent" },
     ]}
   />
@@ -344,7 +344,7 @@ const UpStages = () => (
       { name: "2. Platform CRDs", detail: "CLI",
         adds: ["Installs AdharPlatform, GitRepository and CustomPackage"] },
       { name: "3. Networking", detail: "CLI",
-        adds: ["CoreDNS rewrite and the self-signed platform certificate"] },
+        adds: ["CoreDNS rewrite and the platform certificate, signed by a local CA"] },
       { name: "4. Cilium & Gateway", detail: "controller",
         adds: ["eBPF CNI and the Cilium Gateway API implementation,", "from manifests built into the binary"] },
       { name: "5. ArgoCD", detail: "controller",
@@ -379,7 +379,7 @@ const ChangeLoop = () => (
 /* ---------------- quick start: how a local URL reaches a console ---------------- */
 const LocalAccess = () => (
   <Flow
-    label="How a local console URL is served. The browser asks public DNS for a name under adhar.localtest.me and gets 127.0.0.1. It connects to host port 8443, which Kind maps to the Gateway's node port 30443. The Cilium Gateway adhar-gateway terminates TLS with the platform's self-signed certificate and matches the host name against the HTTPRoutes that enabled packages ship. The matching route sends the request to the service, and every UI signs you in through the Keycloak realm adhar."
+    label="How a local console URL is served. The browser asks public DNS for a name under adhar.localtest.me and gets 127.0.0.1. It connects to host port 8443, which Kind maps to the Gateway's node port 30443. The Cilium Gateway adhar-gateway terminates TLS with the platform's certificate, signed by a local CA your machine trusts, and matches the host name against the HTTPRoutes that enabled packages ship. The matching route sends the request to the service, and every UI signs you in through the Keycloak realm adhar."
     caption="A URL works only when its package is enabled, Healthy and ships an HTTPRoute."
     gap={40}
     nodes={[
@@ -396,14 +396,14 @@ const LocalAccess = () => (
 /* ---------------- installation: two kinds of host ---------------- */
 const InstallPaths = () => (
   <Split
-    label="Preparing a host for Adhar. On a laptop you need a container engine whose daemon answers, at least 8 GB of memory given to the engine and 20 GB of free disk, and the adhar CLI; adhar up needs no config file. On a cloud you need credentials in the environment, a DNS zone delegated to the provider before you start, enough quota, a config file and a clean dry run before adhar up -f."
+    label="Preparing a host for Adhar. On a laptop you need a container engine whose daemon answers, at least 12 CPUs and 24 GB of memory given to the engine and 100 GB of free disk, and the adhar CLI; adhar up needs no config file. On a cloud you need credentials in the environment, a DNS zone delegated to the provider before you start, enough quota, a config file and a clean dry run before adhar up -f."
     caption="Both paths end in the same command and the same platform."
     left={{
       heading: "Laptop — Kind",
       tone: "primary",
       items: [
         "A container engine that answers (docker info)",
-        "8 GB+ given to the engine, 20 GB+ free disk",
+        "12 CPUs and 24 GB+ given to the engine, 100 GB+ free disk",
         "The adhar CLI — nothing else",
         "adhar up — no config file",
         "The first run fills a local image cache",
@@ -566,7 +566,7 @@ const JourneyConfiguration = journey(3);
 const WhatYouGot = () => (
   <Stack
     label="What a local adhar up gives you, top to bottom. Your browser opens addresses under adhar.localtest.me on port 8443, which point back to your own machine. The Cilium Gateway receives the request, handles TLS and sends it to the right tool. The tools you open include the Adhar Console, Argo CD, Gitea, Keycloak, Grafana, Harbor, Kargo and Nexus. Under them is the foundation that adhar up installs itself: Cilium, Argo CD, Gitea and Crossplane. All of it runs in one Kind cluster named adhar, which is a single container in your container engine."
-    caption="The local profile turns on 21 packages. Argo CD installs them from the stack that adhar up copied into Gitea."
+    caption="The local profile turns on 20 packages. Argo CD installs them from the stack that adhar up copied into Gitea."
     layers={[
       { name: "Your browser", items: "https://<service>.adhar.localtest.me:8443  →  127.0.0.1", tone: "primary" },
       { name: "Gateway", items: "Cilium Gateway: TLS, then one route per web UI" },

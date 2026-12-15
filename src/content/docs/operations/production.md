@@ -17,7 +17,7 @@ This page takes you from Adhar on a laptop to Adhar in front of real teams. It c
 |---|---|
 | **Layouts** | T1 local → T2 one production cluster → T3 management + workload clusters |
 | **Turn HA on** | `globalSettings.enableHAMode: true` in `config.yaml` (`--ha` exists for local Kind runs) |
-| **HA does not change** | The number of control-plane nodes, or Gitea's single replica |
+| **HA does not change** | Gitea's single replica, or the control plane of a managed or provided cluster |
 | **Capacity watch-out** | Each VM can attach only so many cloud disks (7 per droplet on DigitalOcean) |
 | **Front door** | Cilium Gateway + cloud load balancer + `external-dns` + cert-manager (DNS-01 wildcard) |
 | **Secrets** | OpenBao; add cloud-KMS auto-unseal; `adhar-credential-rotation` (on in the production profile) |
@@ -110,7 +110,7 @@ A PDB (PodDisruptionBudget) stops Kubernetes from taking down too many copies at
 
 ### What does not change
 
-- **The number of control-plane nodes.** In compute mode (`clusterMode: compute`, the default), Adhar builds the cluster itself with kubeadm on machines it creates. It starts **one** control-plane node. The provider code refuses more than one; a multi-node control plane is not built. For an HA control plane, use `clusterMode: managed` (the cloud runs the control plane, under its SLA), or `clusterMode: provided` to install onto a cluster you already run.
+- **The control plane of a managed or provided cluster.** With `clusterMode: managed` the cloud runs the control plane, under its SLA. With `clusterMode: provided` you run it.
 - **Gitea's replica count.** Gitea runs one replica behind a PDB. HA mode moves its *database* onto a two-instance CNPG cluster, not the Gitea process.
 - **Your apps and most stack packages.** HA mode covers the foundation. Package replica counts come from each package's `values.yaml` (see [Customization](/docs/operations/customization)).
 
@@ -135,13 +135,33 @@ kubectl -n adhar-system get clusters.postgresql.cnpg.io gitea-db keycloak-db
 
 Then **sign in to Argo CD through Keycloak as a non-admin** and check you see the full application list. This catches the two failures specific to HA mode: `Invalid redirect URL` on login, and an empty application list after a good SSO login. Both are in [Troubleshooting](/docs/reference/troubleshooting).
 
+### The control plane in compute mode
+
+`status:in-progress`
+
+In compute mode (`clusterMode: compute`, the default), Adhar builds the cluster itself with kubeadm on machines it creates. Without HA mode it starts **one** control-plane node. On AWS, Azure, GCP, DigitalOcean and Civo, `enableHAMode: true` also asks for **three** control planes with stacked etcd, behind an API load balancer that Adhar creates and that `adhar down` deletes. This part is built but has not yet run end to end. A control plane that has run in production today is `clusterMode: managed`.
+
+| Cloud | The API load balancer (TCP 6443) |
+|---|---|
+| AWS | Network Load Balancer `<cluster>-api` |
+| Azure | Standard Load Balancer `<cluster>-api-lb` on public IP `<cluster>-api-pip` |
+| GCP | A regional passthrough load balancer on address `<cluster>-api-ip` |
+| DigitalOcean | Load Balancer `adhar-<cluster>-api` in the cluster's VPC |
+| Civo | Load balancer `adhar-<cluster>-api` in the cluster's network |
+| custom | Yours: the `controlPlaneEndpoint` you set (see [Custom](/docs/providers/custom#highly-available-control-plane)) |
+
+- To keep one control plane on an HA platform, add `- { key: controlPlaneReplicas, value: "1" }` to the environment's `clusterConfig`.
+- A cluster built with one control plane cannot become highly available in place, because its certificates name that one machine. Build a new cluster.
+- Every control plane is a full `controlPlaneMachineType` machine. Size your quota for all of them, plus the load balancer.
+- Scaling and the node autoscaler only ever touch workers.
+
 ## Sizing
 
 ### Management / platform cluster baseline
 
 | Component | Smallest production shape |
 |---|---|
-| Control plane | Compute mode: one node (see above). Managed mode: the provider's control plane and SLA |
+| Control plane | Managed mode: the provider's control plane and SLA. Compute mode: one node, or three with HA mode ([above](#the-control-plane-in-compute-mode)) |
 | Platform node pool | 3× 4 vCPU / 16 GB across ≥ 2 zones, autoscaling on |
 | Argo CD | HA version (above) |
 | Gitea | 1 replica + PDB; database on CNPG (`gitea-db`) |
@@ -171,7 +191,7 @@ Autoscaling turns the worker count into a range: the platform adds and removes n
 nop-autoscaler
 ```
 
-It works with `clusterMode: compute`. It refuses to act on a `provided` cluster, because the platform did not create those nodes. Set the range in `config.yaml`:
+It works with `clusterMode: compute`. It does not resize a `managed` node pool: change that with `adhar cluster scale`. It refuses to act on a `provided` cluster, because the platform did not create those nodes. Set the range in `config.yaml`:
 
 ```yaml
 environments:
@@ -219,7 +239,7 @@ You should be able to rebuild a workload cluster from Git and Crossplane within 
 
 ## The edge: DNS, TLS and load balancing
 
-On cloud and on-prem, the Gateway (the platform's front door) uses its production setup automatically: a LoadBalancer Service (instead of Kind's fixed NodePorts), an HTTPS listener on the platform's wildcard hostname, and a certificate from cert-manager.
+On cloud and on-prem, the Gateway (the platform's front door) uses its production setup automatically: a LoadBalancer Service (instead of Kind's fixed NodePorts), an HTTPS listener on the platform's wildcard hostname, and a certificate from cert-manager. Where nothing can give that Service an address (Civo in compute mode, and the `custom` provider), the Gateway listens on ports 80 and 443 of every node instead, and DNS points at the nodes.
 
 ```diagram
 gd-request-path
@@ -425,7 +445,7 @@ hubble observe --namespace <ns>                     # live traffic debugging
 | Symptom | Cause | Fix |
 |---|---|---|
 | `adhar up -f config.yaml` built every environment | Without `--env`, every environment in the file is built | Always pass `--env <name>` |
-| "HA" platform loses its API server with one node | HA mode does not change the control-plane count; compute mode runs one | Plan for it, or use `clusterMode: managed` for a provider-run control plane |
+| "HA" platform loses its API server with one node | The cluster was built with one control plane (`enableHAMode` was off, or `controlPlaneReplicas` is `"1"`) | Use `clusterMode: managed` for a provider-run control plane, or build a new cluster with HA mode on |
 | `exceed max volume count` while CPU is idle | Per-VM disk-attach limit | Add workers (`adhar cluster scale` or raise `maxWorkers`) |
 | Autoscaler adds nothing | `maxWorkers` reached, or not in compute mode | Read `.status.autoscaling.lastReason` |
 | Certificates stay self-signed | Zone not handed to the DNS provider, or no DNS-01-capable provider | Delegate `<defaultHost>`; check `adhar-dns-provider` and cert-manager logs |

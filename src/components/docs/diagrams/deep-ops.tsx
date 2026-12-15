@@ -14,7 +14,7 @@ function Topologies() {
       {/* T1 */}
       <GroupBox x={8} y={8} w={280} h={262} label="T1 · Local (Kind)" />
       <Box x={28} y={48} w={240} h={70} title="Kind node"
-        lines={["foundation + local core", "self-signed TLS"]} />
+        lines={["foundation + local core", "local-CA TLS"]} />
       <line x1={148} y1={122} x2={148} y2={146} stroke={C.strong} strokeWidth={1.5}
         markerEnd="url(#dk-arrow)" />
       <Box x={28} y={150} w={240} h={58} title="adhar up" tone="muted"
@@ -326,12 +326,12 @@ const ChangeRoutes = () => (
 /* Customization: what adhar stack enable does, and when the cluster changes. */
 const StackEnable = () => (
   <Flow
-    label="Enabling a package: adhar stack enable checks conflicts and dependencies, then edits the profile's ApplicationSet and its mirrored environment config in your stack copy. You review the diff. adhar upgrade applies the ApplicationSet and pushes the stack to the in-cluster Gitea. The ApplicationSet generator selects entries labelled enabled true and creates one ArgoCD Application per package, which syncs the workload into adhar-system."
+    label="Enabling a package: adhar stack enable checks conflicts and dependencies, then edits the profile's ApplicationSet and its mirrored environment config in your stack copy. You review the diff. adhar upgrade pushes the stack, with the ApplicationSet as applicationset.yaml, to the in-cluster Gitea, and ArgoCD applies it. The ApplicationSet generator selects entries labelled enabled true and creates one ArgoCD Application per package, which syncs the workload into adhar-system."
     caption="Nothing reaches the cluster until adhar upgrade. Disabling runs the same path and prunes the workload."
     nodes={[
       { title: "adhar stack enable", lines: ["checks conflicts", "and dependencies"], tone: "primary" },
       { title: "your stack copy", lines: ["ApplicationSet +", "environment config"] },
-      { title: "adhar upgrade", lines: ["applies the appset,", "pushes the stack"] },
+      { title: "adhar upgrade", lines: ["pushes the stack", "and its appset to Gitea"] },
       { title: "ApplicationSet", lines: ["selects", 'enabled: "true"'] },
       { title: "Application", lines: ["one per package,", "synced to adhar-system"], tone: "accent" },
     ]}

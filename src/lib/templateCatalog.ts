@@ -45,6 +45,7 @@ export interface TemplateInfo {
 const STACK_LABELS: Record<string, string> = {
   springboot: "Spring Boot",
   "spring-batch": "Spring Batch",
+  temporal: "Temporal",
   quarkus: "Quarkus",
   webflux: "WebFlux",
   gateway: "API gateway",

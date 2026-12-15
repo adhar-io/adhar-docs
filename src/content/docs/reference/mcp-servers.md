@@ -122,7 +122,7 @@ Authorization: Bearer <token>
 
 - A token lasts **30 minutes** (the realm's `accessTokenLifespan` is `1800` seconds). `adhar auth token` refreshes it for you while your session lasts, so running it again always gives a working one.
 - A client that keeps a copy of the token, such as Claude Code or a config file, needs a new copy when it expires. Every call then answers **401** until you give it one.
-- Locally, add `--insecure` to `adhar auth login` for the self-signed certificate.
+- Locally, add `--insecure` to `adhar auth login` only when your machine does not trust the platform's certificate.
 
 **Programs** do not use a person's token. An agent you build runs as an [`AgentWorkload`](/docs/reference/ai-api#agentworkload) and sends its own Kubernetes ServiceAccount token, made for the audience `agentgateway`.
 
@@ -512,7 +512,7 @@ Claude Desktop starts local MCP servers from its config file. Use the `mcp-remot
 }
 ```
 
-**Tip:** On a local platform the certificate is self-signed, and Node.js does not trust it. [Save the platform's CA](/docs/providers/local-kind#sign-in) to `adhar-ca.crt` and add `"NODE_EXTRA_CA_CERTS": "/path/to/adhar-ca.crt"` to `env`.
+**Tip:** On a local platform the certificate is signed by a local CA, and Node.js does not read your system's trust store. [Save the platform's CA](/docs/providers/local-kind#the-local-certificate) to `adhar-ca.crt` and add `"NODE_EXTRA_CA_CERTS": "/path/to/adhar-ca.crt"` to `env`.
 
 ### The adhar CLI
 
@@ -539,7 +539,7 @@ adhar ai mcp call cost_cost_by --arg dimension=namespace --arg window=24h --arg 
 | 401 on every call | The token expired. Get a new one and give it to the client again |
 | 403 on every call | You are in neither `platform-developer` nor `platform-admin`. Check with `adhar auth token --show` |
 | You see 23 tools, not 37 | Expected for `platform-developer`. The four write servers need `platform-admin` |
-| A TLS or certificate error | A local platform uses a self-signed certificate. [Trust the platform CA](/docs/providers/local-kind#sign-in) on your machine |
+| A TLS or certificate error | A local platform's certificate is signed by a local CA that this client does not trust. [Trust the platform CA](/docs/providers/local-kind#the-local-certificate) on your machine |
 | `curl` works, the client does not | The client must send `Accept: application/json, text/event-stream`. Update the client |
 
 More rows are in [Troubleshooting → Adhar AI](/docs/reference/troubleshooting#adhar-ai).

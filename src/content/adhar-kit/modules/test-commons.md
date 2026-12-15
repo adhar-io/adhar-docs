@@ -7,7 +7,7 @@ path: "/adhar-kit/modules/test-commons"
 
 # Test Commons
 
-`adhar-kit-test-commons` makes integration tests easy to write. Put `@AdharIntegrationTest` on a test class, name the services it needs (PostgreSQL, MongoDB, Redis, Kafka, LocalStack, Toxiproxy, Dapr), and the library starts them in Docker and points Spring at them. It also has base classes, WireMock and network-fault helpers, contract checks, and `@AdharBatchTest` for Spring Batch jobs.
+`adhar-kit-test-commons` makes integration tests easy to write. Put `@AdharIntegrationTest` on a test class, name the services it needs (PostgreSQL, MongoDB, Redis, Kafka, LocalStack, Toxiproxy, Dapr), and the library starts them in Docker and points Spring at them. It also has base classes, WireMock and network-fault helpers, contract checks, `@AdharBatchTest` for Spring Batch jobs, and `@AdharTemporalTest` and `HistoryReplayer` for Temporal workers.
 
 Use it when your tests need a real database or broker, not a mock, and you do not want to write the container setup in every project.
 
@@ -18,7 +18,7 @@ Use it when your tests need a real database or broker, not a mock, and you do no
 | Artifact | `com.adhar.kit:adhar-kit-test-commons` (package `com.adhar.kit.test`); add it with `<scope>test</scope>` |
 | Facade gate | None. It is not part of `adhar-kit-starter` |
 | Facade | `TestContainerFacade` (start and stop containers from code) |
-| Dependencies | **All `provided`**: Spring Boot Test, Testcontainers and its modules, WireMock, AssertJ, REST Assured, Awaitility, Spring Batch Test, `adhar-kit-commons`, `adhar-kit-batch`. Your build must add the ones you use. |
+| Dependencies | **All `provided`**: Spring Boot Test, Testcontainers and its modules, WireMock, AssertJ, REST Assured, Awaitility, Spring Batch Test, `adhar-kit-commons`, `adhar-kit-batch`, `adhar-kit-temporal`, `io.temporal:temporal-testing`. Your build must add the ones you use. |
 | Needs | A Docker daemon, or a compatible endpoint, for every container helper |
 | Frameworks | Spring Boot (`@SpringBootTest`) |
 
@@ -184,6 +184,54 @@ class ImportJobIT {
 
 See [Batch](/adhar-kit/modules/batch) for the job model these check.
 
+### Test a Temporal worker
+
+For a service that uses [`adhar-kit-temporal`](/adhar-kit/modules/temporal). Add `io.temporal:temporal-testing` to the service's test scope yourself. Test Commons does not pass it on, so a service without Temporal gets none of it.
+
+`@AdharTemporalTest` starts the whole application on Temporal's in-process test server. No Docker is needed. It is a `@SpringBootTest` with no web server, and it switches off what a test machine cannot have:
+
+- the platform's server address, TLS and CA file;
+- the Keycloak client settings, so a half-set client cannot make the kit refuse to start;
+- the `AdharApplication` and `AdharEnvironment` search attributes, which the test server has not registered.
+
+Your workers, task queue and beans stay as they are. The annotation's own `properties` win over all of this.
+
+```java
+@AdharTemporalTest
+class OrderWorkerIT {
+
+    @Autowired WorkflowClient client;
+    @Value("${adhar.temporal.task-queue}") String queue;
+
+    @Test
+    void anOrderRunsThroughTheWorker() {
+        OrderWorkflow order = client.newWorkflowStub(OrderWorkflow.class,
+                WorkflowOptions.newBuilder().setTaskQueue(queue).setWorkflowId("order-1").build());
+        assertThat(order.fulfil(request).status()).isEqualTo(COMPLETED);
+    }
+}
+```
+
+- **To skip time**, autowire the starter's `TestWorkflowEnvironment`. A workflow that waits a day then finishes in milliseconds.
+- **To read the actuator over HTTP**, set `webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT`.
+
+`HistoryReplayer` protects runs that are in flight when you deploy. A running workflow continues on the new code, and the new code must take the same path through the run's recorded history. If it does not, the run fails in production. Replaying recorded histories in the build turns that into a test failure:
+
+```java
+@Test
+void everyRecordedRunReplaysOnTheCurrentCode() {
+    HistoryReplayer.forWorkflows(OrderWorkflowImpl.class).replayAll("histories");
+}
+```
+
+- **`replayAll(directory)`** replays every `*.json` file in that classpath directory, such as `src/test/resources/histories`. It reports every failure at once, each with its file name.
+- **An empty directory fails.** A replay test that replays nothing proves nothing.
+- **`replay(path)`** replays one history file.
+- **`HistoryReplayer.record(client, workflowId, directory)`** writes a run's history as `<workflowId>.json`. Run it on purpose, never in CI: recording again replaces what the build checks.
+- **Only workflow classes are registered.** Activities do not run in a replay; their results are in the history.
+
+When a replay fails after a change you meant to make, guard the change with Temporal's `Workflow.getVersion`. The old histories then replay again.
+
 ## Limits
 
 - **Provided-scope dependencies.** Nothing comes along automatically. A missing Testcontainers module shows up as `NoClassDefFoundError` when its container starts.
@@ -193,5 +241,6 @@ See [Batch](/adhar-kit/modules/batch) for the job model these check.
 ## Next steps
 
 - [Batch](/adhar-kit/modules/batch): the job model `@AdharBatchTest` and the contract checks test.
+- [Temporal](/adhar-kit/modules/temporal): the module `@AdharTemporalTest` and `HistoryReplayer` test.
 - [Building & Contributing](/adhar-kit/build#running-tests): how the kit's own build runs unit and integration tests.
 - [Modules Overview](/adhar-kit/modules/overview): the other modules.

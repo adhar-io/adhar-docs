@@ -23,7 +23,7 @@ export ADHAR_STACK_DIR=$PWD/stack      # every adhar command in this shell now u
 - Keep the copy in your own Git repository, so every change is reviewed.
 - After you upgrade the CLI, export again and carry your changes across before `adhar upgrade`. Otherwise you push the older stack.
 - In the Adhar repository itself, name its tree instead: `--stack-dir platform/stack`.
-- To only toggle a package, the Console's Marketplace works too, with no copy.
+- To only toggle a package, the Console's Marketplace works too, with no copy. It makes the change as one commit in the platform's Gitea.
 
 The paths on this page start with `stack/`, your copy.
 
@@ -54,7 +54,7 @@ So the real source is your stack copy:
 gd-source-of-truth
 ```
 
-> **Note:** The ApplicationSet is not read from Gitea. The controller applies it from the stack, so editing it inside Gitea does nothing. Edit it in your stack copy.
+> **Note:** The profile's ApplicationSet lives in the same repository, as `applicationset.yaml`. The Argo CD Application `adhar-platform-applicationset` keeps the live ApplicationSet equal to that file. That is how the Console's Marketplace turns a package on or off with one commit. From the CLI, edit the ApplicationSet in your stack copy and let `adhar upgrade` push it.
 
 ## Enable or disable a package
 
@@ -102,7 +102,7 @@ The local profile must stay a subset of production. So enabling a package locall
 3. Apply it.
 
    ```bash
-   adhar upgrade                        # re-apply the ApplicationSet, push the stack
+   adhar upgrade                        # update the foundation, push the stack, sync
    ```
 
 **Check:** the package is declared on and running.
@@ -131,9 +131,11 @@ You can edit the entries yourself. Keep each ApplicationSet and its matching env
 | Local (Kind) | `stack/adhar-appset-local.yaml` | `stack/environments/local/config.yaml` |
 | Production | `stack/adhar-appset-production.yaml` | `stack/environments/prod/config.yaml` |
 
-Two more ApplicationSets sit beside them: `adhar-appset-gitops.yaml`, and `adhar-appset-workload.yaml`, the small profile installed on registered workload clusters.
+Two more ApplicationSets sit beside them. `adhar-appset-workload.yaml` is the small profile installed on registered workload clusters. `adhar-appset-gitops.yaml` is a sample for `adhar gitops resolve`; bootstrap does not apply it.
 
-The catalogue holds 100+ packages. The local profile turns on a small core, and production turns on most of them. `adhar stack list` gives the live answer for your profile.
+The catalogue holds 105 packages, wired as 116 entries, because a few packages ship more than one variant. The local profile turns on 20 entries, and production turns on 85. `adhar stack list` gives the live answer for your profile.
+
+`adhar upgrade` pushes your whole stack copy, so read `adhar upgrade --diff-only` first. A package toggled in the Marketplace keeps its state through the push, unless your stack copy changed the same package. The diff marks files that were last changed inside the cluster, by the Marketplace or by Kargo.
 
 ## Conflicts, advisories and dependencies
 
@@ -327,7 +329,16 @@ spec:
 
 A **golden path** is a ready-made, supported starting point for a new service. It is a Backstage scaffolder template. The CLI and the Console read the same set: the `adhar/adhar-templates` repository in the platform's Gitea. The controller creates that repository at bootstrap, in every profile, as a pull mirror of `github.com/adhar-io/adhar-templates`.
 
-Each template is a folder under `templates/` with a `template.yaml` and the `skeleton/` it fills in. Because the repository is a mirror, templates stay current without a platform release. Add a new template upstream, or to a fork you point the mirror at. Do not edit it in Gitea: the next pull overwrites it.
+Each template is a folder under `templates/` with a `template.yaml` and the `skeleton/` it fills in. Because the repository is a mirror, templates stay current without a platform release. A mirror cannot be pushed to, so a new template is a change to the upstream repository.
+
+A new template needs:
+
+- `templates/<id>/template.yaml`: a Backstage `scaffolder.backstage.io/v1beta3` Template with its parameters and steps.
+- `templates/<id>/skeleton/`: the files to generate. The renderer supports `${{ values.<key> }}` and `{% if %}…{% endif %}`. A template that uses more than that fails with an error.
+- `preview/kustomization.yaml` in the skeleton, so every new repository gets per-pull-request previews.
+- `catalog-info.yaml`, `mkdocs.yml` and `docs/` in the skeleton, so the service shows up in the catalog with its docs.
+
+Render every skeleton file before you merge. A file the renderer cannot read is left out of the new repository.
 
 ```bash
 adhar application templates                 # what this platform offers
@@ -337,9 +348,9 @@ adhar application deploy my-app --template <template> --param key=value --wait  
 
 With a template, leave `--path` off. The template says where its manifests live, and the CLI refuses a path with no `envs/` directory. See [Your First Service](/docs/getting-started/first-service).
 
-The stack folder `packages/application/adhar-templates/` holds a different set of Backstage catalog templates. They are registered through the `targets` list in its `catalog-info.yaml`: `basic`, `app-with-bucket`, `microservice`, `frontend`, `data-pipeline` and `ml`. They are not in the mirrored set, so `adhar application deploy --template` does not accept them.
+The stack folder `packages/application/adhar-templates/` holds a different set of Backstage catalog templates. They are registered through the `targets` list in its `catalog-info.yaml`: `basic`, `app-with-bucket`, `microservice`, `frontend`, `data-pipeline` and `ml`. They are not in the mirrored set, so neither the Console nor `adhar application deploy --template` offers them.
 
-> **Note:** If your skeleton ships `.adhar/app.yaml`, leave out the `adhar:create-argocd-app` step. The `adhar-services` ApplicationSet already picks up such repositories, and two Applications managing the same resources fight each other.
+> **Note:** Ship `.adhar/app.yaml` in the skeleton if the control plane should adopt the service. The `adhar-services` ApplicationSet picks up every organisation repository that has this file. So do not also create an Argo CD Application for it (leave out the `adhar:create-argocd-app` step): two Applications managing the same resources fight each other.
 
 ## Environments and config layers
 
@@ -358,11 +369,16 @@ The control plane (`platform/controlplane/` in the Adhar repository) ships self-
 
 Namespaced managed resources have no `spec.deletionPolicy`. Use `managementPolicies` to say what to keep. See [Control Plane](/docs/core-concepts/control-plane).
 
+The control plane is built into the `adhar` binary and applied by the controller. So a new API reaches a cluster with an Adhar release. Release the controller before you push packages that use the new API.
+
 ## Add a provider
 
 Implement the `Provider` interface (`platform/providers/interface.go`) and register it in `platform/providers/factory.go`. `platform/providers/civo/` is a small example.
 
-Before you write one, check whether the **`custom` provider** is enough. It points Adhar at any standard cluster and creates nothing.
+Before you write one, check two easier options:
+
+- The **`custom` provider** builds a kubeadm cluster on machines you already have.
+- **`clusterMode: provided`**, on any provider, installs the platform onto a cluster that already exists. Adhar never changes or deletes that cluster.
 
 ## Troubleshooting
 
@@ -370,13 +386,13 @@ Before you write one, check whether the **`custom` provider** is enough. It poin
 |---|---|---|
 | `the stack built into adhar is read-only` | `adhar stack enable` needs an editable copy | `adhar stack export ./stack` and set `ADHAR_STACK_DIR` |
 | Your `kubectl edit` disappears | Argo CD self-heal puts managed objects back | Change `values.yaml`, render again, `adhar upgrade` |
-| Editing the ApplicationSet in Gitea does nothing | The controller applies it; it is not read from Gitea | Edit it in your stack copy |
+| A Marketplace toggle is undone after `adhar upgrade` | Your stack copy changed the same package's `enabled` flag, and the stack copy wins | Read `adhar upgrade --diff-only` first; set the flag you want in your stack copy |
 | A matching test fails in CI | The appset and environment config differ, or a package is on locally but off in production | Use `adhar stack enable/disable`, which keeps both files and both profiles in step |
 | Two packages both `Degraded`, no reason given | A hard exclusion is broken | `adhar stack conflicts` |
 | Controller crash-loops on an unknown kind | Rendered without `--include-crds` | Add the flag and render again |
 | A pod crashes reading `<NAME>_PORT` | Service-link variables in the shared namespace | `enableServiceLinks: false` |
 | CI rejects a new package | Missing or incomplete `adhar-package.yaml` | Add every required field, run `hack/validate-packages.sh` |
-| A new template never appears | You pushed it to the Gitea mirror, which the next pull overwrites | Add it to the mirrored source repository |
+| A new template never appears | `adhar/adhar-templates` in Gitea is a pull mirror and takes no pushes | Add it to the mirrored source repository |
 | A package edit vanished after rendering | You edited the generated `install.yaml` | Change `values.yaml` and run `generate-manifests.sh` again |
 
 ## Next steps

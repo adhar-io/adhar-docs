@@ -58,7 +58,7 @@ This table lists everything. The sections after it explain each item: what it is
 | You need | Needed for | How to check |
 |---|---|---|
 | [A container engine](#container-engine), running | A local platform | `docker info` (or `podman info`) prints server details |
-| [8 GB RAM, 4 CPU cores, 20 GB free disk](#memory-cpu-and-disk), given to the engine | A local platform | `docker info \| grep -E 'CPUs\|Total Memory'` |
+| [24 GB RAM, 12 CPU cores, 100 GB free disk](#memory-cpu-and-disk), given to the engine | A local platform | `docker info \| grep -E 'CPUs\|Total Memory'` |
 | [`kubectl` v1.24 or newer](#kubectl) | The **Check** steps on these pages | `kubectl version --client` |
 | [`git`](#git) | Changing your app in [Your First Service](/docs/getting-started/first-service) | `git --version` |
 | [The `kind` CLI](#kind-cli) | `adhar down` on a local platform | `kind version` |
@@ -98,7 +98,7 @@ The engine needs to be a reasonably recent release: Docker 20.10 or newer, or Po
 On macOS and Windows, Podman runs inside a small virtual machine (a "machine"). Create it once with enough room, then start it:
 
 ```bash
-podman machine init --cpus 6 --memory 12288   # 6 CPUs, 12 GB of memory
+podman machine init --cpus 12 --memory 24576   # 12 CPUs, 24 GB of memory
 podman machine start
 ```
 
@@ -125,20 +125,20 @@ It prints server details, not `Cannot connect to the Docker daemon`. `docker --v
 
 ### Memory, CPU and disk
 
-The local platform runs 21 packages on one node. It needs room.
+The local platform runs 20 packages on one node. It needs room.
 
-| Resource | Minimum | Recommended | Why |
-|---|---|---|---|
-| RAM | 8 GB | 16 GB | The local profile plus your own apps |
-| CPU | 4 cores | 6–8 cores | Installing, then keeping everything in sync |
-| Disk | 20 GB free | 40 GB or more | About 10 GB of images, plus volumes and the image cache |
+| Resource | Minimum | Why |
+|---|---|---|
+| RAM | 24 GB | The local profile plus your own apps |
+| CPU | 12 cores | Installing, then keeping everything in sync |
+| Disk | 100 GB free | Images, the image cache and the platform's volumes |
 
 **The engine has its own limit, separate from your machine's.** A 32 GB laptop can still give the engine only 2 GB. Set the engine's limit like this:
 
 | Engine | Where to set memory and CPU |
 |---|---|
 | Docker Desktop | Settings → Resources. Apply and restart |
-| Podman on macOS or Windows | When you create the machine: `podman machine init --cpus 6 --memory 12288`. To change it later: `podman machine stop`, then `podman machine set --cpus 6 --memory 12288`, then `podman machine start` |
+| Podman on macOS or Windows | When you create the machine: `podman machine init --cpus 12 --memory 24576`. To change it later: `podman machine stop`, then `podman machine set --cpus 12 --memory 24576`, then `podman machine start` |
 | Docker Engine or Podman on Linux | No limit to set. Containers use the machine's own memory and CPU |
 
 **Check:** this shows what the engine can really use.
@@ -149,13 +149,13 @@ docker info | grep -E 'CPUs|Total Memory'
 
 ```terminal
 $ docker info | grep -E 'CPUs|Total Memory'
- CPUs: 11
- Total Memory: 23.19GiB
+ CPUs: 12
+ Total Memory: 23.43GiB
 ```
 
-Your numbers will differ. `Total Memory` must be 8 GiB or more, and `CPUs` 4 or more.
+Your numbers will differ. `Total Memory` must be about 24 GiB or more (a 24 GB setting shows as a little less), and `CPUs` 12 or more.
 
-> **Warning:** Too little engine memory is the most common reason pods get stuck `Pending`. The Docker Desktop default is well below 8 GB.
+> **Warning:** Too little engine memory is the most common reason pods get stuck `Pending`. The Docker Desktop default is well below 24 GB.
 
 ### kubectl
 
@@ -443,7 +443,7 @@ A cloud install needs a prepared account and a `config.yaml`. This section prepa
 nst-cloud-prep
 ```
 
-You run `adhar` on your own computer, and it builds the cluster in the cloud. Your computer needs the `adhar` CLI, `kubectl` and network access to the cloud. It does **not** need a container engine.
+You run `adhar` on your own computer, and it builds the cluster in the cloud. Your computer needs the `adhar` CLI, `kubectl` and network access to the cloud. It does **not** need a container engine. In `managed` mode the cluster's kubeconfig calls your cloud's own sign-in helper, so EKS also needs the `aws` CLI and GKE needs `gke-gcloud-auth-plugin` on your `PATH`.
 
 The examples use DigitalOcean, region `sgp1` and the domain `platform.example.com`, the same as on the Configuration page.
 
@@ -595,7 +595,7 @@ Adhar also keeps a few files of its own. Delete them if you want a clean machine
 | `kind command not found in PATH` from `adhar down` | The `kind` CLI is missing | Install it ([Kind CLI](#kind-cli)) and run `adhar down` again |
 | `… is not a platform stack directory (no packages/ inside)` | `--stack-dir`, `-p` or `ADHAR_STACK_DIR` points at a folder that is not a stack | Fix the path, or unset it to use the built-in stack. `adhar stack export <dir>` writes a valid one |
 | Rootless Podman cannot use port `8443` | The system does not let a normal user take that port | Use another port, for example `adhar up --port 9443` (HTTP is the port minus 363, here `9080`) |
-| Pods stay `Pending`, node short of memory | The engine's memory limit is too low | Raise it to 8 GB or more and run `adhar up` again. It carries on where it stopped |
+| Pods stay `Pending`, node short of memory | The engine's memory limit is too low | Raise it to 24 GB or more and run `adhar up` again. It carries on where it stopped |
 | `*.adhar.localtest.me` does not resolve | No DNS access, or DNS-rebinding protection | `localtest.me` points to `127.0.0.1` in public DNS. Allow it, or use a DNS server that does not block that answer. Check with `dig +short console.adhar.localtest.me` |
 | Shell completion prints `command not found: ADHAR` | The script was loaded with the banner | Add `--no-header --no-footer`, as in [Shell completion](#shell-completion) |
 

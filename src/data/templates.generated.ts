@@ -75,6 +75,20 @@ export const TEMPLATES_SNAPSHOT: TemplateInfo[] = [
     "sourceUrl": "https://github.com/adhar-io/adhar-templates/tree/main/templates/springboot-gateway-service"
   },
   {
+    "id": "springboot-temporal-worker",
+    "title": "Temporal Workflow Worker (Spring Boot, Adhar Kit)",
+    "description": "A durable workflow service on the platform's Temporal: a Spring Boot worker with a sample order-fulfilment saga (retried activities, an approval Update, a cancel signal, a durable cooling-off timer and compensation), declared to the platform as a DurableWorker so every environment gets its own Temporal namespace, a per-worker Keycloak client, TLS and the JWT permissions the platform's Temporal enforces. Ships TestWorkflowEnvironment unit tests, a replay test, integration tests against a real Temporal server with the platform's TLS and JWT authorisation, and an optional no-code DurableWorkflow that runs the saga from the Workflows canvas.",
+    "category": "Services",
+    "language": "Java",
+    "stack": [
+      "Spring Boot",
+      "Temporal",
+      "Adhar Kit"
+    ],
+    "recommended": true,
+    "sourceUrl": "https://github.com/adhar-io/adhar-templates/tree/main/templates/springboot-temporal-worker"
+  },
+  {
     "id": "angular-spa-app",
     "title": "Angular SPA (Adhar UI)",
     "description": "An Angular single-page app in strict TypeScript, pre-wired with the Adhar UI design system (@adhar-ui/angular + Tailwind v4 preset + tokens). Built with the Angular CLI, served by nginx via buildpacks, and shipped through Adhar's secure supply chain — trivy scan + cosign sign, kyverno verification, GitOps deploy with Argo Rollouts.",

@@ -11,23 +11,21 @@ Run Adhar on machines you already have: bare metal, VMs, or another cloud's inst
 
 **Adhar manages the Kubernetes layer on these hosts, never the hosts themselves.** It builds, joins, drains, upgrades and resets nodes. It never creates, resizes or deletes a machine.
 
-> **Note:** This provider is `status:in-progress`. It is built and shares its kubeadm steps with the cloud providers, but has not yet run end to end on your own hosts. Treat a first run as a bring-up exercise.
-
 ## At a glance
 
 | | |
 |---|---|
 | **Provider key** | `custom` |
-| **Status** | `status:in-progress` |
+| **Status** | `status:complete` in compute mode · `status:in-progress` for `provided` and for several control planes |
 | **Model** | kubeadm over SSH on machines you own |
 | **Cluster modes** | `compute` (this page) · `provided` = install onto a cluster that already exists · no `managed` |
-| **Control plane** | Exactly one host; more than one is not supported |
+| **Control plane** | One host, or 3, 5 or 7 hosts behind a load balancer or virtual IP that you provide |
 | **Credentials** | An SSH key with no passphrase; root or passwordless sudo on every host |
 | **Kubernetes** | `v1.37.0` unless pinned with `--kube-version` or `clusterConfig.kubeVersion` |
 | **Way in** | Host-network Gateway: Envoy listens on :80/:443 on every host |
 | **DNS / TLS** | A `dnsProvider` publishes every host's IP and issues a DNS-01 wildcard; or your own DNS and certificate |
 | **Default StorageClass** | `local-path` (node-local, not copied to other nodes) |
-| **Lifecycle** | No autoscaling; `adhar down` runs `kubeadm reset` and leaves your machines |
+| **Lifecycle** | Scaling only within the hosts you list; `adhar down` runs `kubeadm reset` and leaves your machines |
 | **Best for** | Bare metal, on-prem, air-gapped, or hardware Adhar has no provider for |
 
 ## How it works
@@ -38,7 +36,7 @@ npa-custom-topology
 
 Compared with a cloud, the difference is what is missing: no VPC, no load-balancer API, no block storage, no DNS zone. Creating the cluster is only the SSH setup.
 
-Nothing can give the Gateway a load-balancer address, so the platform runs it on the **host network**: Envoy listens on ports 80 and 443 on every node, and no Gateway `Service` is created. With a `dnsProvider` set, external-dns publishes the IP of every host (control plane included) as the platform's A records.
+Nothing can give the Gateway a load-balancer address, so the platform runs it on the **host network**: Envoy listens on ports 80 and 443 on every node, and no Gateway `Service` is created. With a `dnsProvider` set, external-dns publishes the IP of every host (control plane included) as the platform's A records. If clients reach the hosts on other addresses, such as behind a NAT or your own load balancer, list those in `edgeAddresses` and DNS carries them instead.
 
 ```diagram
 pv-custom-ownership
@@ -80,15 +78,19 @@ It leaves alone your machines, firewall and iptables rules (also after a reset),
 
 | Each host needs | Why |
 |---|---|
-| **Ubuntu 24.04** | The node-prep script is written for it (apt, containerd, `pkgs.k8s.io`) |
+| **Ubuntu 22.04 or 24.04 LTS** | The node-prep script is written for them (apt, containerd, `pkgs.k8s.io`) |
 | **Root, or passwordless `sudo`** | Every command runs as root; Adhar checks `id -u` on each host and stops otherwise |
-| **An SSH key with no passphrase, on port 22** | Keys with a passphrase are rejected; `sshPort` is legacy and only 22 works |
+| **An SSH key with no passphrase, on port 22** | Keys with a passphrase are rejected; only port 22 is supported |
 | **A kernel that supports Cilium's eBPF data path** | Cilium is the network plugin and the Gateway, with `kubeProxyReplacement` |
 | **An empty `/etc/cni/net.d`** | No network plugin is installed at `kubeadm init`; a leftover config fights with Cilium |
 | **Internet access, or a mirror** | Node prep installs packages and pulls the platform's images |
 | **Open host-to-host traffic** | etcd, the kubelet API and Cilium's VXLAN/Geneve and health traffic run between nodes |
 
 Node prep handles swap, kernel modules, sysctls and resolver settings. Don't set them up yourself first.
+
+**Run `adhar up` from where the host addresses are reachable.** Adhar connects to the `masterIPs` and `workerIPs` over SSH, and the hosts join each other on the same addresses. If the hosts have private addresses behind a NAT, list the private addresses, run `adhar up` from a machine inside that network, and put the public addresses in `edgeAddresses`.
+
+**The cluster gets an SSH key of its own.** `adhar up` creates one per cluster (`~/.adhar/clusters/<name>/id_ed25519`) and adds its public half to the SSH user's `authorized_keys` on every host. It also stores the key in the cluster, as the Secret `adhar-system/adhar-cluster-ssh`, so that scaling from inside the cluster can reach the hosts. `adhar down` removes that line from every host again.
 
 ### Network
 
@@ -108,7 +110,7 @@ No autoscaler can rescue a too-small cluster here, so size it up front:
 | Role | Shape | Why |
 |---|---|---|
 | Control plane | 4 vCPU / 32 GiB, dedicated | It runs no apps (`NoSchedule`), but the API server's memory grows with every resource the platform stores. On the clouds, Adhar warns below 4 vCPU or 32 GiB |
-| Workers | 4 vCPU / 32 GiB each, at least two | With one worker, drains and evictions have nowhere to go. A smaller package set is comfortable on three or four workers; the full catalogue needs about six 8-vCPU workers |
+| Workers | 4 vCPU / 32 GiB each, at least two | With one worker, drains and evictions have nowhere to go. Four workers of 8 vCPU / 32 GiB carry the production package set |
 | Disk | 256 GiB per node | The image cache alone is about 35 GiB, and every volume is a folder on the same disk. Too small, and the kubelet adds a `disk-pressure:NoSchedule` taint |
 
 ### Check readiness
@@ -130,7 +132,7 @@ done
 1. **Delegate the platform name to a DNS service Adhar can use for DNS-01**: `digitalocean`, `aws`, `gcp`, `azure`, `civo` or `cloudflare`. Set `globalSettings.dnsProvider` to it, with that provider's credentials. The cluster stays on your hosts; only the zone lives there. Cloudflare is the lightest (one API token). external-dns then publishes every host's IP. DNS-01 never contacts the cluster, so this also works for a cluster the internet cannot reach.
 2. **Bring your own certificate.** Leave `dnsProvider` unset, point the records at the hosts or your load balancer yourself, and replace the platform certificate Secret with yours.
 
-If your hosts sit behind NAT or your own load balancer, their IPs are not what clients should use. Manage the records yourself in that case.
+If your hosts sit behind NAT or your own load balancer, their own IPs are not what clients should use. List the public addresses in `edgeAddresses`, and external-dns publishes those instead.
 
 Either way, delegate **only the platform name** (such as `platform.example.com`) at your registrar and leave `example.com` where it is. Let's Encrypt reads CAA records up the tree; a domain delegated to nameservers holding no zone makes every order fail with `SERVFAIL looking up CAA`.
 
@@ -146,7 +148,7 @@ globalSettings:
   defaultHost: platform.example.com  # every URL ends in this
   defaultHttpPort: 80
   defaultHttpsPort: 443
-  enableHAMode: true                 # extra platform replicas; still one control plane
+  enableHAMode: true                 # extra platform replicas; the control planes are the hosts you list
   email: admin@example.com           # your Let's Encrypt account email
   # dnsProvider: cloudflare          # optional; see DNS and TLS above
 
@@ -157,20 +159,22 @@ providers:
     primary: true
     config:
       masterIPs:
-        - 192.0.2.10                 # the control plane: exactly one host
+        - 192.0.2.10                 # the control plane: one host, or 3 / 5 / 7 with controlPlaneEndpoint
+      # controlPlaneEndpoint: 192.0.2.100   # your load balancer or virtual IP on port 6443;
+      #                                     # required with more than one control-plane host
       workerIPs:                     # every host here is joined as a worker
         - 192.0.2.11
         - 192.0.2.12
         - 192.0.2.13
       sshUser: ubuntu                # root, or a passwordless-sudo user
       sshKeyPath: ~/.ssh/id_ed25519  # private key with no passphrase
-      sshPort: 22                    # legacy; only 22 works
+      sshPort: 22                    # only 22 is supported
+      # edgeAddresses: [203.0.113.10, 203.0.113.11]   # public addresses for DNS, when they differ
+      #                                              # from the host IPs above
 
 environmentTemplates:
   nonprod-defaults:
-    clusterConfig:
-      - { key: autoScale, value: "false" }   # no autoscaling: Adhar cannot buy machines
-    coreServices:                    # may not be empty; recorded, otherwise has no effect
+    coreServices:                    # may not be empty; has no effect at install
       cilium:
         chart: { repoURL: https://helm.cilium.io/, name: cilium, version: 1.15.7 }
 
@@ -180,7 +184,7 @@ environments:
     provider: custom                 # must match the provider block above
     template: nonprod-defaults
     clusterConfig:
-      - { key: name,      value: adhar-mgmt }   # recorded; the cluster is named `adhar` unless --name
+      - { key: name,      value: adhar-mgmt }   # the Cilium cluster-mesh name; the cluster is named `adhar` unless --name
       - { key: nodeCount, value: "3" }          # keep equal to the number of workerIPs
       # - { key: podCIDR, value: 10.244.0.0/16 }   # pod addresses; must not overlap your LAN
 ```
@@ -189,12 +193,38 @@ environments:
 
 | Field | Meaning |
 |---|---|
-| `masterIPs` | The control-plane host. More than one entry is rejected with `exactly one control-plane host is supported`. |
+| `masterIPs` | The control-plane hosts: one, or an odd number (3, 5 or 7) together with `controlPlaneEndpoint`. A host may not be in both `masterIPs` and `workerIPs`. |
+| `controlPlaneEndpoint` | The address of a TCP load balancer or virtual IP that you run in front of every control-plane host, on port 6443. Required with more than one control-plane host. It may not be one of the hosts' own addresses. |
+| `edgeAddresses` | The public addresses DNS should carry, when they differ from the host IPs. Default: `masterIPs` plus `workerIPs`. |
 | `workerIPs` | The worker hosts. Create joins every host in the list, whatever `nodeCount` says. `nodeIPs` is an old alias (its first entry becomes the control plane). |
 | `sshUser` | `root`, or a user with passwordless sudo. `username` is an old alias. |
 | `sshKeyPath` | Path to a private key with no passphrase. Required. |
 
+### Highly available control plane
+
+`status:in-progress`
+
+List three (or five, or seven) hosts in `masterIPs` and name the address in front of them as `controlPlaneEndpoint`. Adhar then builds a kubeadm control plane with stacked etcd on those hosts, and every worker joins through the endpoint. This path is built but has not yet run end to end.
+
+```yaml
+      masterIPs: [192.0.2.10, 192.0.2.20, 192.0.2.30]
+      controlPlaneEndpoint: 192.0.2.100      # or api.example.com
+      workerIPs: [192.0.2.11, 192.0.2.12, 192.0.2.13]
+```
+
+The endpoint is yours to run: HAProxy or nginx in TCP mode, a hardware load balancer, or a virtual IP held by keepalived or kube-vip. It must:
+
+- forward TCP 6443 to port 6443 on every control-plane host, without ending TLS, with a health check on 6443;
+- already reach the **first** host when `adhar up` starts;
+- be reachable from every host and from the machine running `adhar`.
+
+The control-plane hosts must reach each other on ports 2379–2380 (etcd), 6443 and 10250. `enableHAMode` does not change the number of control planes here: the hosts you list are the control plane.
+
+A single host **with** an endpoint can grow later: add two hosts to `masterIPs` and run `adhar up` again. A single host without an endpoint cannot, because its certificates name the host itself.
+
 ### Use an existing cluster instead
+
+`status:in-progress`
 
 When the cluster already exists, start from `examples/provided-config.yaml`. Adhar then installs only the platform:
 
@@ -206,6 +236,8 @@ providers:
     clusterMode: provided            # the cluster exists; create and delete nothing
     kubeconfig: ~/.kube/config       # default: $KUBECONFIG, then ~/.kube/config
     kubeContext: my-existing-cluster # default: the file's current context; name it explicitly
+    # edge: hostNetwork              # when the cluster cannot give a Service a load balancer
+    # edgeAddresses: [203.0.113.10]  # with hostNetwork: the public addresses DNS should carry
 ```
 
 Preflight checks the cluster before anything is installed:
@@ -224,7 +256,14 @@ In provided mode:
 - The autoscaler does not act, and `--recreate` is refused.
 - `adhar down` deletes nothing. To remove the platform, run `kubectl delete adharplatform --all -n adhar-system`.
 
-> **Note:** With the provider key `custom`, the Gateway runs on the host network (:80/:443 on every node) in provided mode too. Check that those ports are free, or use the key of the cloud that hosts your DNS zone.
+**How the Gateway is reached** is set by `edge`:
+
+| `edge` | Use it when | What happens |
+|---|---|---|
+| `loadBalancer` (default) | The cluster can give a LoadBalancer Service an address (a cloud controller, MetalLB, kube-vip) | The Gateway gets that address |
+| `hostNetwork` | It cannot | Envoy listens on :80/:443 on every node, and DNS points at the nodes' ExternalIP addresses, or at `edgeAddresses` when you set it. Open 80 and 443 to the nodes |
+
+With `hostNetwork` on a cluster whose Cilium is yours, turn on `gatewayAPI.hostNetwork.enabled` in your Cilium first and let Envoy bind ports below 1024. The preflight refuses otherwise, and `examples/provided-config.yaml` has the exact `helm` command. On a cluster with no CNI, the platform's own Cilium does this for you.
 
 ## Deploy
 
@@ -309,7 +348,7 @@ adhar cluster scale adhar --workers 3 --env dev -f config.yaml
 - **Down:** retires the hosts beyond N (drain, delete the Node, `kubeadm reset`).
 - **More than the list:** add hosts to `workerIPs` first.
 
-Removing a node group outright is not supported. Drain and reset the nodes, then drop their IPs from the list. `minWorkers` and `maxWorkers` do nothing: there is no autoscaling.
+Removing a node group outright is not supported. Drain and reset the nodes, then drop their IPs from the list. Adhar cannot buy a machine, so nothing ever scales beyond the hosts in `workerIPs`. Size the cluster up front.
 
 ### Upgrade
 
@@ -319,7 +358,7 @@ adhar upgrade --name dev --yes                                          # update
 adhar cluster upgrade adhar --version 1.37.2 -p custom -f config.yaml   # Kubernetes itself
 ```
 
-The Kubernetes upgrade runs on the control plane first, then the workers. The `AdharPlatform` resource is named after the environment you built; find it with `kubectl -n adhar-system get adharplatform`.
+The Kubernetes upgrade runs on the control plane first (one host at a time when there are several), then the workers. The `AdharPlatform` resource is named after the environment you built; find it with `kubectl -n adhar-system get adharplatform`.
 
 ### Tear down
 
@@ -327,7 +366,7 @@ The Kubernetes upgrade runs on the control plane first, then the workers. The `A
 adhar down -f config.yaml --env dev
 ```
 
-`adhar down` shows what it will delete and asks you to type `yes` (skip with `--force`). If you passed `--name` to `adhar up`, pass the same `--name` here.
+`adhar down` shows what it will delete and asks you to type `yes` (skip with `--yes` or `--force`). If you passed `--name` to `adhar up`, pass the same `--name` here. Run it from the machine that holds `~/.adhar/clusters/<name>`, so that it can remove the cluster's SSH key from the hosts.
 
 > **Warning:** With `isolation: namespace`, every environment shares this one cluster, so tearing down `dev` removes the platform for `test` and `prod` too.
 
@@ -342,7 +381,8 @@ Your machines, disks and firewall rules are untouched. Volume data written by th
 | `SSH key … is passphrase-protected` | Only keys without a passphrase work | Use a dedicated key with no passphrase, kept safe |
 | `root access check failed on host … (is passwordless sudo configured …?)` | `sudo` asks for a password | Set up passwordless `sudo` for `sshUser`, or use `root` |
 | `at least one control-plane host IP is required (masterIPs)` | `masterIPs` is missing or empty | Set `masterIPs` under the provider's `config:` block |
-| `exactly one control-plane host is supported` | More than one entry in `masterIPs` | Use one; HA control planes are not built |
+| The run stops asking for `controlPlaneEndpoint` | More than one entry in `masterIPs` | Set `controlPlaneEndpoint` to your load balancer or virtual IP, or list one host |
+| Records resolve but nothing connects | DNS carries private host addresses | List the public addresses in `edgeAddresses` |
 | Nodes `NotReady` right after create | No network plugin yet; expected | Wait for the bootstrap to install Cilium |
 | Nodes still `NotReady` after Cilium installs | A leftover config in `/etc/cni/net.d`, or a kernel too old for eBPF | Remove the old config and run again; check the Cilium agent logs |
 | Node count does not match `nodeCount` | Create joins every host in `workerIPs` | Keep them equal, or scale explicitly |

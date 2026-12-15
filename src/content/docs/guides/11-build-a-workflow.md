@@ -7,11 +7,11 @@ path: "/docs/guides/build-a-workflow"
 
 # Build a Durable Workflow
 
-A **durable workflow** is a list of steps that can stop and wait, for a person or a timer, and still carry on correctly after the platform restarts. In this guide you build a small one, start it, approve it and watch it finish. Everything you do is a Kubernetes object written in YAML, so each action is checked, recorded and easy to review.
+A **durable workflow** is a list of steps that can stop and wait, for a person or a timer, and still carry on correctly after the platform restarts. In this guide you build a small one, start it, approve it and watch it finish. Everything you do is a Kubernetes object written in YAML, so each action is checked, recorded and easy to review. The guide writes each object by hand, so you see what it holds, and then shows the `adhar workflow` command that creates the same object for you.
 
 The guide uses the default project `adhar` and its `dev` namespace on a local platform. For the model behind each step, see [Workflows](/docs/core-concepts/workflows). For every field, see the [Workflow API reference](/docs/reference/workflow-api).
 
-> **Status:** `status:in-progress` — durable workflows run end to end from YAML objects, as shown here. The `temporal` package is off by default, and the Console screens and CLI commands for durable runs come later, so this guide uses `kubectl`.
+> **Status:** `status:in-progress` — durable workflows run end to end from YAML objects, as shown here. The `adhar workflow` commands and the Console pages for durable runs are built and still being proven on running platforms. The `temporal` package is on in the production profile and off locally.
 
 ## What you'll build
 
@@ -32,11 +32,11 @@ ngb-wf-request-loop
 - **A running platform** from the [Quick Start](/docs/getting-started/quick-start). Check: `adhar get status` shows the platform Ready.
 - **`kubectl` signed in as you**, through Keycloak: run `adhar auth login`, then check with `adhar auth whoami`. The platform records who starts and approves each run, so a shared admin certificate is not enough.
 - **Your groups.** Approving needs one of the approver groups you name in Step 2. On the default project, the team group is `ws-team-adhar.platform`; platform admins are in `platform-admin`.
-- **The `adhar` CLI** on your machine, for `adhar workflow lint`.
+- **The `adhar` CLI** on your machine, for `adhar workflow lint` and the other `adhar workflow` commands.
 
 ## Step 1 — Turn on the durable engine
 
-The `temporal` package is off in both profiles. Turn it on in the Console's **Marketplace**, or from the CLI:
+The `temporal` package is on in the production profile and off locally. On a local platform, turn it on in the Console's **Marketplace**, or from the CLI:
 
 ```bash
 adhar stack enable temporal     # flips the switch in the platform stack
@@ -154,7 +154,7 @@ If something is wrong, `lint` prints one `error` line per problem, with where it
 kubectl apply -f order-review.yaml
 ```
 
-In a dev namespace you may apply a `DurableWorkflow` yourself. In test and prod it must come from Git: commit it under your application's `deploy/` folder instead.
+In a dev namespace you may apply a `DurableWorkflow` yourself. In test and prod it must come from Git: commit it under your application's `deploy/base/workflows/` folder instead. `adhar workflow template publish -f order-review.yaml --home app:<org>/<repo>` opens that pull request for you.
 
 The first `DurableWorkflow` in a namespace also brings up that namespace's **interpreter**, the program that runs durable workflows. It runs in `adhar-system`, and stays from then on.
 
@@ -163,6 +163,7 @@ The first `DurableWorkflow` in a namespace also brings up that namespace's **int
 ```bash
 kubectl -n dev get durableworkflows                                # order-review, CONTRACT 1
 kubectl -n adhar-system get temporalnamespaces adhar-temporal-dev  # INTERPRETER true
+adhar workflow durable list -n dev                                 # order-review, with its spec hash
 ```
 
 ## Step 4 — Start a run
@@ -214,6 +215,14 @@ kubectl -n dev get durableruns -o wide     # PHASE Accepted, and the WORKFLOW ID
 
 The workflow ID is `order-review-` followed by eight characters. You need it in Step 6.
 
+> **Tip:** One command does all of Step 4. It reads who you are from the API server, computes the `specHash` of the saved workflow, and creates the `DurableRun`:
+>
+> ```bash
+> adhar workflow submit --from durable/order-review -n dev -p order=A-2002
+> ```
+>
+> It prints the run's name, `temporal:dev/canvas/order-review-<8 characters>`. The other `adhar workflow` commands take that name. Add `--wait` to wait for the run to end: the exit code is `0` when it succeeded, `1` when it failed and `4` when it was cancelled or terminated.
+
 ## Step 5 — Watch it run
 
 Each container and script step is a Kubernetes `Job` in `dev`, made by the interpreter:
@@ -231,6 +240,13 @@ To follow the run itself:
 
 ```bash
 kubectl -n dev get durablerun order-review-1 -w
+```
+
+`adhar workflow requests list -n dev` lists every request object in the namespace with its phase. The commands that read the run from Temporal go through the Console, so sign in first with `adhar auth login`:
+
+```bash
+adhar workflow get temporal:dev/canvas/order-review-1a2b3c4d       # the run, and what it waits for
+adhar workflow history temporal:dev/canvas/order-review-1a2b3c4d   # every recorded event
 ```
 
 ## Step 6 — Approve it
@@ -261,6 +277,14 @@ kubectl create -f approve.yaml
 ```
 
 The interpreter checks that you are in one of the step's `approvers` groups, then records the decision.
+
+The same from the CLI, which fills in `spec.actor` for you:
+
+```bash
+adhar workflow approve temporal:dev/canvas/order-review-1a2b3c4d --node approve --comment "Looks right"
+```
+
+`adhar workflow reject` takes the same arguments.
 
 **Check:**
 
@@ -308,9 +332,23 @@ spec:
 
 `cancel` stops the run, deletes the step's Job if one is running, and still runs `say-done`. The `DurableRun` ends `Done` with reason `Cancelled`. `terminate` ends the run at once and runs nothing more; in a prod namespace only platform staff and the organisation's admins may terminate or reset.
 
+The same from the CLI:
+
+```bash
+adhar workflow cancel temporal:dev/canvas/order-review-5e6f7a8b --reason "Order was withdrawn"
+```
+
+`adhar workflow terminate <run> --yes` and `adhar workflow reset <run> --to first` create the other actions.
+
 ## In the Console
 
-The Console's **Platform → Batch & Workflows → Workflows → Designer** opens `order-review` read-only and shows its YAML exactly as written. Drawing durable workflows on the canvas, and their runs and approvals in the Console, come later.
+**Platform → Batch & Workflows → Workflows** shows durable runs beside Argo runs once the `temporal` package is installed:
+
+- **Runs** lists the run. Open it to see its steps as a graph, its history and its logs, and to cancel it.
+- **Approvals** lists the `approve` step while it waits for you. Approving there creates the same `DurableApproval`, as you.
+- **Designer** opens `order-review` on the canvas, and can test-run a changed copy as a draft in dev.
+
+These pages are `status:in-progress`.
 
 ## Troubleshooting
 
@@ -321,6 +359,8 @@ The Console's **Platform → Batch & Workflows → Workflows → Designer** open
 | `kubectl create` is forbidden | You may not create that kind in this namespace | Starting needs `edit` or `admin` there. Approving needs that, or an approver group of the environment |
 | `kubectl create` fails because Kyverno cannot be reached | The request policies fail closed | Wait for Kyverno, or ask a platform admin |
 | The `DurableRun` has no status | The interpreter is not running yet | `kubectl -n adhar-system get temporalnamespaces` should show `INTERPRETER true` |
+| `adhar workflow submit` says the request was created but the interpreter has not acted on it yet | The same: the interpreter is not running yet, or is busy | `adhar workflow requests list -n dev --pending` shows it until it is picked up |
+| `adhar workflow get` or `history` asks for a platform sign-in | Reads go through the Console, as you | `adhar auth login` |
 | The run ends `Done Failed` at once, with `the definition changed` | The workflow changed after you read its hash | Run `adhar workflow lint` again and use the new `specHash` |
 | The run ends `Done Failed` with `is not valid` | The workflow breaks a rule | `adhar workflow lint -f order-review.yaml` lists every problem |
 | The approval is `Refused`: `in none of this approval's approver groups` | You are not in an `approvers` group | Ask someone in one of them, or change `approvers` and start a new run |
@@ -337,6 +377,6 @@ Settled `DurableRun`, `DurableApproval` and `DurableRunAction` objects are delet
 
 ## Next steps
 
-- **[Workflows](/docs/core-concepts/workflows)** — both engines, approvals, tenancy and what comes later
+- **[Workflows](/docs/core-concepts/workflows)** — both engines, approvals, schedules, tenancy and the status of each part
 - **[Workflow API reference](/docs/reference/workflow-api)** — signals, timers, retries, compensation, sub-flows and every field
 - **[Batch Jobs](/docs/core-concepts/batch)** — long data jobs, which Argo Workflows can start

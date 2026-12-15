@@ -54,9 +54,9 @@ const Footer = () => {
           the copyright row, not a full section's worth of space. */}
       <div className="pt-16 sm:pt-20 lg:pt-24 pb-8 sm:pb-10">
         <div className="max-width-content container-padding">
-          <div className="grid grid-cols-2 md:grid-cols-5 gap-x-6 gap-y-10 md:gap-12 mb-10 md:mb-16">
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-x-6 gap-y-10 md:gap-12 mb-10 md:mb-16">
             {/* Company info section */}
-            <div className="col-span-2">
+            <div className="col-span-2 sm:col-span-3 md:col-span-2">
               <div className="mb-5 md:mb-8">
                 <Logo size="lg" showTagline={false} linkTo="/" />
               </div>
@@ -66,7 +66,7 @@ const Footer = () => {
                 brought up with a single <code className="font-mono text-foreground text-base">adhar up</code>.
               </p>
               
-              <div className="flex space-x-4">
+              <div className="-ml-3 flex flex-wrap gap-x-1 gap-y-1">
                 <a
                   href="https://github.com/adhar-io/adhar"
                   target="_blank"

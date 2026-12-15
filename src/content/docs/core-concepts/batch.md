@@ -402,7 +402,7 @@ Batch work never pushes a service aside.
 
 ### Volcano and partitioned jobs
 
-The `volcano` and `adhar-batch-volcano` packages are on together in the production profile. To use them locally, run `adhar stack enable volcano adhar-batch-volcano` and then `adhar upgrade`. Every BatchJob on `scheduler: auto` then moves onto Volcano at its next update, with no change to the job. Turning them off moves it back.
+The `volcano` and `adhar-batch-volcano` packages are on together in the production profile. To use them locally, run `adhar stack enable volcano adhar-batch-volcano` and then `adhar upgrade`. Every BatchJob on `scheduler: auto` then moves onto Volcano at its next update, with no change to the job. Turning `adhar-batch-volcano` off moves it back to plain Kubernetes, and leaves the Volcano scheduler itself running.
 
 **The Volcano Dashboard**, at `https://volcano.<host>`, shows every queue, Volcano job, PodGroup and pod. It is read-only, and only `platform-admin` can sign in, because it lists pods in every namespace. Teams see their own queues in the Console instead.
 
@@ -728,7 +728,7 @@ You can turn on Volcano, Argo Workflows and others locally from the Console's ma
 | Package | Profiles | What it provides |
 |---|---|---|
 | `core/adhar-batch` | On everywhere | The priority classes, roles, policies, the `weekdays` calendar and the dashboard. Without it, a BatchJob reports `PrerequisitesReady=False` and its schedule is paused |
-| `core/volcano` and `core/adhar-batch-volcano` | On in production | The Volcano scheduler and its queue policies. Turn both on or off together |
+| `core/volcano` and `core/adhar-batch-volcano` | On in production | The Volcano scheduler, and its queue policies with the setting that tells BatchJobs to use it. Turn both on together. To go back to plain Kubernetes, turn `adhar-batch-volcano` off |
 | `application/argo-workflows` | On in production | The workflow engine, with the `adhar-batch-steps` template that starts BatchJob runs |
 | `data/kafka-operator` | On in production | The event bus behind `adhar.batch` events and `adhar batch history` |
 | `data/rustfs` | On everywhere | The object store holding the `adhar-batch-archive` bucket and every job's `bucket` |

@@ -7,7 +7,7 @@ path: "/adhar-kit/build"
 
 # Building & Contributing
 
-Build Adhar Kit from source when you want to try a fix that is not released yet, run the tests against a change, or add a module. The kit is a Maven *reactor*: one build over many modules, 29 artifacts in all, on Java 25. This page gives the real commands and the rules the build checks.
+Build Adhar Kit from source when you want to try a fix that is not released yet, run the tests against a change, or add a module. The kit is a Maven *reactor*: one build over many modules, 30 artifacts in all, on Java 25. This page gives the real commands and the rules the build checks.
 
 ## At a glance
 
@@ -35,7 +35,8 @@ Get the code and install the artifacts into your local Maven repository:
 git clone https://github.com/adhar-io/adhar-kit.git
 cd adhar-kit
 
-./mvnw clean install                           # build, test, coverage check, install to ~/.m2
+./mvnw clean install                           # build, test, coverage check, install to ~/.m2 (about 5 minutes on a 12-core laptop)
+./mvnw install -Pfast                          # unit tests only: no container tests, no *IT, no coverage check (about 1.5 minutes)
 ./mvnw install -DskipTests -Djacoco.skip=true  # fastest way to installed artifacts
 ```
 
@@ -70,10 +71,10 @@ adhar-kit/                     reactor root: <modules> list, release and coverag
 ├── adhar-kit-messaging/ … adhar-kit-docs/
 │                              integration: messaging, grpc, graphql, notification, docs
 ├── adhar-kit-security/ … adhar-kit-perf-profiler/
-│                              security, event-sourcing, analytics, batch, ai,
-│                              dapr, kubernetes, perf-profiler
+│                              security, event-sourcing, analytics, batch, temporal,
+│                              ai, dapr, kubernetes, perf-profiler
 ├── adhar-kit-starter/         AdharFacade and the framework adapters
-├── adhar-kit-test-commons/    TestContainers helpers, batch test support
+├── adhar-kit-test-commons/    TestContainers helpers, batch and Temporal test support
 ├── adhar-kit-rewrite/         OpenRewrite recipes
 └── adhar-kit-maven-plugin/    the adhar: Maven goals
 ```
@@ -92,10 +93,13 @@ adhar-kit/                     reactor root: <modules> list, release and coverag
 ./mvnw test -pl adhar-kit-cache                     # one module
 ./mvnw test -pl adhar-kit-cache -Dtest=CacheFacadeTest   # one class
 ./mvnw verify                                       # tests + coverage check
+./mvnw install -Pfast                               # the quick loop while you work
 ```
 
 - Surefire runs with `-Xmx1024m` and `junit.jupiter.execution.timeout.default = 5 m`. A test that hangs fails its module instead of blocking the build.
-- Test methods do not run at the same time, because facades, log capture and meter registries are shared by the whole process. Speed comes from building modules in parallel.
+- Test methods do not run at the same time, because facades, log capture and meter registries are shared by the whole process. Speed comes from building modules in parallel, and from running test classes in separate JVMs: `surefire.forkCount` is 1 per module and 4 in `adhar-kit-batch`. Override it with `-Dsurefire.forkCount=N`.
+- **`-Pfast`** is for the loop while you work. It skips the container tests, the `*IT` classes and the coverage check. Name a TestContainers test class `*TestContainerTest` so that `-Pfast` leaves it out. The full build is still what CI runs.
+- Run one Maven build at a time in a checkout. A second build's `clean` deletes the first one's `target/` directory.
 - Integration tests use TestContainers and need a running Docker daemon.
 
 ### Coverage
@@ -122,7 +126,7 @@ open adhar-kit-cache/target/site/jacoco/index.html
 
 ### Adding a module
 
-Steps 7 to 11 make the module reachable. Skip one and the module builds, but nothing can use it.
+Steps 7 to 11 make the module reachable. Skip one and the module builds, but nothing can use it. A module that stays out of the starter, as `adhar-kit-temporal` does, skips steps 9 to 11.
 
 1. Create `adhar-kit-<name>/`.
 2. Add a `pom.xml` whose parent is `adhar-kit-parent`.

@@ -16,11 +16,11 @@ Run Adhar on DigitalOcean, on your own domain, with a trusted certificate. This 
 | **Provider key** | `digitalocean` |
 | **Status** | `status:complete` |
 | **Default model** | Droplets + kubeadm (`clusterMode: compute`) |
-| **Other modes** | `managed` = DOKS · `provided` = an existing cluster |
+| **Other modes** | `managed` = DOKS, with the high-availability control plane · `provided` = an existing cluster |
 | **Credentials** | `DIGITALOCEAN_ACCESS_TOKEN` (`DIGITALOCEAN_TOKEN` also accepted) |
 | **DNS / trusted TLS** | DigitalOcean DNS + Let's Encrypt DNS-01 wildcard |
 | **Default StorageClass** | `adhar-local` (node-local); `adhar-block` = DigitalOcean volumes, 7 per droplet |
-| **What you pay for** | 1 control plane + 2–10 workers, 1 load balancer, block volumes only where asked for |
+| **What you pay for** | The control plane, 2–4 workers with the shipped config, 1 load balancer, block volumes only where asked for |
 | **Best for** | Your first cloud deployment |
 
 ## How it works
@@ -106,15 +106,16 @@ You can skip DNS. The platform then runs on its self-signed certificate. `adhar 
 
 ## Write config.yaml
 
-Start from the shipped example `examples/digitalocean-config.yaml` and change three values: `defaultHost`, `email` and `region`. Here it is, shortened, with a comment on each important line. `test` is the same as `dev` except for its name.
+Start from the shipped example `examples/digitalocean-config.yaml` and change three values: `defaultHost`, `email` and `region`. Here it is, shortened, with a comment on each important line. `test` and `prod` are spelled out in full in the example file.
 
 ```yaml
 globalSettings:
-  adharContext: adhar-mgmt              # recorded and checked; the kube-context comes from the cluster name
+  adharContext: adhar-mgmt              # kube-context prefix and Cilium cluster name
   defaultHost: platform.example.com     # YOUR DigitalOcean DNS zone; every URL ends in this
   defaultHttpPort: 80
   defaultHttpsPort: 443                 # behind a cloud load balancer, so URLs need no port
-  enableHAMode: true                    # extra copies of ArgoCD, redis and CNPG, plus PDBs
+  enableHAMode: true                    # extra copies of ArgoCD, redis and CNPG, plus PDBs;
+                                        # in compute mode also three control planes (see below)
   email: admin@example.com              # your Let's Encrypt account email
   dnsProvider: digitalocean             # DNS records + DNS-01 certificates; `none` = self-signed
 
@@ -127,14 +128,13 @@ providers:
     clusterMode: compute                # droplets + kubeadm; `managed` = DOKS
     config:
       vpc_cidr: 10.3.0.0/16             # private address range of the cluster's new VPC
-      droplet_size: s-8vcpu-16gb        # default size for droplets this provider creates
-      image: ubuntu-24-04-x64           # the operating system image
-      tags: [adhar, adhar-mgmt]         # added to every droplet, plus the per-cluster tag
+      controlPlaneMachineType: m-4vcpu-32gb   # 4 vCPU / 32 GiB (the default)
+      workerMachineType: g-8vcpu-32gb         # 8 vCPU / 32 GiB (the default)
+      image: ubuntu-24-04-x64           # the operating system image (compute mode)
+      tags: [adhar, adhar-mgmt]         # on DOKS node pools (managed mode)
 
-environmentTemplates:                   # REQUIRED by validation; has no effect on this path
-  nonprod-defaults:
-    clusterConfig:
-      - { key: autoScale, value: "true" }
+environmentTemplates:                   # REQUIRED by validation; has no effect at install
+  defaults:
     coreServices:
       cilium:
         chart: { repoURL: https://helm.cilium.io/, name: cilium, version: 1.15.7 }
@@ -144,23 +144,14 @@ environments:                           # dev, test, prod: namespaces on ONE clu
     isolation: namespace                # the default; `cluster` = a cluster of its own
     type: non-production
     provider: digitalocean              # must match the provider block above
-    template: nonprod-defaults
+    template: defaults
     clusterConfig:
-      - { key: name,      value: adhar-dev }
-      - { key: nodeSize,  value: s-8vcpu-16gb }   # worker droplet size
-      - { key: nodeCount, value: "2" }            # workers at creation
-    autoscaling: { enabled: true, minWorkers: 2, maxWorkers: 10 }   # maxWorkers = your spend ceiling
+      - { key: name,      value: adhar-dev }   # the Cilium cluster-mesh name, not the cluster name
+      - { key: nodeCount, value: "2" }         # workers at creation
+    autoscaling: { enabled: true, minWorkers: 2, maxWorkers: 4 }   # maxWorkers = your spend ceiling
   # test: same as dev, with name adhar-test
-  prod:
-    isolation: namespace
-    type: production                    # sizes the shared cluster when no --env is given
-    provider: digitalocean
-    template: nonprod-defaults
-    clusterConfig:
-      - { key: name,      value: adhar-prod }
-      - { key: nodeSize,  value: s-8vcpu-16gb }
-      - { key: nodeCount, value: "4" }
-    autoscaling: { enabled: true, minWorkers: 3, maxWorkers: 10 }
+  # prod: same, with name adhar-prod, type: production (it sizes the shared cluster
+  #       when no --env is given) and nodeCount: "3"
 ```
 
 ### What the main fields mean
@@ -168,21 +159,33 @@ environments:                           # dev, test, prod: namespaces on ONE clu
 | Field | Meaning |
 |---|---|
 | `defaultHost` | The zone. Every hostname is `<app>.<defaultHost>`; the certificate covers `*.<defaultHost>`. |
-| `enableHAMode` | Runs more copies of key parts: Argo CD controller ×2, redis-ha ×3, CNPG at 2 instances, PDBs. It does **not** add Kubernetes control planes; there is always exactly one. |
+| `enableHAMode` | Runs more copies of key parts: Argo CD controller ×2, redis-ha ×3, CNPG at 2 instances, PDBs. In compute mode it also asks for three control planes; see [Highly available control plane](#highly-available-control-plane). |
 | `primary` | Only this cloud's Crossplane packages install. All clouds together are about 3000 CRDs, enough to make one control plane time out. |
 | `clusterMode` | `compute`, `managed` or `provided`. The old `useManagedK8s` and `cluster_mode: doks` spellings are **rejected**, not converted. |
 | `vpc_cidr` | The private address range of the VPC Adhar creates for the cluster (`adhar-<cluster>-vpc`). If it overlaps another network in your account, Adhar tries `10.20.0.0/16` to `10.27.0.0/16` instead. |
 | `vpc_uuid` | Put the cluster in an existing VPC instead of creating one. This is how you place two clusters you will mesh in the same VPC. `adhar down` only deletes a VPC named `adhar-<cluster>-vpc`, so it leaves yours alone. |
-| `reuse_existing_vpc` | The shipped example sets it, but Adhar reads it and does nothing with it. To share a VPC, set `vpc_uuid`. |
-| `droplet_size`, `nodeSize` | `nodeSize` (in the environment) sizes the workers. `droplet_size` is the older single size: it sizes any droplet nothing more specific sizes. To size each role on its own, set `controlPlaneMachineType` and `workerMachineType`. |
+| `reuse_existing_vpc` | Adhar reads it and does nothing with it. To share a VPC, set `vpc_uuid`. |
+| `controlPlaneMachineType`, `workerMachineType` | The droplet size of each role, set once under the provider's `config:`. The defaults are `m-4vcpu-32gb` and `g-8vcpu-32gb`. An environment's `nodeSize` overrides the worker size. `droplet_size` is the older single size: it sizes any droplet nothing more specific sizes. |
 | `isolation` | `namespace` (default) puts the environment in a namespace on one shared cluster; `cluster` gives it its own cluster and platform. |
-| `nodeCount` | Workers at **creation**. With autoscaling on, only the starting point. With `--env dev` the cluster starts at 2 workers; without `--env` it is sized from `prod` and starts at 4. |
+| `nodeCount` | Workers at **creation**. With autoscaling on, only the starting point. With `--env dev` the cluster starts at 2 workers; without `--env` it is sized from `prod` and starts at 3. |
 | `kubeVersion` (in `clusterConfig`) | Pins Kubernetes for this environment. `--kube-version` wins over it; the built-in default is v1.37.0. |
-| `autoscaling.maxWorkers` | The spend ceiling. The full production set needs up to 10 workers; lower it to keep a smaller platform cheap. |
+| `autoscaling.maxWorkers` | The spend ceiling. Three or four `g-8vcpu-32gb` workers carry the production set; lower it to keep a smaller platform cheap. |
 
 `clusterConfig: []` and an empty `coreServices` are rejected. The chart details in the template are recorded and printed by `--dry-run`; otherwise they do nothing, because the foundation ships inside the binary.
 
+### Highly available control plane
+
+`status:in-progress`
+
+The shipped example sets `enableHAMode: true`. In compute mode that also asks for **three** control-plane droplets with stacked etcd, behind a DigitalOcean load balancer named `adhar-<cluster>-api` that forwards port 6443. This path is built but has not yet run end to end.
+
+- The extra droplets and the load balancer are billed, and count against your droplet limit.
+- To keep **one** control plane, add `- { key: controlPlaneReplicas, value: "1" }` to the environment's `clusterConfig`.
+- A cluster built with one control plane cannot become highly available in place. Before you re-run `adhar up` on such a cluster with `enableHAMode: true`, set `controlPlaneReplicas` to `"1"`.
+
 ### Use managed DOKS instead
+
+`status:complete`
 
 DOKS is DigitalOcean's managed Kubernetes. Change one line:
 
@@ -193,7 +196,19 @@ providers:
     clusterMode: managed     # DOKS; the token also needs the Kubernetes scope
 ```
 
-DigitalOcean then runs the control plane. You give up SSH to the nodes, and the Adhar autoscaler, which can only add workers it creates and joins itself.
+DigitalOcean then runs the control plane, and every Adhar command works the same way.
+
+| | Droplets + kubeadm (default) | DOKS (`clusterMode: managed`) |
+|---|---|---|
+| Control plane | A droplet you pay for | Run by DigitalOcean, with its high-availability option |
+| Kubernetes version | v1.37.0, or your pin | Resolved to a DOKS version that DigitalOcean currently offers |
+| Node scaling | The Adhar autoscaler, or `adhar cluster scale` | `adhar cluster scale` resizes the node pool; the Adhar autoscaler does not act |
+| Kubernetes upgrades | `adhar cluster upgrade` (kubeadm) | `adhar cluster upgrade`, through the DOKS API |
+| SSH to nodes | Yes | No |
+
+**DOKS is created with the high-availability control plane.** DigitalOcean's free, single control plane is too small for this platform: its controllers kept losing their leader leases, and every platform controller restarted with them. The high-availability option costs a flat monthly fee and cannot be turned off on a running cluster. To decline it and accept that risk, set `controlPlaneHA: false` under the provider's `config:`.
+
+Node-local `adhar-local` is the default StorageClass here too, because a droplet holds at most 7 block volumes.
 
 ## Deploy
 
@@ -211,9 +226,7 @@ $ adhar up -f config.yaml --env dev --dry-run
 └─────────────────────────────────────────────┘
 
 Cluster Configuration:
-  autoScale: true
   name: adhar-dev
-  nodeSize: s-8vcpu-16gb
   nodeCount: 2
 
 Core Services:
@@ -328,8 +341,8 @@ Size for **memory and pod count**, not CPU:
 
 | Package set | Workers |
 |---|---|
-| Smaller set (about 30 packages) | 3–4 × `s-8vcpu-16gb` |
-| Full production | up to 10 × `s-8vcpu-16gb` |
+| Starting size | 2 × `g-8vcpu-32gb` |
+| Full production | 3–4 × `g-8vcpu-32gb` |
 
 Too few workers shows up like this, in this order:
 
@@ -339,7 +352,7 @@ Too few workers shows up like this, in this order:
 
 The fix every time is more workers, not bigger ones. Raise `autoscaling.maxWorkers` **before** you turn on the full set.
 
-The **control plane** is the exception: it needs at least 4 vCPU and 32 GiB, because the API server's memory grows with every resource the platform stores. The shipped `s-8vcpu-16gb` has 16 GiB, so `adhar config validate config.yaml` prints a warning. To clear it, set `controlPlaneMachineType: g-8vcpu-32gb` (or the cheaper `m-4vcpu-32gb`).
+The **control plane** is the exception: it needs at least 4 vCPU and 32 GiB, because the API server's memory grows with every resource the platform stores. The shipped `m-4vcpu-32gb` meets that. With a 16 GiB size, `adhar config validate config.yaml` prints a warning.
 
 **Autoscaler.** See its decisions in `.status.autoscaling` on the `AdharPlatform`: `workers`, `lastScaleUp`, `lastScaleDown`, `underutilizedSince`, `lastReason`. Pause it before a manual capacity test. Otherwise it sees an empty new node on a quiet cluster as spare and drains it after the scale-down delay (10 minutes by default):
 
@@ -362,25 +375,26 @@ To replace the cluster with a fresh one, run `adhar up -f config.yaml --env dev 
 ### Tear down
 
 ```bash
-adhar down -f config.yaml --env dev --purge-orphaned-volumes
+adhar down -f config.yaml --env dev
+adhar down -f config.yaml --env dev --keep-volumes             # keep the cluster's block volumes
+adhar down -f config.yaml --env dev --purge-orphaned-volumes   # also sweep untagged leftovers
 # or one cluster by name:
-adhar cluster delete adhar --force --file config.yaml --purge-orphaned-volumes
+adhar cluster delete adhar --force --file config.yaml
 ```
 
-`adhar down` shows what it will delete and asks you to type `yes` (skip with `--force`). It then removes, in order:
+`adhar down` shows what it will delete and asks you to type `yes` (skip with `--yes` or `--force`). It then removes:
 
 1. every droplet (and waits for them to go)
-2. the CCM load balancers in the cluster's VPC
-3. block volumes tagged `adhar-cluster-<cluster>`
-4. the firewall
-5. the VPC
-6. the per-cluster tag
-7. the SSH key
-8. local state
+2. the load balancers in the cluster's VPC
+3. the firewall, the VPC and the SSH key
+4. the block volumes behind the cluster's `adhar-block` claims
+5. local state
+
+The CSI driver tags every volume it creates with the cluster's **install id** (`adhar-cluster-id:<id>`). That is how teardown finds this cluster's volumes once the droplets are gone. `--keep-volumes` keeps them and prints how to delete them later. `adhar cluster delete` and `adhar up --recreate` delete the volumes with the cluster without asking. See [Block volumes on teardown](/docs/providers/overview#block-volumes-on-teardown).
 
 > **Warning:** `--env dev` removes the whole cluster. With `isolation: namespace`, `dev`, `test` and `prod` share the one cluster `adhar`, so tearing down any of them deletes all three. If you passed `--name` to `adhar up`, pass the same `--name` to `adhar down`.
 
-`--purge-orphaned-volumes` also removes unattached `pvc-*` volumes in the region that carry no other cluster's tag. Use it only when no other Kubernetes cluster lives in that account and region.
+`--purge-orphaned-volumes` also removes unattached `pvc-*` volumes in the region that carry no cluster's tag. Use it only when no other Kubernetes cluster lives in that account and region.
 
 **DNS records stay**: external-dns only adds and updates, never deletes.
 
@@ -399,7 +413,7 @@ If all five are empty, or list only things that are not Adhar's, nothing is bill
 
 ### Cost
 
-While the cluster runs you pay for the control-plane droplet, each worker droplet, one load balancer, and any block volumes beyond the node-local default. Each droplet's disk comes with its size; it holds the image cache and every node-local volume. DNS records and the VPC are free.
+While the cluster runs you pay for the control-plane droplet (three, plus a load balancer, with a highly available control plane), each worker droplet, one load balancer for the Gateway, and any block volumes beyond the node-local default. Each droplet's disk comes with its size; it holds the image cache and every node-local volume. DNS records and the VPC are free.
 
 What changes the bill most, in order:
 

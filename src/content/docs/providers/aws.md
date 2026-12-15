@@ -9,16 +9,14 @@ path: "/docs/providers/aws"
 
 Run Adhar on AWS, on EC2 virtual machines. Use it when your team already works in AWS. You clear the account and IAM checks, raise one quota, delegate a Route 53 zone, write one `config.yaml` and run `adhar up`. This page then shows how to check, scale, upgrade and tear the cluster down.
 
-> **Note:** This provider is `status:in-progress`. It is built, passes config validation and `--dry-run`, and shares its kubeadm steps with the other clouds, but has not yet run end to end. Treat a first run as a bring-up exercise.
-
 ## At a glance
 
 | | |
 |---|---|
 | **Provider key** | `aws` |
-| **Status** | `status:in-progress` |
+| **Status** | `status:complete` |
 | **Default model** | EC2 + kubeadm (`clusterMode: compute`; Ubuntu 24.04, containerd, Cilium from the bootstrap) |
-| **Other modes** | `managed` = EKS · `provided` = an existing cluster |
+| **Other modes** | `managed` = EKS (needs the `aws` CLI) · `provided` = an existing cluster |
 | **Kubernetes** | `v1.37.0` unless pinned with `--kube-version` or `clusterConfig.kubeVersion` |
 | **Credentials** | `useEnvironment: true` (`AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`), or the default AWS credential chain (`AWS_PROFILE`, `~/.aws`, SSO, instance role) |
 | **DNS / trusted TLS** | Route 53 DNS-01 wildcard; needs **static** keys |
@@ -142,7 +140,7 @@ Attach this IAM policy to identity 1. It lists the API calls the provider makes.
 }
 ```
 
-The NAT and address entries are there only so teardown can remove things an in-cluster controller created. Managed mode (`clusterMode: managed`) also needs `eks:*` on the cluster and node groups, plus `iam:CreateRole`, `TagRole`, `GetRole`, `DeleteRole`, `AttachRolePolicy`, `DetachRolePolicy`, `ListAttachedRolePolicies` and `PassRole`.
+The NAT and address entries are there only so teardown can remove things an in-cluster controller created. Managed mode (`clusterMode: managed`) also needs `eks:*` on the cluster and node groups, plus `iam:CreateRole`, `TagRole`, `GetRole`, `DeleteRole`, `AttachRolePolicy`, `DetachRolePolicy`, `ListAttachedRolePolicies` and `PassRole`. An account that has never run EKS also needs `iam:CreateServiceLinkedRole` for `eks.amazonaws.com` and `eks-nodegroup.amazonaws.com`. The preflight asks IAM about these before anything is built.
 
 > **Note:** Too few permissions can look like a missing image. The first call that is usually denied is `ec2:DescribeImages`, which shows up as "no AMI found", not as a permissions error.
 
@@ -213,15 +211,13 @@ Without `useEnvironment`, Adhar falls back to the default AWS credential chain: 
 Start from the shipped example `examples/aws-config.yaml` and change `defaultHost`, `email` and `region`. Here it is, shortened, with a comment on each important line:
 
 ```yaml
-apiVersion: v1alpha1
-kind: Config
-
 globalSettings:
   adharContext: adhar-mgmt
   defaultHost: platform.example.com    # your delegated Route 53 zone; every URL ends in this
   defaultHttpPort: 80
   defaultHttpsPort: 443                # a real load balancer is in front, so URLs need no port
-  enableHAMode: false                  # extra ArgoCD, redis and CNPG copies; not control-plane HA
+  enableHAMode: false                  # true: extra ArgoCD, redis and CNPG copies, and in compute
+                                       # mode three control planes (see below)
   email: admin@example.com             # Let's Encrypt expiry notices
   dnsProvider: aws                     # Route 53 for DNS records + DNS-01; `none` = self-signed
 
@@ -232,17 +228,21 @@ providers:
     primary: true                      # only AWS's Crossplane packages install
     useEnvironment: true               # read AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY (+ AWS_SESSION_TOKEN)
     clusterMode: compute               # EC2 + kubeadm; `managed` = EKS; `provided` = existing cluster
-    vpcConfig:                         # recorded only: these are the fixed ranges the provider uses
+    vpcConfig:                         # one VPC; must not overlap the pod range 10.244.0.0/16
       cidr: 10.0.0.0/16
       subnetCidrs:
-        - 10.0.1.0/24                  # public subnet: the nodes
-        - 10.0.2.0/24                  # private subnet: tagged, not used by nodes
+        - 10.0.1.0/24                  # public subnet: every node
+        - 10.0.2.0/24                  # private subnet: tagged for internal load balancers
+    config:                            # machines, once for the whole cluster
+      controlPlaneMachineType: r6i.xlarge   # 4 vCPU / 32 GiB (the default)
+      workerMachineType: r6i.2xlarge        # 8 vCPU / 64 GiB (the default)
+      diskSizeGb: 128                  # each node's disk: image cache + node-local volumes
+      diskType: gp3
+      # ami: ami-0123456789abcdef0     # pin an exact image; default: the newest Ubuntu 24.04
 
 environmentTemplates:
-  dev-defaults:
-    clusterConfig:
-      - { key: autoScale, value: "true" }
-    coreServices:                      # may not be empty; recorded, otherwise has no effect
+  defaults:
+    coreServices:                      # may not be empty; has no effect at install
       cilium:
         chart: { repoURL: https://helm.cilium.io/, name: cilium, version: 1.15.7 }
 
@@ -251,22 +251,13 @@ environments:                          # dev, test and prod: namespaces on ONE c
     isolation: namespace               # the default; `cluster` = a cluster of its own
     type: non-production
     provider: aws                      # must match the provider block above
-    region: ap-southeast-1
-    template: dev-defaults
+    template: defaults
     clusterConfig:
-      - { key: name,                    value: adhar-dev }
-      - { key: machineType,             value: r6i.xlarge }   # workers: 4 vCPU / 32 GiB
-      - { key: controlPlaneMachineType, value: m6i.xlarge }   # control plane: 4 vCPU / 16 GiB
-      - { key: nodeCount,               value: "2" }          # workers at creation
-      - { key: diskSizeGb,              value: "256" }        # disk size of every node
-      - { key: diskType,                value: gp3 }          # EBS disk type
-      # - { key: ami,               value: <ami-id> }            # pin an exact image; skips image lookup
-      # - { key: imageNameFilter,   value: "my/hardened-*" }     # a private or hardened base image
-      # - { key: imageOwner,        value: "<account-id>" }      # whose images to search
-      # - { key: imageArchitecture, value: arm64 }               # pair with a Graviton machineType
-    autoscaling: { enabled: true, minWorkers: 2, maxWorkers: 10 }   # maxWorkers = spend and quota ceiling
+      - { key: name,      value: adhar-dev }   # the Cilium cluster-mesh name, not the cluster name
+      - { key: nodeCount, value: "2" }         # workers at creation
+    autoscaling: { enabled: true, minWorkers: 2, maxWorkers: 4 }   # maxWorkers = spend and quota ceiling
   # test: same as dev except name: adhar-test
-  # prod: same as dev except name: adhar-prod and type: production
+  # prod: same except name: adhar-prod, type: production and nodeCount: "3"
 ```
 
 The example file spells out `test` and `prod` in full.
@@ -276,23 +267,40 @@ The example file spells out `test` and `prod` in full.
 | Field | Meaning |
 |---|---|
 | `clusterMode` | `compute`, `managed` or `provided`. `clusterMode: eks` and the removed `useManagedK8s` are **rejected** with a message naming `managed`. |
-| `machineType`, `nodeCount`, `kubeVersion` | Matched ignoring case and separators, so `machineType` and `machine_type` are the same key. `controlPlaneMachineType` and `name` must be spelled exactly as shown. |
-| `diskSizeGb`, `diskType`, `ami`, `imageNameFilter`, `imageOwner`, `imageArchitecture` | Node settings. They are read from the environment's `clusterConfig` only; at provider level they are dropped. The disk defaults to 256 GiB gp3. |
+| `controlPlaneMachineType`, `workerMachineType` | The size of each role, set once under the provider's `config:`. An environment's `clusterConfig` can override them (`controlPlaneMachineType`, and `machineType` or `nodeSize` for workers). |
+| `diskSizeGb`, `diskType`, `ami`, `imageNameFilter`, `imageOwner`, `imageArchitecture` | Node settings, under the provider's `config:`. The same key in an environment's `clusterConfig` wins. With no value anywhere, the disk is 256 GiB gp3. |
 | `ami` | Pin it for repeatable builds. The default is the newest Ubuntu 24.04 LTS AMI that Canonical publishes for x86_64 in the region, so two runs can start different images. |
-| `vpcConfig` | Recorded but not read. The VPC is always `10.0.0.0/16` with subnets `10.0.1.0/24` and `10.0.2.0/24`, so two AWS clusters cannot be meshed on different ranges. |
+| `vpcConfig` | The VPC range and its two subnets. The defaults are `10.0.0.0/16` with `10.0.1.0/24` and `10.0.2.0/24`. Give two clusters different ranges if you plan to mesh them. `availabilityZones` picks the zones; the default is the region's first two. |
+| `nodeCount`, `kubeVersion` | Matched ignoring case and separators, so `nodeCount` and `node_count` are the same key. |
 | `useInstanceProfile`, `roleArn` / `externalId`, `profile`, `credentialsFile` | Not read from `config.yaml` (assume-role is not built). For a named profile, `export AWS_PROFILE=<name>`. |
 
 ### Node sizing
 
 | Node | Size | Why |
 |---|---|---|
-| Control plane | 4 vCPU / 16 GiB (`m6i.xlarge`); `r6i.xlarge` (32 GiB) is safer | The platform has many CRDs, which makes a smaller API server unstable. Its memory also grows with every resource stored, so `adhar config validate` warns below 32 GiB. Burstable types (`t3.*`) slow etcd down in ways that look like a network fault. |
-| Workers | 4 vCPU / 32 GiB (`r6i.xlarge`), at least two | With node-local storage as the default, memory per worker is the limit, and vCPU is what the quota counts. Two is the minimum; the autoscaler adds more during the first sync. |
-| Disk | 256 GiB gp3 | The image cache and every node-local volume share this disk. Too small, and the kubelet adds a `disk-pressure:NoSchedule` taint that looks like a CPU shortage. |
+| Control plane | 4 vCPU / 32 GiB (`r6i.xlarge`) | The platform has many CRDs, which makes a smaller API server unstable. Its memory also grows with every resource stored, so `adhar config validate` warns below 32 GiB. Burstable types (`t3.*`) slow etcd down in ways that look like a network fault. |
+| Workers | 8 vCPU / 64 GiB (`r6i.2xlarge`), at least two | With node-local storage as the default, memory per worker is the limit, and vCPU is what the quota counts. Two is the minimum; the autoscaler adds more during the first sync. |
+| Disk | 128 GiB gp3 in the example | The image cache (about 40 GB) and the small node-local volumes share this disk. The stores that keep growing (RustFS, Harbor's registry, Loki) use `adhar-block` volumes of their own. Too small a disk, and the kubelet adds a `disk-pressure:NoSchedule` taint that looks like a CPU shortage. |
+
+**Quota for the example:** one 4-vCPU control plane, up to four 8-vCPU workers and the 8-vCPU models node come to **44 vCPU**.
+
+### Highly available control plane
+
+`status:in-progress`
+
+A compute-mode cluster has one control plane by default. With `enableHAMode: true` it asks for **three**, with stacked etcd, behind a Network Load Balancer named `<cluster>-api` that Adhar creates. This path is built but has not yet run end to end.
+
+- Three `r6i.xlarge` control planes use 12 vCPU of quota before the first worker.
+- To keep one control plane with `enableHAMode: true`, add `- { key: controlPlaneReplicas, value: "1" }` to the environment's `clusterConfig`.
+- The load balancer and the control planes sit in one subnet, so in one availability zone. The control plane survives losing a machine, not the zone.
+- A cluster built with one control plane cannot become highly available in place. Build a new cluster.
+- EKS ignores this setting: AWS runs that control plane.
 
 ### Use managed EKS instead
 
-EKS is AWS's managed Kubernetes. Change one line:
+`status:complete`
+
+EKS is AWS's managed Kubernetes. AWS runs the control plane, and every Adhar command works the same way. Change one line:
 
 ```yaml
 providers:
@@ -306,9 +314,15 @@ Managed mode creates the same VPC, subnets and security group, then:
 - two IAM roles, `adhar-<cluster>-eks-cluster` and `adhar-<cluster>-eks-node`
 - the EKS control plane
 - one managed node group per node group
-- the `aws-ebs-csi-driver` addon
+- the CoreDNS and `aws-ebs-csi-driver` add-ons
 
-The kubeconfig logs in through `aws eks get-token`, so the `aws` CLI must be on PATH wherever the kubeconfig is used. EKS adds a control-plane charge, and the Adhar autoscaler cannot add workers to a managed node group.
+Three things differ from compute mode:
+
+- **The `aws` CLI is required.** The kubeconfig logs in through `aws eks get-token`, so the `aws` CLI must be on PATH on the machine that runs `adhar up` and wherever the kubeconfig is used.
+- **The node subnet must be large.** Cilium is still the network plugin, and on EKS every pod takes an address from the node subnet. The preflight refuses a subnet smaller than a `/22`. The shipped `/24` in `vpcConfig.subnetCidrs` is too small: remove `subnetCidrs` to get the managed defaults (`10.0.0.0/20` and `10.0.16.0/20`), or set a `/22` or larger.
+- **Scaling is by hand.** Resize a node group with `adhar cluster scale`. The Adhar autoscaler cannot add workers to a managed node group.
+
+Node-local `adhar-local` is the default StorageClass here too. EKS adds a control-plane charge. `adhar down` deletes the node groups, the cluster and the two roles, then the network.
 
 ## Deploy
 
@@ -362,6 +376,7 @@ After the first nodes join, compute mode installs these over SSH on the control 
 - the `aws-ebs-csi-driver` chart, reading `kube-system/aws-secret`
 - the `adhar-block` gp3 StorageClass (the chart also adds a non-default `gp3` class)
 - the CSI startup-taint toleration
+- `local-path-provisioner`, with the default node-local `adhar-local` StorageClass
 
 The CLI ends with a panel of platform URLs and warns if TLS is still self-signed. **The packages keep installing after the CLI returns**, and the autoscaler adds workers while they do. `--apps-timeout` (default 45m on a cloud) only sets how long the CLI waits.
 
@@ -423,25 +438,27 @@ On a cloud the `AdharPlatform` resource is named after the environment you built
 
 ```bash
 adhar down -f config.yaml --env dev
-adhar down -f config.yaml --env dev --purge-orphaned-volumes
+adhar down -f config.yaml --env dev --keep-volumes             # keep the cluster's EBS volumes
+adhar down -f config.yaml --env dev --purge-orphaned-volumes   # also sweep untagged leftovers
 ```
 
-`adhar down` shows what it will delete and asks you to type `yes` (skip with `--force`). Use the same config file you used for `up`. With any other file it prints `Nothing was deleted.` and names the providers it searched.
+`adhar down` shows what it will delete and asks you to type `yes` (skip with `--yes` or `--force`). Use the same config file you used for `up`. With any other file it prints `Nothing was deleted.` and names the providers it searched.
 
 > **Warning:** `--env dev` removes the whole cluster. With `isolation: namespace`, `dev`, `test` and `prod` share the one cluster `adhar`, so tearing down any of them deletes all three. If you passed `--name` to `adhar up`, pass the same `--name` to `adhar down`.
 
 | Created by | Resource | Removed by teardown |
 |---|---|---|
 | Provider | Instances, ENIs, EIPs, NAT gateways, route tables, security groups, subnets, IGW, VPC, key pair | Yes, in dependency order |
+| Provider (highly available control plane) | The API load balancer `<cluster>-api` and its target group | Yes, before the network |
 | Cloud-controller-manager | One load balancer per `LoadBalancer` Service: classic ELB or NLB | Yes |
 | Load-balancer controller | Target groups, the `k8s-elb-*` security group | Yes |
-| Anything | Unattached volumes tagged for this cluster | Yes |
-| EBS CSI driver | Unattached volumes with **no** cluster tag | Only with `--purge-orphaned-volumes` |
+| EBS CSI driver | Volumes tagged with this cluster's install id (`adhar.io/cluster-id`) | Yes, after the instances are gone; `--keep-volumes` keeps them |
+| EBS CSI driver | Unattached volumes with **no** install id and no cluster tag | Only with `--purge-orphaned-volumes` |
 | Anything | A resource tagged for two clusters (`shared`) | Never |
 
-The EBS CSI driver is installed without a cluster tag, so its `adhar-block` volumes normally fall in the fifth row. Pass `--purge-orphaned-volumes` if you used `adhar-block`, or check for leftovers afterwards.
+`adhar up` gives each cluster an **install id**, and the EBS CSI driver tags every volume it creates with it. That is how teardown finds this cluster's `adhar-block` volumes and no other cluster's. See [Block volumes on teardown](/docs/providers/overview#block-volumes-on-teardown).
 
-Load balancers are removed before the security group, subnets and VPC. A load balancer holds on to the VPC; if one is left behind, the VPC delete fails with `DependencyViolation`.
+Load balancers are removed before the security group, subnets and VPC. A deleted load balancer does not release its network interfaces at once, so teardown waits up to five minutes for them, retries, and then reads the VPC back. It reports success only when the VPC is gone. If something remains, it keeps the local cluster state so that you can run `adhar down` again.
 
 **Check** that nothing is still costing money:
 
@@ -474,11 +491,13 @@ Node-local volumes cost nothing extra. Adhar creates no NAT gateway, so there ar
 | Preflight `✖ EC2 vCPU quota` | The quota is sized for the starting node count | Raise `L-1216C47A` to cover `maxWorkers` (44 for the example) |
 | `clusterMode "eks" names a cloud service` | An old config spelling | `clusterMode: managed` |
 | Every pod `Pending`; nodes keep `…/uninitialized` | The cloud-controller-manager has no working credential (identity 2), often expired temporary credentials | Use static keys (`useEnvironment: true`); check `kube-system/aws-secret` |
-| A setting on the provider block has no effect | Unknown provider-level keys are dropped (`ami`, `diskSizeGb`, `useInstanceProfile`, `roleArn`, …) | Put node settings in the environment's `clusterConfig`; use `AWS_PROFILE` for profiles |
+| A setting on the provider block has no effect | Unknown provider-level keys are dropped (`useInstanceProfile`, `roleArn`, `credentialsFile`, …) | Put node settings under the provider's `config:`; use `AWS_PROFILE` for profiles |
+| EKS: preflight `✖ EKS pod addresses` | The node subnet is smaller than a `/22` | Remove `vpcConfig.subnetCidrs`, or set a `/22` or larger |
+| EKS: `kubectl` cannot log in on another machine | The kubeconfig logs in through `aws eks get-token` | Install the `aws` CLI there and give it credentials |
 | Order fails with `SERVFAIL looking up CAA` | `example.com` is delegated to nameservers holding no zone | Delegate only the platform subdomain |
 | Trusted TLS never issues although the cluster builds | Adhar used an instance role or SSO session, so DNS-01 got temporary credentials | Use static keys; Route 53 DNS-01 needs them |
 | Pods `Pending` with `exceed max volume count` | More `adhar-block` claims than the instances can attach | Add workers, or move the workload to `adhar-local` |
-| Node tainted `disk-pressure` soon after boot | The disk is too small for the image cache plus node-local volumes | `diskSizeGb: "256"` in the environment's `clusterConfig` |
+| Node tainted `disk-pressure` soon after boot | The disk is too small for the image cache plus node-local volumes | Raise `diskSizeGb` under the provider's `config:` |
 | `down` says `Nothing was deleted.` | The config file does not define the provider that built the cluster | Use the file you ran `up` with |
 
 ## Next steps

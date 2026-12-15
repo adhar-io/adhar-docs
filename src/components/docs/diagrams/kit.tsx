@@ -699,7 +699,7 @@ const ModuleDependencies = () => (
   <Frame
     width={760}
     height={452}
-    label="Module dependencies. adhar-kit-starter requires twenty-three modules and declares adhar-kit-batch optional; it does not include test-commons or the maven plugin. Nineteen artifacts require adhar-kit-commons at compile scope. docs, kubernetes, security and tracing depend on commons only optionally, test-commons at provided scope, and core and grpc have no kit dependency at all. Every other edge between sibling modules is optional."
+    label="Module dependencies. adhar-kit-starter requires twenty-three modules and declares adhar-kit-batch optional; it does not include temporal, test-commons or the maven plugin. Nineteen artifacts require adhar-kit-commons at compile scope. docs, kubernetes, security and tracing depend on commons only optionally, test-commons depends on commons, batch and temporal at provided scope, and core, grpc and temporal have no kit dependency at all. Every other edge between sibling modules is optional."
   >
     <Box
       x={8}
@@ -707,7 +707,7 @@ const ModuleDependencies = () => (
       w={744}
       h={56}
       title="adhar-kit-starter"
-      lines={["requires 23 modules · adhar-kit-batch is optional · no test-commons, no maven-plugin"]}
+      lines={["requires 23 modules · adhar-kit-batch is optional · no temporal, test-commons or maven-plugin"]}
       tone="primary"
     />
     <line x1={380} y1={68} x2={380} y2={86} stroke={C.strong} strokeWidth={1.5} markerEnd="url(#dk-arrow)" />
@@ -738,7 +738,7 @@ const ModuleDependencies = () => (
       w={366}
       h={56}
       title="provided scope"
-      lines={["test-commons → commons, batch"]}
+      lines={["test-commons → commons, batch, temporal"]}
       tone="muted"
     />
     <line x1={380} y1={254} x2={380} y2={272} stroke={C.strong} strokeWidth={1.5} markerEnd="url(#dk-arrow)" />
@@ -756,7 +756,7 @@ const ModuleDependencies = () => (
       y={344}
       w={744}
       h={44}
-      title="No kit dependency: adhar-kit-core · adhar-kit-grpc"
+      title="No kit dependency: adhar-kit-core · adhar-kit-grpc · adhar-kit-temporal"
       tone="muted"
     />
     <Caption x={8} y={410} weight={600} color={C.text}>

@@ -45,7 +45,7 @@ cc-layer-stack
 | **L0 — Infrastructure** | Clusters, networks, load balancers, storage | Provider interface + Crossplane | Provider config, Compositions |
 | **L1 — Foundation** | Network plugin, Gateway, GitOps engine, Git server, control plane | `AdharPlatform` controller (manifests built into the binary) | `AdharPlatform` spec, HA flags |
 | **L2 — Platform Services** | 100+ packages in seven categories | Argo CD ApplicationSet, reading from Gitea | Package on/off switches, values, your own packages |
-| **L3 — Developer Experience** | Console, CLI, dashboards, golden-path templates | GitOps packages + CLI releases | Templates, Backstage plugins |
+| **L3 — Developer Experience** | Console, CLI, dashboards, golden-path templates | GitOps packages + CLI releases | Templates, console modules |
 
 ### Foundation components
 
@@ -131,7 +131,7 @@ Each pass, from top to bottom:
 2. **Stop early when done.** If the controller runs inside the CLI, and the platform and Crossplane's control plane are already in place, it only waits for Applications to be `Synced` and `Healthy`, then exits.
 3. **Install the foundation.** If Argo CD, the Gateway or Gitea is missing, install in this order: Gateway API CRDs → Cilium → Cilium Gateway → (CNPG in HA mode) → Argo CD → Gitea. Crossplane is deliberately **not** in this step.
 4. **Start Crossplane early.** Apply Crossplane's core manifest, without waiting on it, so its images download while the repositories fill.
-5. **Apply the platform stack.** Only when the controller has a stack to apply, that is, inside the CLI. Fill the GitOps repositories once (`repositoriesCreated` remembers this). Then apply Argo CD's repository credentials and the ApplicationSets on **every** pass, so a lost ApplicationSet comes back on the next run.
+5. **Apply the platform stack.** Only when the controller has a stack to apply, that is, inside the CLI. Fill the GitOps repositories once (`repositoriesCreated` remembers this). Then apply Argo CD's repository credentials and the ApplicationSets on **every** pass, so a lost ApplicationSet comes back on the next run. The profile's ApplicationSet is only created when it is missing: once it exists, Argo CD keeps it equal to the copy in the `adhar/packages` repository.
 6. **Install Crossplane.** Install core, wait for it, then apply the control plane in a strict order (see [Control Plane](/docs/core-concepts/control-plane#install-order)). This runs *after* the ApplicationSets, so a slow or broken Crossplane never stops packages from deploying.
 7. **Try again or exit.** Until `controlPlaneApplied` is true, try again every 15 seconds. After a failure, record the reason on the status and try again in 5 seconds. In watch mode, keep nudging Applications stuck on a comparison error. From the CLI, exit once everything is up.
 
@@ -160,9 +160,9 @@ The controller creates three repositories in the in-cluster Gitea, in the `adhar
 
 | Repository | What is in it | Read by |
 |---|---|---|
-| `adhar/packages` | One folder per package: ready-made manifests, `values.yaml`, marketplace contract. Filled from the stack | The ApplicationSets |
+| `adhar/packages` | One folder per package: ready-made manifests, `values.yaml`, marketplace contract. Also the profile's ApplicationSet, as `applicationset.yaml`. Filled from the stack | The ApplicationSets |
 | `adhar/environments` | Settings per environment (`local`, `dev`, `test`, `prod`). The `local` and `prod` files mirror the two ApplicationSets. Filled from the stack | Kargo, the Console and `adhar stack` (the ApplicationSets keep their own lists) |
-| `adhar/adhar-templates` | Golden-path service templates, copied from `github.com/adhar-io/adhar-templates` | CLI `--template` and the Console's create wizard |
+| `adhar/adhar-templates` | Golden-path service templates: a pull mirror of `github.com/adhar-io/adhar-templates` | CLI `--template` and the Console's create wizard |
 
 To change the platform, change the stack and run `adhar upgrade`. It re-applies the foundation, shows what changed in the stack, pushes the stack to Gitea and re-applies the ApplicationSet. If you edit an Argo CD-managed object directly on the cluster, Argo CD puts it back (self-heal).
 
@@ -175,7 +175,7 @@ The catalogue has **100+ packages**. Each is one entry in an Argo CD **Applicati
 | Kind, or none set | `adhar-appset-local.yaml` | A chosen core set. One node cannot run the full catalogue |
 | Any cloud or on-prem | `adhar-appset-production.yaml` | Most of the catalogue. Each entry that is off says why, inline |
 
-Every package is listed in both files. Apart from a few template details, only the `enabled` flag differs. `adhar stack list --enabled` prints what your profile turns on.
+Every package is listed in both files. Apart from a few template details, and a smaller local variant of a few packages (a different `manifestPath`), only the `enabled` flag differs. `adhar stack list --enabled` prints what your profile turns on.
 
 Two more ApplicationSets are always applied:
 
@@ -276,7 +276,7 @@ Crossplane turns it into an Argo CD `Application` in `adhar-system`. Because tha
 
 > **Note:** Argo CD also has a kind called `Application`. Use the full name on the command line: `kubectl get applications.platform.adhar.io -A`.
 
-Long-running work follows the same rule. Runbooks, approvals and game days run on Argo Workflows; work that must wait for days or survive restarts can run on Temporal, which is opt-in. See [Workflows](/docs/core-concepts/workflows).
+Long-running work follows the same rule. Runbooks, approvals and game days run on Argo Workflows; work that must wait for days or survive restarts can run on Temporal, which is on in production and opt-in locally. See [Workflows](/docs/core-concepts/workflows).
 
 ## Tenants: organisations, teams and projects
 
@@ -315,7 +315,7 @@ Moving from one shape to the next is a configuration change, not a redesign.
 
 | Topology | Shape | When you get it |
 |---|---|---|
-| **T1 — Local** | One Kind cluster. The controller runs in the CLI and exits when done. Chosen local core, self-signed TLS | Default on Kind |
+| **T1 — Local** | One Kind cluster. The controller runs in the CLI and exits when done. Chosen local core. TLS certificate signed by a local CA that `adhar up` makes your machine trust | Default on Kind |
 | **T2 — Single-cluster production** | One cloud cluster runs the platform and your apps. HA mode. The in-cluster controller keeps the foundation healthy | Default on cloud providers |
 | **T3 — Management + workload clusters** | One control plane manages a fleet of data planes | You turn it on |
 
@@ -332,6 +332,7 @@ A **controller** is a program that watches one kind of object and keeps the clus
 | **CustomPackage** | Delivers user and team workloads as Argo CD Applications through Gitea |
 | **DataPlane** | Creates, registers and governs workload clusters |
 | **Node autoscaler** | Watches Pods and Nodes and keeps the worker count between `minWorkers` and `maxWorkers` |
+| **Batch observer** | Watches Jobs, Pods and `BatchJob` requests. Publishes batch run events and handles `dependsOn` and the `finishBy` deadline. Runs only in the in-cluster manager, never in the CLI |
 
 Crossplane handles everything else (databases, buckets, projects, applications) using the XRDs, the API definitions on the control plane.
 

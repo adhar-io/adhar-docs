@@ -23,7 +23,7 @@ hb-fleet-topology
 - Optionally, a Cilium Cluster Mesh between two self-managed Adhar clusters.
 - A clean teardown that leaves nothing you pay for.
 
-> **Note:** `status:complete` on DigitalOcean (DOKS), which the examples use. EKS, GKE, AKS and Civo have the same Argo CD registration step and are `status:in-progress`.
+> **Note:** `status:complete` on DigitalOcean (DOKS), which the examples use, and on GKE and AKS. EKS and Civo have the same Argo CD registration step and are `status:in-progress`.
 
 ## Prerequisites
 
@@ -54,8 +54,8 @@ ngb-fleet-two-apis
 
 | API | What it is | What it gives you | Status |
 |---|---|---|---|
-| `Cluster` (`platform.adhar.io/v1alpha1`, namespaced) | A Crossplane resource that builds a cloud cluster | The cluster, a kubeconfig Secret, Argo CD registration (`cluster-<name>`), the thin profile | `status:complete` on DOKS |
-| `DataPlane` (`platform.adhar.io/v1alpha1`, cluster-scoped) | The fleet API, handled by the DataPlane controller | Argo CD registration (`dp-<name>-cluster`), telemetry wiring, Cluster Mesh, Karmada membership, `adhar fleet` commands | `mode: vcluster` and `mode: adopt` `status:complete`. `mode: composite` (the controller makes the `Cluster` for you) `status:in-progress` |
+| `Cluster` (`platform.adhar.io/v1alpha1`, namespaced) | A Crossplane resource that builds a cloud cluster | The cluster, a kubeconfig Secret, Argo CD registration (`cluster-<name>`), the thin profile | `status:complete` on DOKS, GKE and AKS |
+| `DataPlane` (`platform.adhar.io/v1alpha1`, cluster-scoped) | The fleet API, handled by the DataPlane controller | Argo CD registration (`dp-<name>-cluster`), telemetry wiring, Cluster Mesh, Karmada membership, `adhar fleet` commands | `mode: vcluster` and `mode: adopt` `status:complete`. `mode: composite` (the controller makes the `Cluster` for you) `status:complete` on GKE, AKS and DOKS, and `status:in-progress` on EKS. On AKS, the identity Crossplane uses must be allowed to create resource groups |
 
 This guide uses a `Cluster` for the cloud cluster, and a `DataPlane` in `adopt` mode for the mesh.
 

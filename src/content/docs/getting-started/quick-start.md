@@ -17,7 +17,7 @@ nst-journey-quick-start
 
 > **You are here: page 2 of 4.**
 > **What you do:** run `adhar up`, check the platform is healthy, open the consoles, sign in, turn on one extra package, and learn to stop and remove the platform.
-> **What you need:** the `adhar` CLI and a running container engine with 8 GB of memory, as set up in [Installation](/docs/getting-started/installation).
+> **What you need:** the `adhar` CLI and a running container engine with 12 CPUs and 24 GB of memory, as set up in [Installation](/docs/getting-started/installation).
 > **What comes next:** [Your First Service](/docs/getting-started/first-service) puts your own app on this platform.
 
 ## At a glance
@@ -25,7 +25,7 @@ nst-journey-quick-start
 | | |
 |---|---|
 | **Command** | `adhar up` |
-| **What you get** | A local Kubernetes cluster named `adhar` (made with Kind), running the *local profile*: 21 packages turned on for laptops, including Kargo, Argo Rollouts, cert-manager, Harbor and Nexus |
+| **What you get** | A local Kubernetes cluster named `adhar` (made with Kind), running the *local profile*: 20 packages turned on for laptops, including Kargo, Argo Rollouts, cert-manager, Harbor and Nexus |
 | **Where the platform comes from** | The stack built into the `adhar` program. A `./platform/stack` folder is never picked up by itself |
 | **Ports** | `8443` (HTTPS) and `8080` (HTTP). If a port is taken, `adhar up` picks the next free one |
 | **Addresses** | `https://<service>.adhar.localtest.me:8443` |
@@ -50,7 +50,7 @@ No `adhar` yet? On macOS or Linux with Homebrew, this installs it. Every other m
 brew install adhar-io/tap/adhar
 ```
 
-**Check:** both commands succeed, and the engine has at least 8 GB of memory ([how to check](/docs/getting-started/installation#memory-cpu-and-disk)).
+**Check:** both commands succeed, and the engine has at least 12 CPUs and 24 GB of memory ([how to check](/docs/getting-started/installation#memory-cpu-and-disk)).
 
 ## 1. Start the platform
 
@@ -75,7 +75,7 @@ nst-up-stages
 |---|---|---|---|
 | 1 | **Kind cluster** | The CLI | Creates one container, `adhar-control-plane`, that acts as a Kubernetes node. Maps ports `8443`/`8080` on your machine into it. Starts the image caches |
 | 2 | **Platform CRDs** | The CLI | Teaches Kubernetes Adhar's own object types, such as `AdharPlatform`. A **CRD** (custom resource definition) adds a new kind of object to Kubernetes |
-| 3 | **Networking** | The CLI | Makes `*.adhar.localtest.me` resolve inside the cluster too (a CoreDNS rewrite), and creates the platform's self-signed TLS certificate |
+| 3 | **Networking** | The CLI | Makes `*.adhar.localtest.me` resolve inside the cluster too (a CoreDNS rewrite), and creates the platform's TLS certificate, signed by a local certificate authority that your machine is set to trust |
 | 4 | **Cilium & Gateway** | The controller | Installs Cilium (the cluster network) and the Gateway, the front door that receives every browser request |
 | 5 | **ArgoCD** | The controller | Installs Argo CD, the tool that keeps the cluster matching Git |
 | 6 | **Gitea** | The controller | Installs Gitea, the Git server inside the cluster |
@@ -249,7 +249,7 @@ More ways to look:
 | `adhar get status --watch` | The same view, updated as things change |
 | `adhar get status --events` | Recent cluster events too, useful when something is stuck |
 | `adhar get status -o json \| jq -r '.OverallStatus'` | Just the overall status, for scripts |
-| `adhar stack list --enabled` | The 21 packages of the local profile and the state of each |
+| `adhar stack list --enabled` | The 20 packages of the local profile and the state of each |
 | `adhar stack status <package>` | One package in detail |
 | `kubectl get nodes` | The one node, `adhar-control-plane`, should be `Ready` |
 | `kubectl top nodes` | How much CPU and memory the node uses |
@@ -266,9 +266,9 @@ Here is what is now running on your laptop:
 nst-what-you-got
 ```
 
-### The 21 packages
+### The 20 packages
 
-A **package** is one tool the platform installs, with its settings. These are the 21 the local profile turns on:
+A **package** is one tool the platform installs, with its settings. These are the 20 the local profile turns on:
 
 | Area | Packages | What they do for you |
 |---|---|---|
@@ -277,7 +277,7 @@ A **package** is one tool the platform installs, with its settings. These are th
 | Build | `tekton`, `buildpack`, `adhar-supply-chain`, `adhar-supply-chain-kyverno`, `adhar-libraries` | Build your code into a signed container image, with no Dockerfile; build the shared Java and npm libraries |
 | Store | `harbor`, `nexus`, `rustfs` | Container images; Maven, npm and PyPI packages; S3 object storage |
 | Ship | `kargo`, `argo-rollout`, `cert-manager` | Move builds from `dev` to `test` to `prod`; release step by step; issue certificates |
-| Data | `cnpg`, `valkey` | PostgreSQL databases and Redis-compatible caches on request |
+| Data | `cnpg` | PostgreSQL databases on request |
 | Run | `adhar-batch` | Run batch jobs |
 | Rules | `kyverno` | Policies that check every object you create |
 | Watch | `kube-prometheus`, `metrics-server` | Metrics, dashboards and alerts; `kubectl top` |
@@ -333,21 +333,16 @@ rustfs                    rustfs.adhar.localtest.me
 tekton-dashboard          tekton.adhar.localtest.me
 ```
 
-### The certificate warning
+### The certificate
 
-The local certificate is self-signed: the platform made it itself, and no public authority vouches for it. So your browser warns you the first time. You can accept the warning, or trust the platform's certificate authority (CA) once, so the warning goes away:
+No public authority can vouch for a `localtest.me` address. So `adhar up` signs the platform certificate with a local **certificate authority (CA)** and makes your machine trust that CA, once, for your user only. Every address then opens without a browser warning.
 
-```bash
-kubectl -n default get secret adhar-cert -o jsonpath='{.data.ca\.crt}' | base64 -d > adhar-ca.crt
+- On macOS you confirm one dialog the first time. On Linux the trust step needs `certutil` (package `libnss3-tools` or `nss-tools`).
+- A run with no terminal, such as CI, skips the trust step.
+- A cluster created by an older CLI keeps its self-signed certificate, and its warning, until you run `adhar up --recreate`.
+- `ADHAR_LOCAL_TLS=self-signed adhar up` keeps the old self-signed certificate.
 
-# macOS:
-sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain adhar-ca.crt
-
-# Debian or Ubuntu:
-sudo cp adhar-ca.crt /usr/local/share/ca-certificates/adhar-ca.crt && sudo update-ca-certificates
-```
-
-Restart the browser afterwards. Firefox keeps its own list: import `adhar-ca.crt` under Settings → Privacy & Security → Certificates. [Local (Kind)](/docs/providers/local-kind) has more.
+[Local (Kind)](/docs/providers/local-kind#the-local-certificate) has the details.
 
 ## 4. Sign in
 
@@ -502,7 +497,7 @@ You can also turn packages on in the Console's Marketplace, without a copy. It w
 | An address shows nothing | The package is off, not `Healthy`, or has no `HTTPRoute` | Run `adhar stack status <package>` |
 | The address does not resolve | Your DNS blocks answers that point to `127.0.0.1` | Check `dig +short console.adhar.localtest.me` prints `127.0.0.1`. Use a DNS server that allows it |
 | `zsh: no matches found` on a `kubectl … custom-columns` command | zsh reads `[*]` as a file pattern | Put the `-o` value in single quotes, as in step 3 |
-| Browser certificate warning | The local certificate is self-signed | Normal locally. [Trust the platform CA](#the-certificate-warning) |
+| Browser certificate warning | The cluster was created before local CA signing, or the trust step was skipped or declined | `adhar up --recreate`, and confirm the dialog. See [The certificate](#the-certificate) |
 | `Invalid username or password` in Keycloak | You typed `user1` | The username is the email: `user1@noreply.com` |
 | Pods stuck `Pending` | The engine has too little memory | Give the engine more memory, or `adhar stack disable <package>` then `adhar upgrade` |
 | `the stack built into adhar is read-only` | `adhar stack enable` needs a copy | `adhar stack export ./stack` and set `ADHAR_STACK_DIR`, as in step 6 |

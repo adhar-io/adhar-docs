@@ -222,7 +222,18 @@ ncc-ai-gateway
 
 `adhar ai models --routes` prints this table from your CLI.
 
-**Fallback.** The gateway sends a request to one place and does not retry elsewhere. The agent runtime does: it has a **primary** and a **secondary** model, and when the primary still fails after its retries (provider down, an error, no key), it asks the secondary. A budget or permission refusal is never retried. With your own models on, the primary is `local/default` and the secondary is the external model if you added a key, else `local/fast`. With your own models off, the primary is the external model and there is no secondary. See [Self-Hosted Models](/docs/core-concepts/models#routing-through-the-ai-gateway).
+**Fallback.** The gateway sends a request to one place and does not retry elsewhere. The agent runtime does: it has a **primary** and a **secondary** model, and when the primary still fails after its retries (provider down, an error, no key), it asks the secondary. A budget or permission refusal is never retried.
+
+**Which model answers.** It depends on where your own models run, because a model on a CPU node can take minutes to read a long prompt:
+
+| Your own models | External key | Primary (Console, agents, `adhar ai`) | Secondary |
+|---|---|---|---|
+| On GPU nodes | Set | `local/default` | The external model |
+| On a CPU node | Set | The external model | `local/default` |
+| On, either kind of node | None | `local/default` | `local/fast`, when served |
+| Off | Set | The external model | None |
+
+Background work (embeddings, the knowledge re-index and k8sgpt) stays on your own models in every row where they are on. The setting `globalSettings.ai.models.serve` can force either behaviour. See [Self-Hosted Models → Which model answers what](/docs/core-concepts/models#which-model-answers-what).
 
 **Guardrails.** They ship lenient on purpose, so they show you what happens before they block anything:
 
@@ -247,7 +258,7 @@ A caller over budget gets **429**. These limits are shared by everyone in the sa
 
 ## API keys
 
-You need a provider **API key** only to use an external model. On a cloud, the platform's own models answer without one.
+You need a provider **API key** only to use an external model. On a cloud, the platform's own models answer without one. When those models run on a CPU node, a key also makes the Console and the agents fast: they then use the external model, and your own model becomes the fallback.
 
 The key lives in one place: the secrets store (OpenBao) at `secret/adhar-ai/llm`. External Secrets copies it into the Secret `adhar-ai-llm` in `adhar-system`, and only the gateway reads it. It is never in Git, never on your laptop, never in a prompt, and no command can print it back.
 
@@ -261,7 +272,7 @@ There are three ways to give it, and none of them writes the key to a file:
 
 Providers: `anthropic` (the default), `openai`, `openrouter`, `openai-compatible` (needs `--endpoint` and `--model`) and `local` (no key). `huggingface` stores the token the platform uses to download gated models. Setting one provider never erases another, so you can hold an Anthropic and an OpenAI key at once.
 
-`adhar ai key status` shows which slots hold a key, never the key. The Gitea account that opens pull requests needs nothing from you: a setup Job creates `adhar-ai-bot` and its token.
+`adhar ai key status` shows which slots hold a key, never the key. It also shows which model answers and why, in four rows: `Primary`, `Secondary`, `Rewrite / rerank` and `Background`. When a new key changes which model answers, the Console and the agent runtime restart by themselves within a few minutes to pick it up. The Gitea account that opens pull requests needs nothing from you: a setup Job creates `adhar-ai-bot` and its token.
 
 ## Knowledge and search
 
@@ -281,7 +292,7 @@ Where it is kept:
 - **Knowledge graph:** how things connect, in the platform's shared Neo4j.
 - **Runtime state:** conversations, runs and tasks, in a PostgreSQL database, `adhar-ai-rag`.
 
-The runtime refreshes the knowledge base every **30 minutes**, and re-embeds only what changed. A CronJob, `adhar-ai-knowledge-reindex`, runs the same refresh at 02:15 every night; start it by hand with `kubectl -n adhar-system create job --from=cronjob/adhar-ai-knowledge-reindex reindex-now`. Each question fetches 24 candidates and keeps the best 6. Two small extra model calls, a rewrite of the question and a re-ranking of results, improve the match; they use the fast model when one is served.
+The runtime refreshes the knowledge base every **30 minutes**, and re-embeds only what changed. A CronJob, `adhar-ai-knowledge-reindex`, runs the same refresh at 02:15 every night; start it by hand with `kubectl -n adhar-system create job --from=cronjob/adhar-ai-knowledge-reindex reindex-now`. Each question fetches 24 candidates and keeps the best 6. Two small extra model calls, a rewrite of the question and a re-ranking of results, improve the match; they use the fast model when one is served, or the external model when that is the primary.
 
 When a store is missing, search falls back to plain word matching and still answers.
 
@@ -316,7 +327,7 @@ Traces leave the gateway once, through Alloy, which sends every span to Tempo an
 | | Local (Kind) | Production profile (any cloud or your own hosts) |
 |---|---|---|
 | AI packages | All off | `adhar-ai`, `agentgateway`, `k8sgpt`, `pr-agent`, `adhar-models` and `langfuse` on |
-| Models | No platform models by default; add an external key | The platform's own models answer first; a key is optional and becomes the secondary |
+| Models | No platform models by default; add an external key | On GPU nodes the platform's own models answer first, and a key is optional and becomes the secondary. On a CPU node a key becomes the primary for the Console and the agents |
 | Knowledge graph and traces | Neo4j, Tempo and Langfuse are off, so search uses the index alone and there are no traces | All on |
 | Turn it on | With an editable stack copy: `adhar stack enable openbao adhar-ai agentgateway`, then `adhar upgrade`, then `adhar ai key set`. OpenBao is needed because the key is kept there | Already on |
 

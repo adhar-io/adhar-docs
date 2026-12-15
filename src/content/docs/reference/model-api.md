@@ -133,7 +133,7 @@ When `minMemory` or `minGPUMemory` is empty, `adhar up` and `adhar ai models add
 | Field | Type | Default | What it does |
 |---|---|---|---|
 | `placement` | `models-pool` or `any` | `models-pool` | `models-pool` **requires** a node labelled `adhar.io/node-pool=models`; `any` only prefers one. Model pods always accept the pool's taint |
-| `resources.requests.cpu` | quantity | `2` on llama.cpp, `4` on vLLM | The serving container's CPU request. llama.cpp uses every core it can and has no CPU limit unless you set one |
+| `resources.requests.cpu` | quantity | `2` on llama.cpp, `4` on vLLM | The serving container's CPU request. On a CPU node, llama.cpp runs as many threads as this request, rounded up to a whole number and at least 1. It has no CPU limit unless you set one |
 | `resources.requests.memory` | quantity | `minMemory`, else `4Gi`, on llama.cpp; `32Gi` on vLLM | The memory request |
 | `resources.limits.cpu` | quantity | none | The CPU limit |
 | `resources.limits.memory` | quantity | none | The memory limit. Above it, the pod is killed with exit code 137 |
@@ -175,6 +175,7 @@ With `engine: auto`:
 | `contextLength` | `--max-model-len` | `--ctx-size` |
 | `parallel` | `--max-num-seqs` | `--parallel` |
 | `gpus` | `--tensor-parallel-size` | `--n-gpu-layers 999` when above 0 |
+| `resources.requests.cpu` | — | `--threads` and `--threads-batch`, when `gpus` is 0 |
 | `trustRemoteCode` | `--trust-remote-code` | — |
 | `task: embedding` | `--runner pooling` | `--embeddings` |
 | `task: rerank` | `--runner pooling` | `--reranking` |
@@ -269,17 +270,42 @@ The platform's models are configured once, for every environment in the file. Th
 |---|---|---|---|
 | `ai.models.enabled` | true/false | `true` on every cloud; `false` on Kind and with `clusterMode: provided` | Serve models on this platform. An explicit value wins |
 | `ai.models.placement` | `auto`, `gpu` or `cpu` | `auto` | What the models machine is. See [Models node pool](#models-node-pool) |
+| `ai.models.serve` | `auto`, `interactive` or `background` | `auto` | Which requests the platform's own models answer once an external key is set. See [Which model answers](#which-model-answers) |
 | `ai.models.machineType` | text | the cloud's high-memory CPU type | The CPU models machine |
 | `ai.models.gpuMachineType` | text | the smallest GPU type that holds the largest model | The GPU models machine. A name the table does not list is trusted as one GPU |
 | `ai.models.nodes` | whole number, `0` or more | `1` (`0` also means `1`) | Machines in the models pool |
 | `ai.models.default` | text | `qwen4` when listed, else the first chat model | The catalogue entry that also answers `local/default`. Must be a chat model |
 | `ai.models.catalog` | list | `qwen4`, `fast`, `embedding` | The models to serve. Each item is a built-in or preset name, an object naming one with fields to change, or an object with a new `name` and every field |
-| `ai.external.enabled` | true/false | `false` | Use an external provider: the secondary model when models are on, the primary when they are off |
+| `ai.external.enabled` | true/false | `false` | Use an external provider. With models off it is the primary model. With models on, its role follows `ai.models.serve`: the secondary on GPU nodes, the model for interactive requests on a CPU node |
 | `ai.external.provider` | `anthropic`, `openai`, `openrouter` or `openai-compatible` | `ADHAR_AI_LLM_PROVIDER`, else from the key's prefix | The external provider |
 | `ai.external.model` | text | `ADHAR_AI_LLM_MODEL`, else the provider's default | The model at the provider |
 | `ai.external.endpoint` | text | `ADHAR_AI_LLM_ENDPOINT`, else the provider's default | The base URL. **Required** for `openai-compatible` when enabled |
 
 The external API key is never in this file: `ADHAR_AI_LLM_API_KEY` before `adhar up`, or `adhar ai key set`. The Hugging Face token is `ADHAR_HF_TOKEN`.
+
+### Which model answers
+
+`ai.models.serve` decides where **interactive** requests go: the Console assistant, the agents, and the agent runtime's query rewrite and rerank. **Background** work (embeddings, the knowledge re-index and k8sgpt) always stays on the platform's own models.
+
+| `serve` | Models on GPU nodes | Models on a CPU node |
+|---|---|---|
+| `auto` (default) | Every request is answered by the platform's models. A keyed external model is the secondary | With an external key, interactive requests go to the external model and `local/default` is their fallback. With no key, every request stays local |
+| `interactive` | The same as `auto` on GPU nodes | Every request stays local. A keyed external model is the secondary |
+| `background` | With an external key, interactive requests go to the external model and `local/default` is their fallback | The same as `auto` on a CPU node |
+
+- With no external key, or with the external provider off, every request is local whatever `serve` says. The secondary is then `local/fast`, when the catalogue serves it.
+- "GPU" or "CPU" is what `adhar up` recorded: `placement: gpu` or `cpu` as written, and for `placement: auto` the pool it built. With `auto` and no pool built (`clusterMode: provided`), the models count as CPU.
+- A key set later with `adhar ai key set` moves the interactive requests without a new `adhar up`.
+- `adhar up` warns when the models run on a CPU node and interactive requests have no external model to go to.
+
+`adhar config validate` and `adhar up` refuse:
+
+| Rule | Message |
+|---|---|
+| `serve` is not one of the three values | `serve must be auto, interactive or background` |
+| `serve: background` with `ai.external.enabled: false` | `serve: background sends the console and the agents to the external model, but globalSettings.ai.external.enabled is false` |
+
+The result is published in the Secret `adhar-ai-llm`. Its keys are in the [Adhar AI API reference](/docs/reference/ai-api#the-provider-key-entry).
 
 ### Catalogue entries
 
@@ -307,7 +333,7 @@ The default model's `servedNames` gain `local/default`. `adhar up` writes the ca
 | `gpt-oss` | preset | `openai/gpt-oss-20b` | `ggml-org/gpt-oss-20b-GGUF` MXFP4 | `auto` | 32768 | 16Gi | 18Gi | 40Gi |
 | `phi` | preset | `microsoft/phi-4` | `unsloth/phi-4-GGUF` Q4_K_M | `auto` | 16384 | 14Gi | 37Gi | 40Gi |
 
-Every source is pinned to a commit. The built-in models also set `resources`: `qwen4` requests 3 CPU and 40Gi (limit 46Gi), `fast` 1 CPU and 6Gi (limit 8Gi), `embedding` 500m and 3Gi (limit 4Gi). `fast` adds `--reasoning off --cache-ram 1024` for llama.cpp. On vLLM, `qwen4` uses the dedicated image `vllm/vllm-openai:qwen4`, pinned by digest.
+Every source is pinned to a commit. The built-in models also set `resources`: `qwen4` requests 4 CPU and 40Gi (limit 46Gi), `fast` 2 CPU and 6Gi (limit 8Gi), `embedding` 1 CPU and 3Gi (limit 4Gi). That is 7 CPU in all, and each model runs that many llama.cpp threads (`--threads` and `--threads-batch`), so the three share one 8-vCPU machine. `fast` adds `--reasoning off --cache-ram 1024` for llama.cpp. On vLLM, `qwen4` uses the dedicated image `vllm/vllm-openai:qwen4`, pinned by digest.
 
 ## Models node pool
 
@@ -315,16 +341,17 @@ A cloud `adhar up` with models on builds one node group, `models`, with `nodes` 
 
 | Cloud | CPU machine | GPU machines, smallest first | GPU quota | Disk |
 |---|---|---|---|---|
-| GCP | `n2-highmem-8` (8 vCPU, 64 GiB) | `a2-ultragpu-1g`, `-2g`, `-4g`, `-8g` (A100 80 GB); `a3-highgpu-8g` (8 × H100) | `NVIDIA_A100_80GB_GPUS` or `NVIDIA_H100_GPUS` in the region, and `GPUS_ALL_REGIONS` (0 on a new project) | 200 GB `pd-balanced` (counts against `SSD_TOTAL_GB`) |
-| AWS | `r6i.2xlarge` (8 vCPU, 64 GiB) | `p5.4xlarge` (1 × H100), `p4de.24xlarge` (8 × A100), `p5.48xlarge` (8 × H100) | `L-417A185B` Running On-Demand P instances, in vCPUs (0 by default) | 200 GB `gp3` |
-| Azure | `Standard_E8bds_v5` (8 vCPU, 64 GiB) | `Standard_NC24ads_A100_v4`, `NC40ads_H100_v5`, `NC48ads_A100_v4`, `NC80adis_H100_v5`, `NC96ads_A100_v4`, `ND96amsr_A100_v4`, `ND96isr_H100_v5` | The size's family vCPUs, and Total Regional vCPUs | 256 GiB `Premium_LRS` |
+| GCP | `n2-highmem-8` (8 vCPU, 64 GiB) | `a2-ultragpu-1g`, `-2g`, `-4g`, `-8g` (A100 80 GB); `a3-highgpu-8g` (8 × H100) | `NVIDIA_A100_80GB_GPUS` or `NVIDIA_H100_GPUS` in the region, and `GPUS_ALL_REGIONS` (0 on a new project) | `pd-balanced` (counts against `SSD_TOTAL_GB`): 100 GB on the CPU machine, 200 GB on a GPU machine |
+| AWS | `r6i.2xlarge` (8 vCPU, 64 GiB) | `p5.4xlarge` (1 × H100), `p4de.24xlarge` (8 × A100), `p5.48xlarge` (8 × H100) | `L-417A185B` Running On-Demand P instances, in vCPUs (0 by default) | `gp3`: 100 GB on the CPU machine, 200 GB on a GPU machine |
+| Azure | `Standard_E8bds_v5` (8 vCPU, 64 GiB) | `Standard_NC24ads_A100_v4`, `NC40ads_H100_v5`, `NC48ads_A100_v4`, `NC80adis_H100_v5`, `NC96ads_A100_v4`, `ND96amsr_A100_v4`, `ND96isr_H100_v5` | The size's family vCPUs, and Total Regional vCPUs | `Premium_LRS`: 128 GiB on the CPU machine, 256 GiB on a GPU machine |
 | DigitalOcean | `m-8vcpu-64gb` (8 vCPU, 64 GiB) | `gpu-h100x1-80gb`, `gpu-h100x8-640gb` | No quota API: the size must be in your account's size list, in the region | The droplet's own disk |
-| Civo | compute: `g3.2xlarge` (8 vCPU, 32 GB); managed: `g4c.kube.large` (32 vCPU, 64 GB) | managed only: `an.g1.l40s.kube.x1` (L40S 48 GB); `g4g.kube.small` (A100 80 GB) only when named in `gpuMachineType` | Off on a new account; ask Civo support. No quota API | The machine's own disk |
+| Civo | compute: `g3.2xlarge` (8 vCPU, 32 GB); managed: `g4m.kube.large` (8 vCPU, 64 GB) | managed only: `an.g1.l40s.kube.x1` (L40S 48 GB); `g4g.kube.small` (A100 80 GB) only when named in `gpuMachineType` | Off on a new account; ask Civo support. No quota API | The machine's own disk |
 
 - **`placement: auto`** builds the first of these the account can hold beside the cluster: the GPU machine it has quota for, then the CPU machine if the whole catalogue fits on it. If neither fits, no pool is built and models are off for that bring-up, with a warning. A GPU type whose quota cannot be read is not chosen by `auto`. When the account's overall quota cannot be read, the chosen machine is built anyway and the cloud has the last word.
 - **`placement: gpu`** builds the smallest GPU machine that holds the largest model, and fails the preflight without quota for it. A cloud that cannot report quota (Civo) builds it with a warning.
 - **`placement: cpu`** builds the CPU machine, and fails the preflight when the catalogue does not fit.
 - **Fit** means the largest model's memory fits one machine, and the whole catalogue's requests pack onto the pool's machines, counting 90% of a machine's memory and its vCPUs less one. A GPU machine must also hold every model's CPU-side requests.
+- **Disk:** a machine counts as a GPU machine when it is in the table, or its name is in one of the cloud's GPU families. When the catalogue needs more than the node's disk, `adhar up`'s models node pool check warns and says to set `cacheStorageClass: adhar-block` on the largest models.
 - **AWS** sells `p5.4xlarge` On-Demand only in `eu-west-2`, `ap-south-1`, `ap-southeast-3`, `ap-northeast-1` and `sa-east-1`. **DigitalOcean** GPU droplets exist only in `nyc2`, `ams3` and `tor1`.
 - **Compute mode, GPU machine:** before the kubelet joins, Adhar installs the NVIDIA 580 server driver (open kernel modules) and container toolkit `1.20.2-1`, and makes `nvidia` containerd's default runtime. The GPU is found from the hardware, so a GPU type set with `gpuMachineType` works even if the table does not list it.
 - **Device plugin:** `adhar up` applies the NVIDIA device plugin `v0.20.2` DaemonSet (in `kube-system`, on nodes with `nvidia.com/gpu.present=true`) everywhere except GKE, which runs its own.
@@ -393,7 +420,7 @@ The Grafana dashboard **Model Serving** (folder **AI**, uid `adhar-ai-models`, C
 
 | Command | What it does |
 |---|---|
-| `adhar ai models list` (alias `ls`) | Every Model in every namespace: `MODEL`, `SERVED AS`, `ENGINE`, `NODE`, `STATUS` (`Ready`, `Pending` or `Refused`, with what it waits on) and `ENDPOINT`, plus the external provider's model and the primary and secondary models |
+| `adhar ai models list` (alias `ls`) | Every Model in every namespace: `MODEL`, `SERVED AS`, `ENGINE`, `NODE`, `STATUS` (`Ready`, `Pending` or `Refused`, with what it waits on) and `ENDPOINT`, plus the external provider's model, the primary and secondary models, and one routing line such as `CPU models pool · interactive → <model> (fallback local/default) · background → local` |
 | `adhar ai models list --available` | Every built-in model and preset, with licence and memory needs. Needs no cluster |
 | `adhar ai models list --routes` | The gateway's routing table: which names go where, and which key each needs |
 | `adhar ai models add <name>` | Creates a Model: a built-in or preset by name, or any model on Hugging Face with `--hf` and/or `--gguf` |
@@ -423,7 +450,7 @@ Flags every `adhar ai` command takes that matter here:
 | Flag | Default | What it does |
 |---|---|---|
 | `-n`, `--namespace` | `adhar-system` | The namespace `add` and `remove` act in |
-| `--json` | `false` | Machine-readable output from `list` and `list --available` |
+| `--json` | `false` | Machine-readable output from `list` and `list --available`. For `list` it holds `models`, `primary`, `secondary`, `fast` (the rewrite and rerank model) and `routing` (the routing line) |
 | `--model` | the platform's primary model | The model `adhar ai ask`, `chat` and the other commands use, for example `local/fast` |
 
 Related commands:
@@ -431,6 +458,8 @@ Related commands:
 | Command | What it does |
 |---|---|
 | `adhar ai key set --provider huggingface --from-env` | Stores `ADHAR_HF_TOKEN` as the platform's Hugging Face token |
+| `adhar ai key status` | Shows which model answers and why, in four rows: `Primary`, `Secondary`, `Rewrite / rerank` and `Background`, then the routing line |
+| `adhar ai status` | Shows the routing line on its `Primary / secondary` row |
 | `adhar get autoscaling` | Shows the pool as the `models (models pool)` row |
 | `adhar cluster scale <cluster> --node-group models --workers <n>` | Resizes the pool by hand |
 | `adhar config validate <file>` | Checks `globalSettings.ai`, including the catalogue, with no cloud account |

@@ -9,22 +9,25 @@ path: "/docs/providers/civo"
 
 Run Adhar on Civo, a low-cost cloud that suits dev and staging clusters. You create a token, check your quota, set up a Civo DNS zone, write one `config.yaml` and run `adhar up`. This page then shows how to check, scale, upgrade and tear the cluster down.
 
-Civo differs from the other clouds in one way: **Civo's cloud-controller-manager (CCM) only works on Civo's own managed Kubernetes.** The CCM is what gives the platform a public load balancer. So Civo is the one cloud whose shipped config uses `clusterMode: managed`.
+Civo differs from the other clouds in two ways:
 
-> **Note:** This provider is `status:in-progress`. It is built and passes config validation and `--dry-run`, but has not yet run end to end. Treat a first run as a bring-up exercise, and use [DigitalOcean](/docs/providers/digitalocean) as the reference for everything that is not Civo-specific.
+- **There is no cloud load balancer in front of the platform.** Civo's cloud-controller-manager (CCM) only works on Civo's own managed Kubernetes. So on Civo the Gateway listens on ports 80 and 443 on every node, and DNS points at the nodes.
+- **Civo's managed Kubernetes (k3s) cannot run the platform.** `adhar up` refuses `clusterMode: managed` on Civo before anything is created. See [Why managed k3s is refused](#why-managed-k3s-is-refused).
+
+Use [DigitalOcean](/docs/providers/digitalocean) as the reference for everything that is not Civo-specific.
 
 ## At a glance
 
 | | |
 |---|---|
 | **Provider key** | `civo` |
-| **Status** | `status:in-progress` |
-| **Shipped mode** | `clusterMode: managed`: Civo k3s, built with Cilium |
-| **Other modes** | `compute` = instances + kubeadm, host-network Gateway · `provided` = an existing cluster |
+| **Status** | `status:complete` in compute mode · `status:blocked` for managed k3s |
+| **Shipped mode** | `clusterMode: compute`: Civo instances + kubeadm, host-network Gateway |
+| **Other modes** | `provided` = an existing cluster · `managed` (Civo k3s) is refused by the preflight |
 | **Credentials** | `CIVO_TOKEN` with `useEnvironment: true` (or `token` on the provider block) |
 | **DNS / trusted TLS** | Civo DNS through external-dns; DNS-01 wildcard through a webhook solver when `dnsProvider: civo` |
-| **Quota check** | At the start of the create, before anything exists: instances, CPU, RAM, disk, volumes, networks |
-| **Default StorageClass** | `adhar-local` (node-local); block volumes only in `managed` mode |
+| **Quota check** | In the preflight, before anything exists: cores, RAM and disk, counted at `maxWorkers` |
+| **Default StorageClass** | `adhar-local` (node-local). It is the only one: compute mode has no block volumes |
 | **Best for** | Low-cost dev and staging clusters |
 
 ## How it works
@@ -33,31 +36,40 @@ Civo differs from the other clouds in one way: **Civo's cloud-controller-manager
 dp-civo-topology
 ```
 
-In the shipped **managed** mode, Civo builds the cluster for you. You get a k3s control plane (k3s is a small Kubernetes) that you never see as a machine, a pool of worker nodes, and Civo's own CCM and CSI driver.
+Adhar creates a Civo network, a firewall, an SSH key and plain instances. It then builds the cluster on them with kubeadm, the same way as on every other cloud: one control-plane instance and the workers you asked for.
 
-Adhar asks Civo for the cluster with Cilium as its network plugin and without Civo's default marketplace apps. Those include Traefik, which would take ports and hostnames that the Cilium Gateway owns. Because Civo installed Cilium, the platform **does not** install its own over it. The Gateway Service gets a Civo load balancer, and external-dns publishes its address.
+What is different is what Adhar leaves out. On plain instances there is no Civo cluster record. Without it, the Civo CCM cannot set nodes up, and the Civo CSI driver cannot work without the `providerID` the CCM sets. So compute mode installs **neither**:
 
-### Managed or compute
-
-On plain instances there is no Civo cluster record. Without it, the Civo CCM cannot set nodes up, and the Civo CSI driver cannot work without the `providerID` the CCM sets. So compute mode installs **neither**, and serves the platform from the nodes themselves:
-
-| | `managed` (shipped) | `compute` |
+| | Civo compute mode | Most other clouds |
 |---|---|---|
-| Control plane | Run by Civo (k3s) | A `g3.large` instance you pay for |
-| Way in | A Civo load balancer from Civo's CCM | Host-network Gateway: Envoy listens on :80/:443 on every node |
-| DNS A records | The load balancer's IP | Every instance's public IP (round-robin) |
-| Storage | `adhar-local` default + Civo volumes | `adhar-local` only |
-| Node autoscaler | Not supported (Civo owns the pool; size it yourself) | Adds and removes instances |
-| SSH to nodes | No | Yes |
+| Way in | Host-network Gateway: Envoy listens on :80/:443 on every node | A cloud load balancer from the CCM |
+| DNS A records | Every instance's public IP (round-robin) | The load balancer's IP |
+| Storage | `adhar-local` only (the node's own disk) | `adhar-local` default + `adhar-block` cloud volumes |
+| Node autoscaler | Adds and removes instances | Adds and removes instances |
 
-In compute mode the platform sets up what a host-network Gateway needs:
+The platform sets up what a host-network Gateway needs:
 
 - Cilium: `gateway-api-hostnetwork-enabled: "true"`, `NET_BIND_SERVICE` on `cilium-envoy`, and `--keep-cap-net-bind-service` on `cilium-envoy-starter`.
-- The cluster firewall opens 80 and 443.
-- external-dns publishes the instances' public IPs.
+- The cluster firewall opens 22, 6443, 80 and 443 to the internet and nothing else. The NodePort range stays closed.
+- external-dns publishes the instances' public IPs. The list follows the node set: after the autoscaler or `adhar cluster scale` changes the workers, the addresses are recorded again.
 - CoreDNS points `*.<host>` at a helper Service listing the nodes' internal addresses, so pods reach `https://keycloak.<host>` without looping out through NAT.
 
-The trade-off: one Envoy per node, with DNS round-robin. Losing a node removes one A record's worth of capacity until the next reconcile. A cloud load balancer would health-check instead.
+The trade-off: one Envoy per node, with DNS round-robin. Losing a node removes one A record's worth of capacity until the next scale rewrites the list. A cloud load balancer would health-check instead.
+
+### Why managed k3s is refused
+
+`status:blocked`
+
+In managed mode Civo hosts the k3s control plane for you, off the cluster. You cannot choose its size, and it has a fixed memory ceiling of about 1.6 GB. The platform installs a few hundred CRDs (custom resource types), and that control plane runs out of memory after about 60 of them. It then stops answering and does not recover, while Civo still reports the cluster as active.
+
+Nothing in your config can change this, so the preflight stops the run before anything is billed:
+
+```text
+✖ Civo control plane: managed Civo hosts the k3s server off the cluster with a fixed
+  memory ceiling (~1.6 GB); it dies permanently after ~60 of the platform's CRDs
+```
+
+Use `clusterMode: compute`. The old value `k3s` is rejected too, with a message naming the new spelling.
 
 ## Before you start
 
@@ -66,14 +78,14 @@ You need:
 | What | Check |
 |---|---|
 | A Civo account and API token | `civo apikey list` |
-| Quota for the cluster at `maxWorkers` | The Civo dashboard quota page; `adhar up` checks the starting size too |
-| A size that exists in your region **for your mode** | `civo size ls`; managed uses the `*.kube.*` / `*.k3s.*` rows |
+| Quota for the cluster at `maxWorkers` | The Civo dashboard quota page; the preflight checks it too |
+| An **instance** size that exists in your region | `civo size ls`; compute mode uses the `g3.*` rows, not the `*.kube.*` ones |
 | A domain and access to its registrar | You can add NS records |
 | `adhar` ([Installation](/docs/getting-started/installation)), `kubectl`, `dig`, the `civo` CLI | `adhar version` |
 
 ### API token
 
-Create a token in the Civo dashboard under **Settings → Profile → Security**. It must be able to create and delete instances or Kubernetes clusters, networks, firewalls, SSH keys, load balancers, volumes and DNS records.
+Create a token in the Civo dashboard under **Settings → Profile → Security**. It must be able to create and delete instances, networks, firewalls, SSH keys, load balancers and DNS records.
 
 ```bash
 export CIVO_TOKEN="…"
@@ -81,35 +93,33 @@ civo apikey list          # the token works
 civo region ls            # LON1 / NYC1 / FRA1 / PHX1 …
 ```
 
-Adhar reads `CIVO_TOKEN` only when the provider block says `useEnvironment: true`, as the shipped example does. Without that, and without an inline `token`, the run stops with `Civo token is required`.
+The shipped example sets `useEnvironment: true`, which reads `CIVO_TOKEN` (or `CIVO_API_KEY`) from the shell. With no token in the file and none in the shell, the run stops with `Civo token is required`.
 
-In compute mode, Adhar also writes the token to the `kube-system/civo-api-access` Secret (API key, region, cluster id) for in-cluster parts that call Civo.
+Compute mode writes no Civo credential into the cluster for a CCM or CSI driver, because neither runs there. The token is used in the cluster only for DNS: external-dns and the certificate solver read it from the `adhar-dns-provider` Secret.
 
 ### Sizes
 
-Managed mode uses a **different size family** (`g4s.kube.*`, `g3.k3s.*`, `g4m.kube.*`) from the instance list (`g3.*`). A `g3.*` size fails at create in managed mode.
+Compute mode takes **instance sizes** (`g3.*`). The `*.kube.*` sizes belong to Civo's managed pools, and the preflight refuses one in compute mode.
 
-The shipped `g4s.kube.large` is 4 vCPU / 8 GB with a 60 GB disk. The disk matters because `adhar-local` keeps platform volumes on the node's disk; the `g3.k3s.*` sizes have only 15 GB.
+The shipped size for both roles is `g3.2xlarge`: 8 vCPU, 32 GB of memory and a 200 GB disk. The disk matters because `adhar-local` keeps every platform volume on the node's own disk.
 
-> **Warning:** Confirm the size and image for your region before the first run. A size that does not exist there fails at create time, *after* the network and firewall exist. The quota check cannot catch it: an unknown size adds nothing to the check.
+> **Warning:** Confirm the size and image for your region before the first run with `civo size ls`. Sizes and image names differ per region.
 
 ### Quota
 
-Civo accounts start with small limits, and the full platform is bigger than a default account. At the start of the create, `adhar up` reads your quota. If the cluster does not fit, it **stops before creating anything** and names each limit, for example `instances: need 4, 8 of 10 already in use`.
+Civo accounts start with small limits, and the full platform is bigger than a default account. The preflight reads your quota. If the cluster does not fit, it **stops before creating anything** and names each limit.
 
-| Checked | Stops the run |
-|---|---|
-| Instances | yes |
-| CPU cores | yes |
-| RAM (MB) | yes |
-| Disk (GB) | yes |
-| Disk volumes (at least 3 free, for bootstrap) | yes |
-| Networks (one per cluster) | yes |
-| Load balancers | **no** |
+| Checked | Counted at | Stops the run |
+|---|---|---|
+| CPU cores | `maxWorkers` | yes |
+| RAM | `maxWorkers` | yes |
+| Disk (every node's root disk counts) | `maxWorkers` | yes |
+| Instances, networks | the starting size, at the start of the create | yes |
+| Load balancers | only for a [highly available control plane](#highly-available-control-plane) | yes, in that case |
 
-- The check sizes the **starting** cluster. Leave room for `maxWorkers` yourself.
-- If the load-balancer quota is used up, the Gateway Service stays `Pending` but the platform still comes up, so this check does not stop the run.
+- **Disk is usually the first limit you reach.** A `g3.2xlarge` has a 200 GB root disk. On an account with a 1000 GB disk quota, one control plane and three workers use 800 GB. That is why the shipped example sets `maxWorkers: 3`. When a quota is short, the fix line names the `maxWorkers` that would fit.
 - A token that cannot read the quota logs a warning and carries on.
+- A quota raise is a support request at Civo, not an instant change.
 
 ### DNS zone
 
@@ -135,7 +145,7 @@ cert-manager has no built-in Civo solver. With `dnsProvider: civo`, the cert-man
 - a webhook solver: `okteto/cert-manager-webhook-civo` 0.5.4 (image `okteto/civo-webhook:0.5.4`, pinned), registered as an aggregated APIService in `adhar-system`. Its secret-reader Role can read only the one `adhar-dns-provider` Secret.
 - a `civo` branch of the `adhar-letsencrypt-dns` ClusterIssuer that uses it.
 
-DNS-01 needs no public A record, so this works in both modes, and `*.<host>` gets a Let's Encrypt wildcard.
+DNS-01 needs no public A record, so this works without a load balancer, and `*.<host>` gets a Let's Encrypt wildcard.
 
 The solver is a **third-party part in the certificate path**. If that is not acceptable, host the platform zone somewhere cert-manager supports directly and point `dnsProvider` there; the cluster stays on Civo. Cloudflare is the lightest option: one API token with `Zone:Read` + `DNS:Edit`.
 
@@ -150,15 +160,16 @@ providers:
 
 ## Write config.yaml
 
-Start from the shipped example `examples/civo-config.yaml` and change `defaultHost`, `email` and `region`. Here it is, shortened, with a comment on each important line. `test` is the same as `dev` except for its name.
+Start from the shipped example `examples/civo-config.yaml` and change `defaultHost`, `email` and `region`. Here it is, shortened, with a comment on each important line. `test` and `prod` are the same as `dev` except for their name and `type`.
 
 ```yaml
 globalSettings:
   adharContext: adhar-mgmt              # kube-context prefix and Cilium cluster name
   defaultHost: platform.example.com     # YOUR Civo DNS zone; every URL ends in this
   defaultHttpPort: 80
-  defaultHttpsPort: 443                 # behind a load balancer, so URLs need no port
-  enableHAMode: true                    # extra copies of ArgoCD, redis and CNPG, plus PDBs
+  defaultHttpsPort: 443                 # served from the nodes, so URLs need no port
+  enableHAMode: true                    # extra copies of ArgoCD, redis and CNPG, plus PDBs;
+                                        # in compute mode also three control planes (see below)
   email: admin@example.com              # your Let's Encrypt account email
   dnsProvider: civo                     # Civo DNS records + the DNS-01 webhook solver
 
@@ -167,22 +178,18 @@ providers:
     type: civo                          # use the Civo provider
     region: LON1                        # see `civo region ls`
     primary: true                       # only Civo's Crossplane packages install
-    useEnvironment: true                # REQUIRED for CIVO_TOKEN to be read
+    useEnvironment: true                # read the token from CIVO_TOKEN
     # token: "…"                        # or inline; avoid in a committed file
-    clusterMode: managed                # Civo k3s; `compute` = instances + kubeadm
+    clusterMode: compute                # instances + kubeadm; `managed` is refused on Civo
     config:
-      network_label: adhar-network      # compute: reuse the network with this label, or create it
-      reuse_existing_network: true      # recorded; reuse is by label
-      cidr: 10.7.0.0/16                 # recorded; not currently applied
-      size: g4s.kube.large              # 4 vCPU / 8 GB / 60 GB: the managed size family
-      disk_image: ubuntu-24.04          # recorded; compute mode boots Civo's ubuntu-jammy (22.04)
-      default_node_count: 3             # recorded; nodeCount below decides
-      tags: [adhar, adhar-mgmt]         # managed: tags on the Civo cluster
+      network_label: adhar-network      # reuse the network with this label, or create it
+      controlPlaneMachineType: g3.2xlarge   # 8 vCPU / 32 GB; an INSTANCE size
+      workerMachineType: g3.2xlarge         # 8 vCPU / 32 GB
+      # image: ubuntu-jammy             # the instance image (this is the default)
+      tags: [adhar, adhar-mgmt]         # on every instance
 
 environmentTemplates:
-  nonprod-defaults:                     # REQUIRED by validation; has no effect on this path
-    clusterConfig:
-      - { key: autoScale, value: "true" }
+  defaults:                             # REQUIRED by validation; has no effect at install
     coreServices:
       cilium:
         chart: { repoURL: https://helm.cilium.io/, name: cilium, version: 1.15.7 }
@@ -192,50 +199,38 @@ environments:                           # dev, test, prod: namespaces on ONE clu
     isolation: namespace                # the default; `cluster` = a cluster of its own
     type: non-production
     provider: civo                      # must match the provider block above
-    template: nonprod-defaults
+    template: defaults
     clusterConfig:
-      - { key: name,                    value: adhar-dev }
-      - { key: controlPlaneMachineType, value: g3.large }        # COMPUTE MODE ONLY
-      - { key: nodeSize,                value: g4s.kube.large }  # worker size; wins over config.size
-      - { key: nodeCount,               value: "3" }             # workers at creation
-    autoscaling: { enabled: true, minWorkers: 2, maxWorkers: 10 }   # acts in compute mode only
+      - { key: name,      value: adhar-dev }   # the Cilium cluster-mesh name, not the cluster name
+      - { key: nodeCount, value: "3" }         # workers at creation
+    autoscaling: { enabled: true, minWorkers: 2, maxWorkers: 3 }
   # test: same as dev, with name adhar-test
-  prod:
-    isolation: namespace
-    type: production                    # sizes the shared cluster
-    provider: civo
-    template: nonprod-defaults
-    clusterConfig:
-      - { key: name,                    value: adhar-prod }
-      - { key: controlPlaneMachineType, value: g3.large }
-      - { key: nodeSize,                value: g4s.kube.large }
-      - { key: nodeCount,               value: "3" }
-    autoscaling: { enabled: true, minWorkers: 3, maxWorkers: 10 }
+  # prod: same, with name adhar-prod and type: production (it sizes the shared cluster)
 ```
 
 ### What the main fields mean
 
 | Field | Meaning |
 |---|---|
-| `clusterMode` | `managed` (shipped), `compute` or `provided`. The old value `k3s` is **rejected** with a message naming `managed`. |
-| `size` / `nodeSize` | Provider default and per-environment value; the environment value wins. It must come from the family your mode uses. |
-| `controlPlaneMachineType` | Compute mode only; ignored under managed, where Civo runs the control plane. Use at least `g3.large` (4 vCPU / 8 GB), **never** `g3.medium`: etcd and the API server run out of RAM on a smaller control plane once Argo CD reconciles the full set. `adhar config validate` still warns about `g3.large`, because a control plane should have 32 GB; `g3.2xlarge` clears it. |
-| `network_label` | Compute mode reuses the network with this label, or creates it. Accounts limit networks, so reuse helps. Clusters you mesh must share a network. |
-| `nodeCount` | Workers at creation. (`default_node_count` is recorded but not used.) |
-| `autoscaling` | Acts in compute mode only; a managed node pool is Civo's to size. |
+| `clusterMode` | `compute` (shipped and the default) or `provided`. `managed` is refused by the preflight. The old value `k3s` is **rejected** with a message naming the new spelling. |
+| `controlPlaneMachineType` | The control-plane instance size. The default is `g3.2xlarge`. A control plane needs at least 4 vCPU and should have 32 GB; a smaller one starts and then stops answering once Argo CD syncs the full set. |
+| `workerMachineType` | The worker instance size. The default is `g3.2xlarge`. An environment's `nodeSize` in `clusterConfig` wins over it. |
+| `network_label` | Reuses the network with this label, or creates it. Accounts limit networks, so reuse helps. `network_id` names an existing network instead. |
+| `nodeCount` | Workers at creation. |
+| `autoscaling` | The worker range. `maxWorkers` is the spend ceiling, and your quota must hold it. |
+| `firewall_rules` | Optional extra rules on the cluster firewall, each with `protocol`, `start_port` and `cidr`. |
 
-### Use compute mode instead
+The preflight warns about any key it does not act on, such as `disk_image`, `ssh_key_ids` and `reuse_existing_network`, instead of dropping it silently.
 
-Compute mode builds the cluster on plain Civo instances with kubeadm. Change one line:
+### Highly available control plane
 
-```yaml
-providers:
-  civo:
-    type: civo
-    clusterMode: compute     # instances + kubeadm; host-network Gateway, no Civo CCM or CSI
-```
+`status:in-progress`
 
-Then `controlPlaneMachineType` takes effect, `nodeSize` must be an instance size, and the autoscaler acts. See [Managed or compute](#managed-or-compute) for what changes.
+The shipped example sets `enableHAMode: true`. In compute mode that also asks for **three** control-plane instances with stacked etcd, behind a Civo load balancer named `adhar-<cluster>-api` that forwards port 6443. This path is built but has not yet run end to end.
+
+- The three control planes and the load balancer count against your quota. The preflight stops the run if the account has no load balancer left.
+- To keep **one** control plane, add `- { key: controlPlaneReplicas, value: "1" }` to the environment's `clusterConfig`. No load balancer is created then.
+- A cluster built with one control plane cannot become highly available in place. Build a new cluster.
 
 ## Deploy
 
@@ -255,9 +250,11 @@ adhar up -f config.yaml --env dev
 npa-civo-sequence
 ```
 
-The `Preflight` stage confirms the token works. The quota check runs next, before the network is created. The checklist then reads `Cloud cluster · adhar · civo · LON1` and continues through the same stages as every cloud. In managed mode the `Cilium & Gateway` stage finds Cilium already there and leaves it as Civo set it up.
+The `Preflight` stage confirms the token works, that the region offers instances, that the sizes exist in the instance family, and that your quota holds the cluster at `maxWorkers`. Any `✖` stops the run before anything is created. The checklist then reads `Cloud cluster · adhar · civo · LON1` and continues through the same stages as every cloud.
 
-In **compute mode**, the create instead builds a network, firewall, SSH key and instances, then runs `kubeadm init` and `join`. It installs no Civo CCM or CSI. It writes `kube-system/civo-api-access` and makes `adhar-local` the only, default StorageClass.
+The create builds a network, firewall, SSH key and instances, then runs `kubeadm init` and `join`. It installs no Civo CCM or CSI, and makes `adhar-local` the only, default StorageClass. The `Cilium & Gateway` stage then sets the Gateway up on the host network.
+
+A full run takes about 20 minutes to a ready platform with the production package set.
 
 The packages keep installing after the CLI returns; that is expected. `--apps-timeout` (default 45m on a cloud) only sets how long the CLI waits.
 
@@ -267,8 +264,8 @@ The packages keep installing after the CLI returns; that is expected. `--apps-ti
 kubectl config use-context adhar                         # merged into ~/.kube/config by adhar up
 kubectl get nodes                                        # all Ready
 kubectl -n kube-system get pods -l k8s-app=cilium        # Cilium agents Running
-kubectl -n adhar-system get svc | grep -i gateway        # managed: a Civo load balancer address
-dig +short console.platform.example.com                  # managed: the load balancer IP; compute: node IPs
+dig +short console.platform.example.com                  # the nodes' public IPs
+kubectl get storageclass                                 # adhar-local (default)
 kubectl get clusterissuer adhar-letsencrypt-dns          # READY True
 kubectl -n adhar-system get pods | grep civo-dns-webhook # the DNS-01 solver
 adhar get status
@@ -290,19 +287,18 @@ The kubeconfig is at `~/.adhar/clusters/adhar/kubeconfig`, also merged into `~/.
 
 ### Scale
 
-The shipped shape is three `g4s.kube.large` workers. Memory and pod count run out before CPU.
+The shipped shape is one `g3.2xlarge` control plane and three `g3.2xlarge` workers. The autoscaler adds and removes instances between `minWorkers` and `maxWorkers` from `config.yaml`. To set a count by hand:
 
-- **Managed mode:** Civo owns the node pool. Resize it yourself; the Adhar autoscaler does not act.
-- **Compute mode:** the autoscaler adds and removes instances between `minWorkers` and `maxWorkers` from `config.yaml`. To set a count by hand:
+```bash
+adhar cluster scale adhar --workers 3 --env dev -f config.yaml
+```
 
-  ```bash
-  adhar cluster scale adhar --workers 5 --env dev -f config.yaml
-  ```
+After any scale, the DNS records are rewritten so they list the current nodes.
 
 Too few workers shows up like this, in this order:
 
-- Pods `Pending` with `Insufficient cpu`, `Insufficient memory` or `Too many pods`. In compute mode the autoscaler treats all three as a reason to add a worker.
-- `RAM MB quota limit exceeded` from Civo, when the account (not the cluster) runs out.
+- Pods `Pending` with `Insufficient cpu`, `Insufficient memory` or `Too many pods`. The autoscaler treats all three as a reason to add a worker.
+- A quota error from Civo, when the account (not the cluster) runs out. Disk is usually the first limit.
 - Full nodes. The eBPF observability agents are killed first (SystemOOM), and the node flips to `NotReady`.
 
 ### Upgrade
@@ -328,21 +324,18 @@ adhar down -f config.yaml --env dev --purge-orphaned-volumes
 
 | Created by | Resource | Removed by teardown |
 |---|---|---|
-| provider (compute) | instances, firewall, network, SSH key | yes |
-| provider (managed) | the Civo Kubernetes cluster | yes, **after** the cleanups below |
-| Civo CCM | one load balancer per `LoadBalancer` Service | yes |
-| Civo CSI (managed) | volumes linked to the cluster | yes, no flag needed |
-| CSI driver | unattached `pvc-*` volumes nobody claims | only with `--purge-orphaned-volumes` |
+| provider | instances, firewall, network, SSH key | yes |
+| provider (highly available control plane) | the API load balancer `adhar-<cluster>-api` | yes, found by its exact name |
+| an earlier cluster | unattached `pvc-*` volumes nobody claims | only with `--purge-orphaned-volumes` |
 | anything | a volume attached elsewhere, or tagged for another cluster | never |
 
-Teardown removes what the in-cluster controllers created **before** it deletes the cluster or network, because those resources are found through the cluster record. Volumes left behind count against your volume quota and can block the next create.
+A compute cluster makes no Civo volumes of its own, so there are none to delete. Load balancers are removed **before** the network, because a load balancer holds a reference to it.
 
-Load balancers are matched by **identity, not by name prefix**: the cluster's instance tag, an instance name or IP, its Civo cluster id, or a name exactly equal to the cluster's. A load balancer that belongs to a cluster with a similar name is never touched.
+Load balancers are matched by **identity, not by name prefix**: the cluster's instance tag, an instance name or IP, or the exact name `adhar-<cluster>-api`. A load balancer that belongs to a cluster with a similar name is never touched.
 
 **Check** that nothing is still costing money:
 
 ```bash
-civo kubernetes list
 civo instance list
 civo loadbalancer list
 civo volume list
@@ -351,21 +344,20 @@ civo network list
 
 ### Cost
 
-While the cluster runs you pay for nodes (in compute mode also the control-plane instance), volumes, and the load balancer Civo's CCM creates. What changes the bill most: `maxWorkers`, `nodeCount`, and running `adhar down` when you are done.
+While the cluster runs you pay for the control-plane and worker instances. A highly available control plane adds two more instances and one load balancer. Civo publishes no price API, so `adhar cost` reads OpenCost. What changes the bill most: `maxWorkers`, `nodeCount`, and running `adhar down` when you are done.
 
 ## Troubleshooting
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| Managed create fails on the size | A `g3.*` instance size in managed mode | Use `g4s.kube.*` / `g3.k3s.*` / `g4m.kube.*` |
-| Create fails after the network exists, on `invalid size` | The size or image does not exist in that region | `civo size ls` and `civo diskimage ls` **before** the run |
-| `clusterMode "k3s" names a cloud service` | An old config spelling | `clusterMode: managed` |
-| `CIVO_TOKEN environment variable is not set` / `Civo token is required` | Token not exported, or `useEnvironment: true` missing | Export `CIVO_TOKEN` and set `useEnvironment: true` |
-| `adhar up` stops at the start, naming a limit | The quota check found a shortfall | Raise the limit, lower `nodeCount`, or pick a smaller size |
-| Compute: nodes keep `…/uninitialized`, or no URL answers | An older build installed the Civo CCM, or ran without the host-network Gateway | Use a current build, or switch to `clusterMode: managed` |
-| Compute control plane stops answering API and SSH mid-sync | A `g3.medium` (4 GB) control plane | `controlPlaneMachineType: g3.large` |
-| Gateway Service stuck `Pending`, platform otherwise fine | Load-balancer quota used up (not a blocking check) | Free or raise the load-balancer quota |
-| Create fails on `Requested volume would exceed volume count limit quota` | Unattached volumes left on the account | `civo volume list`; delete unattached `pvc-*` volumes, or `adhar down --purge-orphaned-volumes` |
+| Preflight `✖ Civo control plane` | `clusterMode: managed`, which Civo's hosted control plane cannot carry | `clusterMode: compute` |
+| Preflight fails on the size | A `*.kube.*` size in compute mode, or a size the region does not offer | Use a `g3.*` instance size from `civo size ls` |
+| `clusterMode "k3s" names a cloud service` | An old config spelling | `clusterMode: compute` |
+| `CIVO_TOKEN environment variable is not set` / `Civo token is required` | Token not exported | Export `CIVO_TOKEN` in the shell that runs `adhar up` |
+| Preflight `✖` naming cores, RAM or disk | The quota does not hold the cluster at `maxWorkers` | Lower `maxWorkers` to the number the fix line names, or ask Civo for a raise |
+| Preflight `✖ Civo load-balancer quota` | `enableHAMode: true` asks for three control planes behind a load balancer, and none is left | Free a load balancer, or set `controlPlaneReplicas` to `"1"` |
+| Nodes keep `…/uninitialized`, or no URL answers | An older build installed the Civo CCM, or ran without the host-network Gateway | Use a current build and run `adhar up` again |
+| Control plane stops answering API and SSH mid-sync | A control plane smaller than 4 vCPU / 8 GB | `controlPlaneMachineType: g3.2xlarge` |
 | Browsers warn on every URL | `dnsProvider` is not `civo`/`cloudflare`, or the delegation is not live | Fix the zone; cert-manager retries by itself |
 
 ## Next steps

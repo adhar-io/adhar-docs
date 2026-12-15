@@ -26,7 +26,7 @@ ngb-model-steps
 - **A cloud platform**, or one you are about to build, from a `config.yaml` as in [Configuration](/docs/getting-started/configuration). Models are off on a local Kind platform: a laptop has no room for them.
 - **Platform admin access with `kubectl`.** Platform models live in `adhar-system`. Check: `kubectl auth can-i create models.platform.adhar.io -n adhar-system` says `yes`.
 - **The `adhar` CLI, signed in.** Run `adhar auth login`, then check with `adhar auth whoami`. The AI gateway accepts only a signed-in caller.
-- **Room on the models pool.** The built-in catalogue uses about 4.5 CPU and 49 GiB of a 64 GiB CPU models node. `assistant` asks for 1 CPU and 6 GiB more, which still fits.
+- **Room on the models pool.** The built-in catalogue asks for 7 CPU and 49 GiB, which fills one CPU models node (8 vCPU, 64 GiB). `assistant` asks for 1 CPU and 6 GiB more, so on a CPU pool give it room first: set `nodes: 2` in Step 1, or leave a catalogue entry you do not use out of `catalog`.
 
 ## Step 1 — Turn on model hosting
 

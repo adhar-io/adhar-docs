@@ -19,25 +19,33 @@ npa-provider-boundary
 
 | Provider | Key | Shipped `clusterMode` | Managed option | Credentials | Trusted wildcard certificate | Status |
 |---|---|---|---|---|---|---|
-| [Local (Kind)](/docs/providers/local-kind) | `kind` | local containers | n/a | none | no, self-signed only | `status:complete` |
+| [Local (Kind)](/docs/providers/local-kind) | `kind` | local containers | n/a | none | no public certificate; signed by a local CA that your machine trusts | `status:complete` |
 | [DigitalOcean](/docs/providers/digitalocean) | `digitalocean` | `compute` (droplets) | DOKS | `DIGITALOCEAN_ACCESS_TOKEN` | yes | `status:complete` |
 | [Google Cloud](/docs/providers/gcp) | `gcp` | `compute` (GCE) | GKE | service-account key file, or Application Default Credentials | yes, needs a key file | `status:complete` |
-| [AWS](/docs/providers/aws) | `aws` | `compute` (EC2) | EKS | `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` (static keys recommended), or the default AWS credential chain | yes, needs static keys | `status:in-progress` |
-| [Azure](/docs/providers/azure) | `azure` | `compute` (VMs) | AKS | a service principal (required in compute mode); `az login` as a fallback | yes | `status:in-progress` |
-| [Civo](/docs/providers/civo) | `civo` | **`managed`** (k3s) | k3s | `CIVO_TOKEN` | yes, through a webhook solver | `status:in-progress` |
-| [Custom / on-prem](/docs/providers/custom) | `custom` | `compute` (your hosts) | n/a (`provided` adopts an existing cluster) | an SSH key to your machines | through another `dnsProvider`, or your own certificate | `status:in-progress` |
+| [AWS](/docs/providers/aws) | `aws` | `compute` (EC2) | EKS | `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` (static keys recommended), or the default AWS credential chain | yes, needs static keys | `status:complete` |
+| [Azure](/docs/providers/azure) | `azure` | `compute` (VMs) | AKS | a service principal (required in compute mode); `az login` as a fallback | yes | `status:complete` |
+| [Civo](/docs/providers/civo) | `civo` | `compute` (instances) | none: Civo's managed k3s is refused for the platform cluster | `CIVO_TOKEN` | yes, through a webhook solver | `status:complete` |
+| [Custom / on-prem](/docs/providers/custom) | `custom` | `compute` (your hosts) | n/a (`provided` adopts an existing cluster) | an SSH key to your machines | through another `dnsProvider`, or your own certificate | `status:complete` |
 
-- `status:complete`: the provider runs the platform end to end. It can create, scale, upgrade and tear down.
-- `status:in-progress`: the provider is built and passes config validation and `--dry-run`, but has not yet been run end to end. Treat a first deployment there as a bring-up exercise.
+`status:complete` means the provider has run the platform end to end. Not every cluster mode on every provider has, so check the mode you plan to use:
+
+| Cluster mode | Status | Notes |
+|---|---|---|
+| `compute` (kubeadm on machines Adhar creates) | `status:complete` | Every cloud, and your own hosts with `custom` |
+| `managed` (EKS, AKS, GKE, DOKS) | `status:complete` | DOKS is created with DigitalOcean's high-availability control plane |
+| `managed` on Civo (k3s) | `status:blocked` | The preflight refuses it. See [Civo](/docs/providers/civo#why-managed-k3s-is-refused) |
+| `provided` (install onto a cluster you already have) | `status:in-progress` | Built; treat a first run as a bring-up exercise |
+| Several control planes in `compute` mode | `status:in-progress` | Built; see [Highly available control plane](#highly-available-control-plane) |
 
 **Pick by what you are doing:**
 
 - Learning, developing, demoing, CI → **Kind**. It is free and needs no credentials.
 - First cloud deployment → **DigitalOcean**.
 - Data/ML workloads, or you already use GCP → **GCP**.
-- Cheap, short-lived dev and staging clusters → **Civo**, in managed mode.
+- Cheap, short-lived dev and staging clusters → **Civo**.
 - You already use AWS or Azure → **AWS** / **Azure**.
 - Hardware you already own → **custom**.
+- You want the cloud to run the Kubernetes control plane → AWS, Azure, GCP or DigitalOcean with `clusterMode: managed`.
 - A cluster someone else already built → any provider with `clusterMode: provided`.
 
 ## How it works
@@ -82,11 +90,11 @@ dp-cluster-modes
 
 | Provider | `compute` (Adhar builds it) | `managed` (the cloud runs it) |
 |---|---|---|
-| `digitalocean` | Droplets + kubeadm | DOKS |
-| `civo` | Instances + kubeadm (host-network Gateway, no CCM) | k3s, **the shipped default**, because Civo's CCM only works on its managed clusters |
+| `digitalocean` | Droplets + kubeadm | DOKS, with the high-availability control plane (a flat monthly fee; `config.controlPlaneHA: false` declines it) |
+| `civo` | Instances + kubeadm (host-network Gateway, no CCM) | k3s: **refused by the preflight**, because Civo's hosted control plane runs out of memory on the platform's CRDs |
 | `aws` | EC2 + kubeadm | EKS (needs the `aws` CLI for `eks get-token`) |
 | `azure` | VMs + kubeadm | AKS (BYO CNI; Cilium from the bootstrap) |
-| `gcp` | GCE + kubeadm | GKE (needs `gke-gcloud-auth-plugin`) |
+| `gcp` | GCE + kubeadm | GKE (needs `gke-gcloud-auth-plugin`, and `roles/container.admin` on the service account) |
 | `custom` | Your machines + kubeadm | not applicable |
 | `kind` | Local containers | not applicable |
 
@@ -96,12 +104,43 @@ dp-cluster-modes
 - Adhar controls the nodes: the kubelet flags, and the containerd trust that lets nodes pull images built in the in-cluster Harbor.
 - It is the only mode where the autoscaler can add a worker. It creates a machine and runs `kubeadm join` on it, which a managed node pool does not allow.
 
-`provided` installs onto a cluster that already exists, through your kubeconfig. The cluster needs:
+`managed` uses the cloud's hosted Kubernetes. Adhar creates the cluster through the cloud's API, and every command works the same way: `adhar up`, `adhar cluster scale`, `adhar cluster upgrade` and `adhar down`. The cloud runs the control plane, so you never size or upgrade a control-plane machine. You resize a managed node pool with `adhar cluster scale`; the node autoscaler does not act on it. Cilium is still the network plugin, and `adhar down` removes the cluster with its disks and addresses. It leaves the DNS records in your zone; the next `adhar up` rewrites them.
 
-- Kubernetes ≥ 1.28, and cluster-admin access.
-- Either Cilium with `gatewayAPI.enabled=true`, or no CNI (network plugin) at all. A cluster with another CNI is refused; Adhar does not replace its networking.
+`provided` installs onto a cluster that already exists, through your kubeconfig. Adhar creates no network, no machines and no control plane. The preflight checks the cluster before anything is installed:
 
-**`adhar down` on a provided cluster deletes nothing.**
+| The cluster needs | If it is missing |
+|---|---|
+| Kubernetes ≥ 1.28, and cluster-admin access | The run stops |
+| Either Cilium with `gatewayAPI.enabled=true`, or no CNI (network plugin) at all | The run stops. A cluster with another CNI is refused; Adhar does not replace its networking |
+| At least one node | The run stops |
+| A default StorageClass | A warning. This mode installs no storage provisioner |
+
+```yaml
+providers:
+  custom:                              # or the cloud that hosts your DNS zone
+    type: custom
+    clusterMode: provided
+    kubeconfig: ~/.kube/config         # default: $KUBECONFIG, then ~/.kube/config
+    kubeContext: my-existing-cluster   # default: the file's current context
+    # edge: hostNetwork                # only when the cluster cannot give a Service a load balancer
+    # edgeAddresses: [203.0.113.10]    # with hostNetwork: the public addresses DNS should point at
+```
+
+`edge` says how the Gateway is reached. `loadBalancer` (the default) expects the cluster to give the Gateway's LoadBalancer Service an address. `hostNetwork` makes Envoy listen on ports 80 and 443 on every node instead. `region` is not needed in this mode. The shipped `examples/provided-config.yaml` is a complete file.
+
+**`adhar down` on a provided cluster deletes nothing.** It reports the cluster as left running and tells you how to remove the platform from it. `--recreate` is refused, and the node autoscaler does not act.
+
+### Highly available control plane
+
+`status:in-progress`
+
+A compute-mode cluster has **one** control plane by default. On AWS, Azure, GCP, DigitalOcean and Civo, `globalSettings.enableHAMode: true` also asks for **three** control planes with stacked etcd, behind an API load balancer that Adhar creates. This is built but has not yet run end to end, so treat it as a bring-up exercise.
+
+- To keep one control plane on a platform with `enableHAMode: true`, add `- { key: controlPlaneReplicas, value: "1" }` to the environment's `clusterConfig`.
+- Config validation currently rejects a `controlPlaneReplicas` above 1, so `enableHAMode` is the way to ask for three.
+- A cluster built with one control plane cannot become highly available in place. Build a new cluster.
+- Size your quota for every control plane, plus the load balancer.
+- Managed and provided clusters are not affected: the cloud, or you, run their control planes. On `custom`, the control planes are the hosts you list in `masterIPs`.
 
 > **Note:** The old per-cloud spellings (`eks`, `aks`, `gke`, `doks`, `k3s`, `cluster_mode: k3s`) and the `useManagedK8s` setting are **rejected** with a message naming the new value. They are not converted for you.
 
@@ -110,9 +149,9 @@ dp-cluster-modes
 | Layer | The same everywhere | What the provider decides |
 |---|---|---|
 | Node preparation | containerd, pinned kubeadm stream, swap off, Cilium images pre-pulled | which image and size |
-| Network plugin (CNI) | Cilium with `kubeProxyReplacement` | nothing (Civo managed: Civo installs it, Adhar leaves it) |
+| Network plugin (CNI) | Cilium with `kubeProxyReplacement` | nothing. A `provided` cluster that already runs Cilium keeps it as configured |
 | Cloud integration | one shared step runner, safe to re-run, named failures | which CCM and CSI driver, if any |
-| Storage | `adhar-local` default, `adhar-block` second | the CSI driver and its attach limit |
+| Storage | `adhar-local` default, `adhar-block` second (GKE keeps its own disk class as the default) | the CSI driver and its attach limit |
 | Kubernetes version | `--kube-version` > `clusterConfig.kubeVersion` > v1.37.0; new nodes copy the control plane | managed-mode version names |
 | Machine sizes | `controlPlaneMachineType` and `workerMachineType` size each role; `adhar config validate` warns about a control plane under 4 vCPU / 32 GiB | the default size names |
 | Autoscaling | one controller for every cloud | whether `NodeRemover` exists |
@@ -140,11 +179,11 @@ A cloud platform serves its own [self-hosted models](/docs/core-concepts/models)
 
 | Cloud | CPU machine | Smallest GPU machine | GPU quota to raise | Rule worth knowing |
 |---|---|---|---|---|
-| GCP | `n2-highmem-8` | `a2-ultragpu-1g` (1 × A100 80 GB) | `NVIDIA_A100_80GB_GPUS` in the region, and `GPUS_ALL_REGIONS` | The 200 GB `pd-balanced` disk counts against `SSD_TOTAL_GB`. GKE installs its own NVIDIA device plugin |
+| GCP | `n2-highmem-8` | `a2-ultragpu-1g` (1 × A100 80 GB) | `NVIDIA_A100_80GB_GPUS` in the region, and `GPUS_ALL_REGIONS` | The `pd-balanced` disk (100 GB on the CPU machine, 200 GB on a GPU machine) counts against `SSD_TOTAL_GB`. GKE installs its own NVIDIA device plugin |
 | AWS | `r6i.2xlarge` | `p5.4xlarge` (1 × H100) | `L-417A185B` Running On-Demand P instances, in vCPUs | `p5.4xlarge` is On-Demand only in `eu-west-2`, `ap-south-1`, `ap-southeast-3`, `ap-northeast-1` and `sa-east-1` |
-| Azure | `Standard_E8bds_v5` | `Standard_NC24ads_A100_v4` (1 × A100 80 GB) | The size's family vCPUs, and Total Regional vCPUs | The disk is 256 GiB Premium SSD |
+| Azure | `Standard_E8bds_v5` | `Standard_NC24ads_A100_v4` (1 × A100 80 GB) | The size's family vCPUs, and Total Regional vCPUs | The disk is Premium SSD: 128 GiB on the CPU machine, 256 GiB on a GPU machine |
 | DigitalOcean | `m-8vcpu-64gb` | `gpu-h100x1-80gb` | None published: the size must be in your account's size list | GPU droplets exist only in `nyc2`, `ams3` and `tor1` |
-| Civo | compute `g3.2xlarge` (32 GB); managed `g4c.kube.large` | managed only: `an.g1.l40s.kube.x1` (1 × L40S 48 GB) | Off on a new account; ask Civo support | The compute-mode CPU machine is too small for the default catalogue, so `auto` builds no pool there |
+| Civo | `g3.2xlarge` (32 GB) | none in compute mode | n/a | The CPU machine is too small for the default catalogue, so `auto` builds no pool |
 
 - **Kind** has no models pool, and models are off there.
 - **`clusterMode: provided`** builds no pool: label and taint one of your nodes yourself to serve models.
@@ -170,7 +209,7 @@ Every machine type, quota and rule is in the [Model API reference](/docs/referen
 Two abilities are **optional**:
 
 - **`NodeRemover`** removes one *named* worker. The autoscaler needs it to retire the emptiest node that is safe to drain. Without it, `ScaleNodeGroup` only sets a count and removes the highest-numbered machine, so automatic scale-down is not supported.
-- **`Preflighter`** replaces the generic checks with ones that understand the cloud's own quotas and errors. AWS and Azure have it. GCP and Civo run their quota checks inside the create, before anything is made.
+- **`Preflighter`** replaces the generic checks with ones that understand the cloud's own quotas and errors. AWS, Azure, GCP and Civo have it.
 
 A provider that cannot do something returns a clear "not supported" error.
 
@@ -288,6 +327,24 @@ On a compute-mode cloud with autoscaling on in `config.yaml`, the worker count m
 
 `cluster scale` and `cluster upgrade` search every provider in the file when you leave out `-p`. For `scale`, `--env` names the environment that built the cluster, so its region and sizes apply as they did at `adhar up`. Pass it when several environments share one cluster, which is the default.
 
+### Block volumes on teardown
+
+A cloud disk outlives the machine it was attached to. So `adhar up` gives each cluster an **install id**, and the cloud's CSI driver marks every volume it creates with it. `adhar down` uses the id to find this cluster's volumes and nobody else's:
+
+1. It deletes the cluster.
+2. Once the machines are gone, it deletes the volumes that carry the install id. Your one confirmation at the start covers them.
+3. It reads each volume back, and reports it deleted only when the cloud says it is gone.
+
+| Flag | Effect |
+|---|---|
+| `--keep-volumes` | Keep the cluster's volumes and their data, and print how to delete them later |
+| `--purge-orphaned-volumes` | Also delete unattached `pvc-*` volumes in the region that no cluster claims. Use it only when no other Kubernetes cluster uses the region. It never takes a volume that carries an install id |
+| `--yes` / `--force` | Skip the confirmation |
+
+On AKS, Azure deletes a managed cluster's disks together with the cluster, so `--keep-volumes` is refused there. On a `provided` cluster nothing is deleted at all.
+
+### Batch pools
+
 An environment can also have a **batch pool**: a separate group of nodes that only batch jobs use, so a big nightly job never squeezes the platform's own pods. You declare it with `batchPool` (`machineType`, `minNodes`, `maxNodes`) on the environment; with autoscaling on, the autoscaler grows the pool only for batch demand. Scale it by hand with `--node-group batch`. Kind, custom and `provided` clusters cannot have one.
 
 > **Warning:** `adhar down --env dev` removes the cluster, not only the `dev` namespace. With the default `isolation: namespace`, `dev`, `test` and `prod` all live on the one cluster `adhar`, so tearing down any of them deletes all three. If you passed `--name` to `adhar up`, pass the same `--name` to `adhar down`.
@@ -297,6 +354,8 @@ An environment can also have a **batch pool**: a separate group of nodes that on
 | Symptom | Cause | Fix |
 |---|---|---|
 | `useManagedK8s has been removed` / `clusterMode "eks" names a cloud service` | An old config spelling | `clusterMode: managed` (or `compute`) |
+| Preflight `✖ Civo control plane` | `clusterMode: managed` on Civo | `clusterMode: compute` |
+| A `controlPlaneReplicas` above 1 fails validation | Config validation accepts only one control plane there | Remove it; `enableHAMode: true` asks for three in compute mode |
 | `No clusters found` on a cloud you know has one | `adhar cluster list` without `--file` loads the default config and asks no provider | Pass `--file <config>` to `list`, `scale`, `upgrade`, `delete` |
 | `adhar down` deletes nothing on a cloud environment | With no `--file` it only looks at Kind | Pass `--file` and `--env` |
 | `down` prints `Nothing was deleted.` and names providers | The file does not define the provider that built the cluster | Use the file you ran `up` with |

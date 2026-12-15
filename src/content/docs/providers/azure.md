@@ -9,8 +9,6 @@ path: "/docs/providers/azure"
 
 Run Adhar on Azure, on Azure virtual machines. Use it when your team already works in Azure. You register resource providers, raise two vCPU quotas, pick a VM size you can launch, delegate an Azure DNS zone, create one service principal, write one `config.yaml` and run `adhar up`. This page then shows how to check, scale, upgrade and tear the cluster down.
 
-> **Note:** This provider is `status:in-progress`. It is built, passes config validation and `--dry-run`, and shares its kubeadm steps with the other clouds, but has not yet run end to end. Treat a first run as a bring-up exercise.
-
 On Azure, `adhar up` checks more before it starts than on any other cloud: the resource group, the in-cluster credential, resource-provider registration, VM-size availability and both vCPU limits. If a check fails, nothing is created.
 
 ## At a glance
@@ -18,7 +16,7 @@ On Azure, `adhar up` checks more before it starts than on any other cloud: the r
 | | |
 |---|---|
 | **Provider key** | `azure` |
-| **Status** | `status:in-progress` |
+| **Status** | `status:complete` |
 | **Default model** | Azure VMs + kubeadm (`clusterMode: compute`; Canonical Ubuntu 22.04 LTS by default, containerd, Cilium from the bootstrap) |
 | **Other modes** | `managed` = AKS (BYO CNI) · `provided` = an existing cluster |
 | **Kubernetes** | `v1.37.0` unless pinned with `--kube-version` or `clusterConfig.kubeVersion` |
@@ -102,13 +100,13 @@ done
 
 ### vCPU quota
 
-Azure counts vCPU twice: **Total Regional vCPUs** and a per-family quota. For the `Standard_E4bds_v5` the example uses, the family is `standardEBDSv5Family`. A create can fail on either, and a new subscription starts at 4 total regional vCPUs.
+Azure counts vCPU twice: **Total Regional vCPUs** and a per-family quota. For the `Standard_E4bds_v5` and `Standard_E8bds_v5` sizes the example uses, the family is `standardEBDSv5Family`. A create can fail on either, and a new subscription starts at 4 total regional vCPUs.
 
 ```bash
 az vm list-usage --location centralindia -o table
 ```
 
-Ask for enough for the cluster's **maximum**. The shipped config runs one `Standard_E4bds_v5` control plane plus up to ten `Standard_E4bds_v5` workers: 4 + (10 × 4) = **44 vCPU** on both meters. A lower `maxWorkers` needs less.
+Ask for enough for the cluster's **maximum**. The shipped config runs one `Standard_E4bds_v5` control plane (4 vCPU), up to four `Standard_E8bds_v5` workers (8 vCPU each) and the 8-vCPU models node: 4 + (4 × 8) + 8 = **44 vCPU** on both meters. When a quota is short, the preflight names the `maxWorkers` that would fit.
 
 > **Note:** Don't size the quota for the starting node count. The cluster boots, the packages need more, the autoscaler asks, and the limit says no.
 
@@ -163,15 +161,13 @@ You can skip DNS. The platform runs self-signed, and cert-manager issues a trust
 Start from the shipped example `examples/azure-config.yaml` and change `defaultHost`, `email`, the IDs and the region. Here it is, shortened, with a comment on each important line:
 
 ```yaml
-apiVersion: v1alpha1
-kind: Config
-
 globalSettings:
   adharContext: adhar-mgmt
   defaultHost: platform.example.com       # your delegated Azure DNS zone; every URL ends in this
   defaultHttpPort: 80
   defaultHttpsPort: 443                   # a real load balancer is in front, so URLs need no port
-  enableHAMode: false                     # extra platform copies only; one control plane either way
+  enableHAMode: false                     # true: extra platform copies, and in compute mode
+                                          # three control planes (see below)
   email: admin@example.com                # Let's Encrypt expiry notices
   dnsProvider: azure                      # Azure DNS for DNS records + DNS-01; `none` = self-signed
 
@@ -187,20 +183,18 @@ providers:
     clusterMode: compute                  # VMs + kubeadm; `managed` = AKS; `provided` = existing
     config:
       subscriptionId: <subscription-id>
-      dnsResourceGroup: adhar-rg          # the group holding the DNS zone
       resourceGroup: adhar-rg             # where the cluster lives (here: with its zone); must exist
-      location: centralindia              # must equal `region`
-      vmSize: Standard_E4bds_v5           # the control-plane size: 4 vCPU / 32 GiB
-      diskType: Premium_LRS               # OS disk type of every VM
-      diskSizeGb: 256                     # OS disk size of every VM
+      dnsResourceGroup: adhar-rg          # the group holding the DNS zone
       vnetCidr: 10.30.0.0/16              # private network range; must not overlap the pod range
       subnetCidr: 10.30.1.0/24
+      controlPlaneMachineType: Standard_E4bds_v5   # 4 vCPU / 32 GiB (the default)
+      workerMachineType: Standard_E8bds_v5         # 8 vCPU / 64 GiB (the default)
+      diskSizeGb: 256                     # OS disk size of every VM
+      diskType: Premium_LRS               # OS disk type of every VM
 
 environmentTemplates:
-  dev-defaults:
-    clusterConfig:
-      - { key: autoScale, value: "true" }
-    coreServices:                         # may not be empty; recorded, otherwise has no effect
+  defaults:
+    coreServices:                         # may not be empty; has no effect at install
       cilium:
         chart: { repoURL: https://helm.cilium.io/, name: cilium, version: 1.15.7 }
 
@@ -209,24 +203,20 @@ environments:                             # dev, test and prod: namespaces on ON
     isolation: namespace                  # the default; `cluster` = a cluster of its own
     type: non-production
     provider: azure                       # must match the provider block above
-    region: centralindia
-    template: dev-defaults
+    template: defaults
     clusterConfig:
-      - { key: name,        value: adhar-dev }
-      - { key: machineType, value: Standard_E4bds_v5 }   # the worker size: 4 vCPU / 32 GiB
-      - { key: nodeCount,   value: "2" }                 # workers at creation
-      - { key: diskSizeGb,  value: "100" }               # recorded; VM disks follow config.diskSizeGb
-    autoscaling: { enabled: true, minWorkers: 2, maxWorkers: 10 }   # maxWorkers = spend and quota ceiling
+      - { key: name,      value: adhar-dev }   # the Cilium cluster-mesh name, not the cluster name
+      - { key: nodeCount, value: "2" }         # workers at creation
+    autoscaling: { enabled: true, minWorkers: 2, maxWorkers: 4 }   # maxWorkers = spend and quota ceiling
   # test: same as dev except name: adhar-test
-  # prod: as dev, but name: adhar-prod, type: production, nodeCount: "5",
-  #       autoscaling minWorkers: 3
+  # prod: same except name: adhar-prod, type: production and nodeCount: "3"
 ```
 
 ### What the main fields mean
 
 | Field | Meaning |
 |---|---|
-| `config.vmSize` / `clusterConfig.machineType` | `clusterConfig.machineType` sizes the workers. `config.vmSize` is the older single size: it sizes every VM nothing more specific sizes, which here is the control plane. To size each role by name, set `controlPlaneMachineType` and `workerMachineType` under `config:`. Without any of them the control plane is `Standard_D4s_v5` (16 GiB), which `adhar config validate` warns is under the 32 GiB it needs. |
+| `config.controlPlaneMachineType`, `config.workerMachineType` | The size of each role, set once for the whole cluster. The defaults are `Standard_E4bds_v5` and `Standard_E8bds_v5`. An environment's `clusterConfig.machineType` overrides the worker size. `config.vmSize` is the older single size: it sizes every VM that nothing more specific sizes. |
 | `config.diskSizeGb`, `config.diskType` | Azure reads disk settings from the provider `config:` block only. A `diskSizeGb` in an environment's `clusterConfig` is recorded but never reaches a disk. |
 | `config:` keys | Matched ignoring case and separators. |
 | `clusterMode` | `compute`, `managed` or `provided`. `clusterMode: aks` and `useManagedK8s: true` are **rejected** with a message naming `managed`. |
@@ -248,7 +238,7 @@ The file wins because a stale or cut-off `AZURE_CLIENT_SECRET` looks exactly lik
 | Node | Size | Why |
 |---|---|---|
 | Control plane | 4 vCPU / 32 GiB (`Standard_E4bds_v5`) | The platform has many CRDs, which makes a smaller API server unstable: with 2 vCPU the controllers lose leader election. Several platform DaemonSets and `adhar-controller-manager` also run on the control plane. |
-| Workers | 4 vCPU / 32 GiB (`Standard_E4bds_v5`), at least two | With one worker, evictions and drains have nowhere to go. The kubeadm path raises kubelet `maxPods` to 250 so pod count is not the first limit. |
+| Workers | 8 vCPU / 64 GiB (`Standard_E8bds_v5`), at least two | With one worker, evictions and drains have nowhere to go. The kubeadm path raises kubelet `maxPods` to 250 so pod count is not the first limit. |
 | OS disk | 256 GiB Premium SSD | The image cache and every node-local volume share this disk. Too small, and the node gets a `disk-pressure:NoSchedule` taint. `StandardSSD_LRS` is cheaper, but its speed limit shows up as etcd delays. |
 
 ### Storage
@@ -264,9 +254,22 @@ Azure data disks are the alternative, and Azure limits data disks per VM: **4 on
 
 A node-local volume does **not** survive losing its node. Data is kept safe by CNPG replication plus backups to object storage. To use a data disk for one claim, set `storageClassName: adhar-block`.
 
+### Highly available control plane
+
+`status:in-progress`
+
+A compute-mode cluster has one control plane by default. With `enableHAMode: true` it asks for **three**, with stacked etcd, behind an Azure Standard Load Balancer named `<cluster>-api-lb` on the public IP `<cluster>-api-pip`. This path is built but has not yet run end to end.
+
+- Every control plane is a `controlPlaneMachineType` VM and counts against both vCPU quotas.
+- To keep one control plane with `enableHAMode: true`, add `- { key: controlPlaneReplicas, value: "1" }` to the environment's `clusterConfig`.
+- A cluster built with one control plane cannot become highly available in place. If you turn `enableHAMode` on for such a cluster, set `controlPlaneReplicas` to `"1"`, or build a new cluster.
+- AKS ignores this setting: Azure runs that control plane.
+
 ### Use managed AKS instead
 
-AKS is Azure's managed Kubernetes. Change one line:
+`status:complete`
+
+AKS is Azure's managed Kubernetes. Azure runs the control plane, and every Adhar command works the same way. Change one line:
 
 ```yaml
 providers:
@@ -282,6 +285,15 @@ Managed mode creates the resource group (or uses the one you set), then:
 - one agent pool per node group. The first is the System pool. Names are cut to AKS's 12 lowercase letters and digits
 
 The kubeconfig is the cluster-admin credential AKS issues. Adhar asks for no paid AKS tier, so the cluster uses AKS's default tier; check current AKS pricing before you rely on it.
+
+What differs from compute mode:
+
+- **One more resource provider.** Register `Microsoft.ContainerService` (`az provider register --namespace Microsoft.ContainerService`). The preflight checks it.
+- **No service principal is needed inside the cluster.** Azure assigns the cluster its own identity.
+- **Scaling is by hand.** Resize an agent pool with `adhar cluster scale`. The Adhar autoscaler does not act on a managed pool.
+- **Disks go with the cluster.** AKS keeps a cluster's disks in its node resource group, and Azure deletes that group together with the cluster. So `adhar down --keep-volumes` is refused on AKS before anything is deleted.
+
+Node-local `adhar-local` is the default StorageClass here too.
 
 ## Deploy
 
@@ -315,7 +327,7 @@ preflight ● vCPU quota (Total Regional vCPUs): limit 64, cluster needs 44
             at full size
 ```
 
-The preflight checks the regional total. The family quota is checked at the start of the create, still before anything exists.
+The preflight checks both meters: the regional total and the VM family.
 
 Then the CLI shows the same checklist as on every cloud, with `Cloud cluster` reading `adhar · azure · centralindia`. After the first nodes join, compute mode installs:
 
@@ -386,18 +398,21 @@ On a cloud the `AdharPlatform` resource is named after the environment you built
 
 ```bash
 adhar down -f config.yaml --env dev
-adhar down -f config.yaml --env dev --purge-orphaned-volumes
+adhar down -f config.yaml --env dev --keep-volumes             # keep the cluster's disks (compute mode)
+adhar down -f config.yaml --env dev --purge-orphaned-volumes   # also sweep unmarked leftovers
 ```
 
-`adhar down` shows what it will delete and asks you to type `yes` (skip with `--force`).
+`adhar down` shows what it will delete and asks you to type `yes` (skip with `--yes` or `--force`).
 
 > **Warning:** `--env dev` removes the whole cluster. With `isolation: namespace`, `dev`, `test` and `prod` share the one cluster `adhar`, so tearing down any of them deletes all three. If you passed `--name` to `adhar up`, pass the same `--name` to `adhar down`.
 
 | Case | What happens |
 |---|---|
-| The group has the tag `managedBy=adhar-platform` | The whole group is deleted |
+| The group has the tag `managedBy=adhar-platform` | The whole group is deleted, once the cluster's `adhar-block` disks in it are dealt with: they are found by the cluster's install id (the `adhar-cluster-id` tag) and deleted, or kept with `--keep-volumes` |
+| AKS (`clusterMode: managed`) | Azure deletes the cluster's node resource group, with every disk in it, together with the cluster |
+| A highly available control plane | The API load balancer `<cluster>-api-lb` and its public IP are removed with the other load balancers and addresses |
 | The group was **not** created by Adhar (as in the example, which reuses the DNS group) | The group stays; this cluster's VMs, NICs, load balancers, public IPs, disks, NSGs and VNet are deleted one by one |
-| No local state for the cluster | Adhar finds the cluster again from Azure: VMs tagged `managedBy=adhar-platform` whose names start `<cluster>-master-` or `<cluster>-worker-` |
+| No local state for the cluster | Adhar finds the cluster again from Azure: VMs tagged `managedBy=adhar-platform` that carry the cluster's name |
 | `pvc-*` disks outside the group | Only with `--purge-orphaned-volumes`, and only in the cluster's own location |
 
 An attached disk is never deleted, whatever flags you pass.
@@ -430,7 +445,7 @@ Node-local volumes add nothing beyond that OS disk.
 | Preflight `✖ cloud-provider credential` | No service principal, or `useManagedIdentity` in compute mode | Set `clientId`, `tenantId` and `clientSecretFile` |
 | Gateway Service stuck at `EXTERNAL-IP <pending>` | The principal cannot create load balancers (for example, it is limited to the DNS zone) | Give it Contributor on the cluster's resource group |
 | `AADSTS7000215` invalid client secret | A stale or cut-off `AZURE_CLIENT_SECRET` | Use `clientSecretFile`; it wins over the environment |
-| API server slow; controllers crash on lease renewal | A 2-vCPU control plane | Set `config.vmSize` to a 4-vCPU size (`Standard_E4bds_v5`) |
+| API server slow; controllers crash on lease renewal | A 2-vCPU control plane | Set `config.controlPlaneMachineType` to a 4-vCPU, 32 GiB size (`Standard_E4bds_v5`) |
 | Pods `Pending` with `exceed max volume count` while CPU is idle | The per-VM data-disk limit | Use `adhar-local`, add workers, or choose a larger size |
 | After resizing a VM the attach limit does not change | The CSI driver reads it at startup | Delete that node's `csi-azuredisk-node` pod |
 | Node tainted `disk-pressure` soon after boot | The OS disk is too small for the image cache plus node-local volumes | `config.diskSizeGb: 256` |

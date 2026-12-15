@@ -242,8 +242,10 @@ const DocsShell = ({ registry, brand, versionSource, searchLabel, issuesUrl }: D
       .filter((s) => s.items.length > 0);
   }, [registry.sections, q]);
 
+  // The last crumb is the page itself, so it carries the page's own title
+  // ("CLI Reference") instead of a prettified slug ("Cli").
   const crumbs = pathname.split("/").filter(Boolean).map((p, i, arr) => ({
-    label: decodeURIComponent(p).replace(/-/g, " "),
+    label: (i === arr.length - 1 && i > 0 && entry?.meta.title) || decodeURIComponent(p).replace(/-/g, " "),
     to: "/" + arr.slice(0, i + 1).join("/"),
   }));
 
@@ -275,7 +277,7 @@ const DocsShell = ({ registry, brand, versionSource, searchLabel, issuesUrl }: D
               <span key={c.to} className="flex items-center gap-1.5">
                 <ChevronRight className="w-3 h-3" />
                 {i === crumbs.length - 1 ? (
-                  <span className="capitalize text-foreground">{c.label}</span>
+                  <span className={c.label === entry?.meta.title ? "text-foreground" : "capitalize text-foreground"}>{c.label}</span>
                 ) : (
                   <Link to={c.to} className="-mx-2 px-2 py-3.5 lg:m-0 lg:p-0 capitalize hover:text-primary transition-colors">{c.label}</Link>
                 )}

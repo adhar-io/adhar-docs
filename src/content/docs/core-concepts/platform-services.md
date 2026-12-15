@@ -45,7 +45,7 @@ ncc-gitops-path
 
 Two things to know before you change anything:
 
-- **There is no live switch.** `adhar up` and `adhar upgrade` re-apply the ApplicationSet from the stack, so a `kubectl edit` of the live object is lost on the next run. Change the *source*, then run `adhar upgrade`.
+- **Do not edit the live object.** The profile's ApplicationSet is also stored in the `adhar/packages` repository as `applicationset.yaml`, and Argo CD keeps the live object equal to that file. So a `kubectl edit` is put back. Change the *source*, then run `adhar upgrade`. The Console's Marketplace switches a package with one commit to the same file, and `adhar upgrade` keeps that choice.
 - **Turning a package off deletes it.** Prune is on, so Argo CD uninstalls the package's workloads. PersistentVolumes then follow their reclaim policy, and data can go with them.
 
 ## What a package is
@@ -86,7 +86,7 @@ ds-profiles
 | **local** | `adhar-appset-local.yaml` | Kind, or no provider set | A small chosen core | One Kind node cannot run the full catalogue; it runs out of memory |
 | **production** | `adhar-appset-production.yaml` | Any other provider: AWS, Azure, GCP, DigitalOcean, Civo, custom | Most of the catalogue | All but the packages that clash or are alternatives; each one that is off says why, inline |
 
-Every package is *listed* in both profiles; only the `enabled` flag differs. So "opt-in" means "flip one line", not "find and wire up a tool". Run `adhar stack list --enabled` for what your profile turns on today.
+Every package is *listed* in both profiles. The `enabled` flag is what differs; a few packages also point at a smaller local variant. So "opt-in" means "flip one line", not "find and wire up a tool". Run `adhar stack list --enabled` for what your profile turns on today.
 
 Two rules for edits:
 
@@ -117,7 +117,7 @@ Every platform package installs into the shared **`adhar-system`** namespace (a 
 
 ## The catalogue, by category
 
-The contract knows nine categories, which match the folders on disk. Seven have packages wired in. `backup` and `plugins` exist as folders but hold no wired package (Velero is under `core`).
+The contract knows nine categories. Seven have packages wired in, each with a folder on disk. `backup` and `plugins` hold no package: `plugins` is an empty folder, and `backup` has no folder (Velero is under `core`).
 
 | Category | What it covers | Packages |
 |---|---|---|
@@ -125,7 +125,7 @@ The contract knows nine categories, which match the folders on disk. Seven have 
 | **infrastructure** | Provisioning engines and node runtimes | `crossplane`, `terraform`, `kata-containers`, `gpu-operator` |
 | **security** | Sign-in, secrets, policy, runtime and supply-chain security | `keycloak`, `adhar-local-budget` (on locally only), `openbao`, `vault`, `external-secrets`, `cert-manager`, `kyverno`, `adhar-kyverno-policies`, `adhar-policy-packs`, `adhar-policy-reporter`, `adhar-supply-chain-policies`, `adhar-supply-chain-policies-enforce`, `adhar-tenant-quotas`, `adhar-credential-rotation`, `falco`, `tetragon`, `trivy`, `cosign` |
 | **observability** | Metrics, logs, traces, profiles, network flows, cost, alerts | `kube-prometheus`, `mimir`, `loki`, `tempo`, `alloy`, `faro`, `beyla`, `pyroscope`, `pixie`, `hubble`, `hubble-l7-visibility`, `metrics-server`, `victoria-metrics`, `fluent-bit`, `opencost`, `adhar-cost-governance`, `oncall`, `headlamp`, `langfuse` (AI call tracing) |
-| **application** | Delivery, supply chain, runtimes and developer tools | `tekton`, `buildpack`, `harbor`, `nexus`, `adhar-supply-chain`, `adhar-supply-chain-kyverno`, `adhar-libraries`, `adhar-scorecards`, `adhar-preview-environments`, `adhar-preview-environments-kyverno`, `argo-events`, `argo-rollout`, `argo-workflows`, `temporal`, `kargo`, `keda`, `knative`, `dapr`, `external-dns`, `coder`, `k6`, `litmus`, `n8n`, `posthog`, `plane`, `penpot`, `baserow`, `strapi`, `tolgee`, `tooljet` |
+| **application** | Delivery, supply chain, runtimes and developer tools | `tekton`, `buildpack`, `harbor`, `nexus`, `adhar-supply-chain`, `adhar-supply-chain-kyverno`, `adhar-libraries`, `adhar-scorecards`, `adhar-preview-environments`, `adhar-preview-environments-kyverno`, `argo-events`, `argo-rollout`, `argo-workflows`, `argo-workflows-triggers`, `temporal`, `kargo`, `keda`, `knative`, `dapr`, `external-dns`, `coder`, `k6`, `litmus`, `n8n`, `posthog`, `plane`, `penpot`, `baserow`, `strapi`, `tolgee`, `tooljet` |
 | **data** | Databases, streaming, object storage, lakehouse, ML and BI | `cnpg`, `mongodb`, `mysql-operator`, `mariadb-operator`, `neo4j`, `valkey`, `valkey-admin`, `redis`, `rabbitmq`, `kafka-operator`, `kafka-ui`, `opensearch`, `rustfs`, `minio`, `trino`, `airbyte`, `dagster`, `prefect`, `spark-operator`, `kubeflow`, `jupyterhub`, `mlflow`, `metabase`, `open-metadata`, `libredb-studio` |
 | **ai** | The AI agent layer ([Adhar AI](/docs/core-concepts/adhar-ai)) and model serving ([Self-Hosted Models](/docs/core-concepts/models)) | `adhar-ai`, `agentgateway`, `k8sgpt`, `pr-agent`, `adhar-models`, `llm-d`, `llm-d-cpu`, `llm-d-gpu`, `vllm`, `vllm-cpu`, `vllm-gpu` |
 
@@ -253,7 +253,7 @@ Platform services are also what your apps run on:
   - In **every profile**, the `verify-supply-chain-images` policy (from `adhar-supply-chain`) requires a valid signature on Harbor `library/*` images in workload namespaces. It does not check images from anywhere else, and it skips `adhar-system`.
   - In **production only**, the `adhar-supply-chain-policies` pack adds `verify-image-signatures`, `restrict-image-registries` and `disallow-latest-tag`, each in an Audit and an Enforce version. It is off locally.
 - **Observability:** telemetry is collected automatically. Once a package is on, Grafana sees it. Each organisation's metrics, logs and traces are stored apart; see [Observability](/docs/operations/observability#tenancy-who-sees-which-data).
-- **Workflows:** Argo Workflows (production profile) runs step-by-step jobs, approvals and game days. Temporal (`temporal`, opt-in in both profiles) runs durable workflows that wait on people, timers and signals. See [Workflows](/docs/core-concepts/workflows).
+- **Workflows:** Argo Workflows (production profile) runs step-by-step jobs, approvals and game days. Temporal (`temporal`, on in production, opt-in locally) runs durable workflows that wait on people, timers and signals. See [Workflows](/docs/core-concepts/workflows).
 - **Policy:** Kyverno lets workloads in or turns them away. When an Enforce-mode policy rejects one, the message names the policy.
 - **Self-service infrastructure:** request databases, caches and buckets as [Control Plane](/docs/core-concepts/control-plane) objects.
 - **Readiness:** every 30 minutes, `adhar-scorecards` scores every service 0–100 from signals in the cluster. It writes the `adhar-scorecards` ConfigMap, which the Console reads. To score now and read the result:

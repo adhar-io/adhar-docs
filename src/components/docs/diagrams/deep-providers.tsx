@@ -153,7 +153,7 @@ const KindTopology = topology({
   right: { title: "registry caches ×9", lines: ["adhar-registry-cache-<host>", "registry:3.0.0, volume adhar-registry-cache"] },
   innerLink: "certs.d mirrors",
   networkNotes: [
-    "TLS: the platform's own self-signed certificate — localtest.me is not yours to delegate, so no ACME challenge is possible.",
+    "TLS: a certificate signed by a local CA that adhar up trusts for your user — localtest.me is not yours to delegate, so no ACME challenge is possible.",
   ],
   caption: "adhar down stops the caches and keeps the volume; --purge-image-cache removes both.",
 });
@@ -167,8 +167,8 @@ const DigitalOceanTopology = topology({
   edge: { title: "DigitalOcean load balancer", lines: ["created by the in-cluster CCM", "for the Gateway Service, 80 / 443"] },
   edgeLink: "node ports",
   network: "VPC vpc_cidr 10.3.0.0/16 · cluster firewall",
-  left: { title: "adhar-<cluster>-master-1", lines: ["droplet, kubeadm control plane", "etcd · API server :6443"] },
-  right: { title: "adhar-<cluster>-worker-N", lines: ["droplets, s-8vcpu-16gb", "autoscaled minWorkers…maxWorkers"] },
+  left: { title: "<cluster>-cp-0", lines: ["droplet, kubeadm control plane", "etcd · API server :6443"] },
+  right: { title: "<cluster>-workers-N", lines: ["droplets, g-8vcpu-32gb", "autoscaled minWorkers…maxWorkers"] },
   innerLink: "kubeadm join",
   networkNotes: [
     "Firewall in: 22, 6443, 80, 443, 30000-32767 tcp/udp from anywhere; all tcp/udp inside the cluster.",
@@ -176,7 +176,7 @@ const DigitalOceanTopology = topology({
   ],
   below: [
     { title: "per-cluster SSH key", lines: ["ed25519, ~/.adhar/clusters/<cluster>/"] },
-    { title: "block volumes", lines: ["only for adhar-block claims", "tagged adhar-cluster-<cluster>"] },
+    { title: "block volumes", lines: ["only for adhar-block claims", "tagged adhar-cluster-id:<id>"] },
     { title: "Let's Encrypt", lines: ["DNS-01 via the DO solver", "*.<defaultHost> wildcard"] },
   ],
   belowLabel: "Also in the account",
@@ -192,7 +192,7 @@ const GcpTopology = topology({
   edgeLink: "node ports",
   network: "VPC adhar-vpc · subnet adhar-subnet 10.20.0.0/16 · per-cluster network tag",
   left: { title: "control plane (GCE)", lines: ["Ubuntu 24.04 LTS image family", "ephemeral external IP"] },
-  right: { title: "workers (GCE)", lines: ["e2-standard-8 · pd-standard disk", "SA with cloud-platform scope"] },
+  right: { title: "workers (GCE)", lines: ["e2-highmem-8 · disk_type auto", "SA with cloud-platform scope"] },
   innerLink: "kubeadm join",
   networkNotes: [
     "Firewall: 22 and 6443 (admin_source_ranges, else open), internal from subnet_cidr, HTTP/HTTPS + node ports,",
@@ -208,23 +208,23 @@ const GcpTopology = topology({
 
 const CivoTopology = topology({
   label:
-    "Civo topology in the shipped managed mode: Civo DNS answers for the delegated zone, a Civo load balancer created by Civo's own cloud-controller-manager fronts the Gateway, and the k3s node pool built with Cilium lives in one Civo network.",
+    "Civo topology in the shipped compute mode: Civo DNS answers for the delegated zone with the nodes' public IPs, Envoy on every node serves ports 80 and 443 on the host network as the Cilium Gateway, and the kubeadm control plane and worker instances share one Civo network behind a cluster firewall.",
   client: { title: "you / your users", lines: ["https://console.<defaultHost>"] },
   dns: { title: "Civo DNS zone", lines: ["<defaultHost> (you create it)", "records by external-dns"] },
-  dnsLink: "A → LB IP",
-  edge: { title: "Civo load balancer", lines: ["managed: Civo's CCM creates it", "compute: none — nodes serve :443"] },
+  dnsLink: "A → node IPs",
+  edge: { title: "every node :80 / :443", lines: ["host-network Gateway (Envoy)", "no Civo load balancer"] },
   edgeLink: "Gateway",
-  network: "Civo network adhar-network 10.7.0.0/16",
-  left: { title: "control plane", lines: ["managed: run by Civo (k3s)", "compute: g3.large instance"] },
-  right: { title: "node pool", lines: ["g4s.kube.large (managed)", "CNI: Cilium, no Traefik"] },
-  innerLink: "cluster network",
+  network: "Civo network adhar-network · cluster firewall",
+  left: { title: "control plane", lines: ["g3.2xlarge instance", "kubeadm · API server :6443"] },
+  right: { title: "workers", lines: ["g3.2xlarge instances", "autoscaled minWorkers…maxWorkers"] },
+  innerLink: "kubeadm join",
   networkNotes: [
-    "Compute mode instead opens 22, 6443, 80, 443 and node ports on the cluster firewall and runs a host-network Gateway.",
+    "Firewall in: 22, 6443, 80 and 443 from anywhere; the NodePort range is closed. Storage: adhar-local (node disk) only.",
   ],
   below: [
-    { title: "volumes", lines: ["managed only (Civo CSI)", "account limit e.g. 40"] },
+    { title: "per-cluster SSH key", lines: ["ed25519, ~/.adhar/clusters/<cluster>/"] },
     { title: "DNS-01 webhook", lines: ["okteto civo-webhook 0.5.4", "when dnsProvider: civo"] },
-    { title: "quota preflight", lines: ["instances, CPU, RAM,", "disk, networks"] },
+    { title: "quota preflight", lines: ["cores, RAM and disk,", "counted at maxWorkers"] },
   ],
   belowLabel: "Also in the account",
 });
@@ -240,7 +240,7 @@ const ClusterModes = () => (
     boxW={240}
     heading={["clusterMode", "who builds the cluster · what adhar down removes"]}
     label="The three cluster modes: compute, where Adhar builds the cluster with kubeadm on raw instances and adhar down deletes it; managed, where the cloud's hosted Kubernetes is created through its API and adhar down deletes it; and provided, where the cluster already exists and adhar down deletes nothing."
-    caption="The same three words on every provider. eks / aks / gke / doks / k3s and useManagedK8s are rejected, not mapped."
+    caption="The same three words on every provider. eks / aks / gke / doks / k3s and useManagedK8s are rejected, not mapped. Civo refuses managed for the platform cluster."
     rungs={[
       {
         name: "compute",
@@ -253,7 +253,7 @@ const ClusterModes = () => (
       },
       {
         name: "managed",
-        detail: "EKS / AKS / GKE / DOKS / k3s",
+        detail: "EKS / AKS / GKE / DOKS",
         adds: [
           "Adhar creates the network, then the cloud's control plane + node pools",
           "adhar down deletes all of it · no kubeadm, no node SSH",
@@ -349,34 +349,35 @@ const DigitalOceanSequence = () => (
   />
 );
 
-/* Civo: the shipped managed-mode sequence. */
+/* Civo: the shipped compute-mode sequence. */
 const CivoSequence = () => (
   <Ladder
     width={880}
     boxW={250}
     heading={["stage", "what happens"]}
-    label="The Civo provisioning sequence in the shipped managed mode: preflight confirms the token; the quota check refuses a cluster that will not fit; Civo builds a k3s cluster with Cilium and without Traefik; Civo's own cloud-controller-manager and CSI driver come with it; the platform bootstrap leaves Civo's Cilium in place and installs the Gateway, ArgoCD, Gitea and Crossplane; and ArgoCD syncs the package catalogue."
-    caption="Compute mode replaces the middle two stages with instances + kubeadm and a host-network Gateway."
+    label="The Civo provisioning sequence in the shipped compute mode: preflight confirms the token, the region, the machine sizes and the quota, and refuses managed mode; the network, firewall and SSH key are created; instances are created and prepared; kubeadm init and join run with kube-proxy skipped; no Civo cloud-controller-manager or CSI driver is installed, so storage is node-local; the platform bootstrap installs Cilium with a host-network Gateway, then ArgoCD, Gitea and Crossplane; and ArgoCD syncs the package catalogue."
+    caption="No Civo load balancer is involved: the Gateway listens on :80/:443 on every node."
     rungs={[
-      { name: "preflight", detail: "token works", tone: "primary", adds: ["✖ fail → stop; nothing was created"] },
       {
-        name: "quota check",
-        detail: "GetQuota",
-        adds: ["instances, CPU, RAM, disk, volumes, networks", "a shortfall stops the run and names each limit"],
+        name: "preflight",
+        detail: "token, region, sizes, quota",
+        tone: "primary",
+        adds: ["cores, RAM and disk counted at maxWorkers; clusterMode: managed is refused", "✖ any fail → stop; nothing was created"],
+      },
+      { name: "network", detail: "firewall · SSH key", adds: ["the firewall opens 22, 6443, 80 and 443; a per-cluster ed25519 key is generated"] },
+      {
+        name: "instances",
+        detail: "control plane + workers",
+        adds: ["containerd, pinned kubeadm stream, swap off,", "Cilium images pre-pulled"],
       },
       {
-        name: "Civo k3s cluster",
-        detail: "clusterMode: managed",
-        adds: ["created with Cilium as the CNI; Civo's default marketplace", "apps (Traefik) are not installed"],
-      },
-      {
-        name: "Civo CCM + CSI",
-        detail: "run by Civo",
-        adds: ["a Civo load balancer for the Gateway; Civo volumes for adhar-block"],
+        name: "kubeadm init / join",
+        detail: "kube-proxy skipped",
+        adds: ["no Civo CCM or CSI is installed; adhar-local is the only StorageClass"],
       },
       {
         name: "platform bootstrap",
-        adds: ["finds Cilium present and leaves it; then Gateway → ArgoCD →", "Gitea → Crossplane → seed platform/stack into Gitea"],
+        adds: ["Gateway API CRDs → Cilium (host-network Gateway) → ArgoCD →", "Gitea → Crossplane → seed the stack into Gitea"],
       },
       { name: "GitOps sync", detail: "ArgoCD", tone: "accent", adds: ["packages converge to Synced + Healthy"] },
     ]}
@@ -386,14 +387,14 @@ const CivoSequence = () => (
 /* Custom: how traffic reaches the platform when no cloud can supply a load balancer. */
 const CustomTopology = () => (
   <Flow
-    label="Custom provider topology: clients resolve the platform hostnames through a DNS zone, either one a dnsProvider manages or your own. The records point at every host's IP, or at an optional load balancer you run in front of the hosts. Each host runs Envoy on the host network, bound to ports 80 and 443, as the Cilium Gateway. The cluster is one control-plane host from masterIPs and the worker hosts from workerIPs, built with kubeadm over SSH."
+    label="Custom provider topology: clients resolve the platform hostnames through a DNS zone, either one a dnsProvider manages or your own. The records point at every host's IP, or at an optional load balancer you run in front of the hosts. Each host runs Envoy on the host network, bound to ports 80 and 443, as the Cilium Gateway. The cluster is the control-plane hosts from masterIPs (one, or three, five or seven behind your controlPlaneEndpoint) and the worker hosts from workerIPs, built with kubeadm over SSH."
     caption="No cloud load balancer exists here, so the Gateway binds :80/:443 on every host."
     nodes={[
       { title: "you / your users", lines: ["https://console.<defaultHost>"] },
       { title: "DNS", lines: ["dnsProvider zone,", "or records you manage"] },
       { title: "your load balancer", lines: ["optional", "80 / 443 → every host"], tone: "muted" },
       { title: "every host :80 / :443", lines: ["Envoy on the host network", "(Cilium Gateway)"], tone: "primary" },
-      { title: "cluster", lines: ["masterIPs[0] + workerIPs", "kubeadm over SSH"], tone: "accent" },
+      { title: "cluster", lines: ["masterIPs + workerIPs", "kubeadm over SSH"], tone: "accent" },
     ]}
     edges={[{ label: "resolve" }, { label: "A records" }, { label: "forward", dashed: true }, { label: "routes" }]}
     gap={40}
@@ -406,7 +407,7 @@ const CustomSequence = () => (
     width={880}
     boxW={250}
     heading={["stage", "what happens"]}
-    label="The custom provider sequence: SSH and root checks on every host; node preparation on each host in turn; kubeadm init on the one control-plane host with kube-proxy skipped; kubeadm join on each worker; the local-path provisioner installed as the default StorageClass; the platform bootstrap with a host-network Gateway; and the GitOps sync."
+    label="The custom provider sequence: SSH and root checks on every host; node preparation on each host in turn; kubeadm init on the first control-plane host with kube-proxy skipped; kubeadm join on each worker; the local-path provisioner installed as the default StorageClass; the platform bootstrap with a host-network Gateway; and the GitOps sync."
     caption="Every stage is safe to repeat: prepared hosts, an initialised control plane and joined workers are skipped."
     rungs={[
       {
@@ -613,7 +614,7 @@ const GcpSequence = () => (
 const CliMap = () => (
   <Stack
     width={900}
-    label="The adhar command map, grouped as adhar --help groups it. Develop: ai, application, batch, bucket, cache, database, environment, function, gitops, pipeline, project, release, repo, routes, storage, workflow. Observe: events, get, health, logs, metrics, network, traces. Operate: backup, cluster, restore, scale, upgrade. Administer: auth, compliance, config, controller, cost, down, fleet, policy, secrets, security, stack, up, webhook. Utilities: completion, dev, help, push, version."
+    label="The adhar command map, grouped as adhar --help groups it. Develop: ai, application, batch, bucket, cache, database, environment, function, gitops, pipeline, project, release, repo, routes, storage, workflow. Observe: events, get, health, logs, metrics, network, traces. Operate: backup, cluster, gameday, restore, scale, upgrade. Administer: auth, compliance, config, controller, cost, down, fleet, policy, secrets, security, stack, up, webhook. Utilities: completion, dev, help, push, version."
     caption="adhar <command> --help is authoritative for flags. The binary also answers to a and ad."
     layers={[
       {
@@ -622,7 +623,7 @@ const CliMap = () => (
         tone: "primary",
       },
       { name: "Observe — health, logs, metrics, traces", items: "events · get · health · logs · metrics · network · traces" },
-      { name: "Operate — day-2 operations", items: "backup · cluster · restore · scale · upgrade", tone: "accent" },
+      { name: "Operate — day-2 operations", items: "backup · cluster · gameday · restore · scale · upgrade", tone: "accent" },
       {
         name: "Administer — lifecycle and governance",
         items: "auth · compliance · config · controller · cost · down · fleet · policy · secrets · security · stack · up · webhook",

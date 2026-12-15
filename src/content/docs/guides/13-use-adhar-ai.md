@@ -98,7 +98,7 @@ adhar ai key set --provider anthropic
 **Check:**
 
 ```bash
-adhar ai key status      # which provider slots hold a key; never the key itself
+adhar ai key status      # which provider slots hold a key (never the key itself), and which model answers what
 ```
 
 ## Step 2 — Check `adhar ai status`
@@ -217,7 +217,7 @@ curl -s https://agent.<host>/chat \
   | jq '{kind, text, pull_requests, autonomy}'
 ```
 
-`kind` is `proposed` when a pull request was opened. Add `-k` to `curl` on a local platform with its self-signed certificate.
+`kind` is `proposed` when a pull request was opened. Add `-k` to `curl` on a local platform whose certificate your machine does not trust.
 
 **Check:** in Gitea, the `adhar/packages` (or `adhar/environments`) repository has a new pull request with the label `adhar-ai`, a title starting `[adhar-ai]`, from a branch `adhar-ai/…`, opened by `adhar-ai-bot`. Its body says why and which model wrote it. Review it like any pull request. Nothing changes until you merge it; then Argo CD applies it.
 

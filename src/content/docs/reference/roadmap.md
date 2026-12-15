@@ -13,14 +13,14 @@ This page shows what Adhar can do today and what is still being built. Every cap
 
 **This page shows direction, not a promise.** The order of work follows what the community needs.
 
-> **Note:** The repository keeps the plan in [`docs/ROADMAP.md`](https://github.com/adhar-io/adhar/blob/main/docs/ROADMAP.md) and the work in progress in `docs/OPEN-ITEMS.md`. If this page and the repository disagree, the repository is right.
+> **Note:** The repository keeps the plan in [`docs/ROADMAP.md`](https://github.com/adhar-io/adhar/blob/main/docs/ROADMAP.md). If this page and the repository disagree, the repository is right.
 
 ## How to read a status
 
 | Status | What it means |
 |---|---|
 | `status:complete` | Built, and run from start to finish on a real cluster |
-| `status:in-progress` | The code exists and is tested where possible. It has not run on a real cluster yet, or it still needs hardening |
+| `status:in-progress` | The code exists and is tested where possible. It has not run on a real cluster yet, or it is off by default and still needs hardening |
 | `status:blocked` | Built, but waiting on a decision or on something outside the project |
 | `status:planned` | Designed, not built yet |
 
@@ -41,17 +41,17 @@ do-roadmap-phases
 
 | Phase | Topology | Focus | Status |
 |---|---|---|---|
-| [**0 — Local excellence**](#phase-0--local-excellence) | T1: laptop | One-command local platform on Kind, packages managed through GitOps, the Crossplane control plane | `status:complete` |
-| [**1 — Single-cluster production**](#phase-1--single-cluster-production) | T2: one production cluster | Clusters you run yourself, HA mode, the production entry point, single sign-on, backup and restore, upgrades, adding and removing nodes automatically | `status:complete` |
-| [**2 — Multi-cluster platform**](#phase-2--multi-cluster-platform) | T3: a management cluster with workload clusters | Separate control and data planes, workload clusters through GitOps, central monitoring, Cluster Mesh | `status:complete` |
-| [**3 — Developer experience & ecosystem**](#phase-3--developer-experience--ecosystem) | T3 | Paved-road CI, previews, supply-chain checks, golden paths, Functions, scorecards, the marketplace, Adhar AI | `status:complete` |
-| [**4 — Data & intelligence**](#phase-4--data--intelligence) | T3 | Lakehouse on RustFS S3 Tables, Trino and PyIceberg, table maintenance, MLflow, OpenMetadata | `status:complete` |
-| [**5 — Enterprise readiness & scale**](#phase-5--enterprise-readiness--scale) | T3 | Fleet upgrades, quotas and vcluster self-service, cost control, compliance export, IdP federation, isolation, air-gap | `status:in-progress` |
+| [**0 — Local excellence**](#phase-0--local-excellence) | T1: laptop | One-command local platform on Kind, a fixed bootstrap order, the stack built into the binary, fast repeat runs | `status:complete` |
+| [**1 — Single-cluster production**](#phase-1--single-cluster-production) | T2: one production cluster | Clusters you run yourself and managed Kubernetes on every cloud, single sign-on and trusted TLS, node autoscaling, upgrades, backup and restore | `status:complete` |
+| [**2 — Multi-cluster platform**](#phase-2--multi-cluster-platform) | T3: a management cluster with workload clusters | Separate control and data planes, the `DataPlane` API, workload clusters through GitOps, Karmada, Cluster Mesh, central monitoring | `status:complete` |
+| [**3 — Developer experience & ecosystem**](#phase-3--developer-experience--ecosystem) | T3 | The Console, golden paths, paved-road CI with signing, progressive delivery, previews, scorecards, Functions | `status:complete` |
+| [**4 — Data & intelligence**](#phase-4--data--intelligence) | T3 | The lakehouse and self-service data services, Adhar AI and self-hosted models, batch, workflows on Argo and Temporal, game days, the event bus | `status:complete` |
+| [**5 — Enterprise readiness & scale**](#phase-5--enterprise-readiness--scale) | T3 | The tenancy hierarchy, per-organisation credentials and telemetry, secrets, policy, runtime security, cost control, compliance reporting | `status:in-progress` |
 
 > **Warning:** Two things are left out on purpose. Know them before you plan.
 >
 > - **SPIFFE/SPIRE workload identity is not delivered.** It is deprecated upstream.
-> - **HA control planes** (several masters) come after Phase 1, not in it. See [Production](/docs/operations/production) for what HA mode covers.
+> - **HA control planes** (several masters) are not built yet for clusters Adhar creates with kubeadm: they have one control-plane node. See [Production](/docs/operations/production) for what HA mode covers.
 
 ### Phase 0 — Local excellence
 
@@ -59,13 +59,13 @@ do-roadmap-phases
 
 | Capability | Status | What it covers |
 |---|---|---|
-| Deterministic bootstrap | `status:complete` | Kind cluster → Gateway API → Cilium → Gateway → Argo CD → Gitea, always in that order |
-| GitOps package model | `status:complete` | The whole catalogue set up as packages, with a chosen local core turned on |
-| Crossplane control plane | `status:complete` | XRDs and Compositions packaged and installed with the platform |
-| Automated releases | `status:complete` | GoReleaser and GitHub Actions publish binaries, GHCR images and the Homebrew formula |
-| Status conditions | `status:complete` | `AdharPlatform` reports ArgoCDReady, GatewayReady, GiteaReady, CrossplaneReady, GitOpsReady and Ready |
-| Package health view | `status:complete` | `adhar get status` shows every package's Argo CD health and sync, with a summary |
-| End-to-end bootstrap test | `status:complete` | `make e2e` runs `adhar up` → checks → `adhar down` on every push |
+| One-command local platform | `status:complete` | `adhar up` on Kind. `make e2e` runs `adhar up` → checks → `adhar down` |
+| Deterministic bootstrap | `status:complete` | Gateway API → Cilium → Gateway → Argo CD → Gitea → Crossplane, always in that order, from manifests built into the binary |
+| Resumable GitOps seeding | `status:complete` | Running `adhar up` again picks up where it stopped. A missing ApplicationSet is created again |
+| Stack built into the binary | `status:complete` | No clone needed. `adhar stack export` copies the stack out; `--stack-dir` or `ADHAR_STACK_DIR` points at your copy |
+| Fast repeat bring-ups | `status:complete` | Local pull-through registry caches, and Git content seeded from your machine |
+| Local delivery chain | `status:complete` | Tekton, buildpacks, Harbor, Nexus, Kargo and Argo Rollouts are on locally |
+| Health surfaces | `status:complete` | `AdharPlatform` conditions, `adhar get status` and `adhar stack status` |
 
 ### Phase 1 — Single-cluster production
 
@@ -73,17 +73,16 @@ do-roadmap-phases
 
 | Capability | Status | What it covers |
 |---|---|---|
-| Self-managed clusters (kubeadm) | `status:complete` | Plain Ubuntu machines set up with kubeadm over SSH, using one shared process for every raw-compute provider |
-| Managed Kubernetes | `status:complete` | `clusterMode: managed` lets the cloud run the control plane with its own service |
-| In-cluster controllers | `status:complete` | `adhar controller` runs as a Deployment with leader election and health probes |
-| HA mode | `status:complete` | `enableHAMode` runs several copies of Argo CD, Redis, Gitea's and Keycloak's databases and Crossplane, with PDBs |
-| Production edge | `status:complete` | A LoadBalancer Gateway, a wildcard certificate over DNS-01, and external-dns publishing every route |
-| SSO by default | `status:complete` | One Keycloak (OIDC) login in front of Argo CD, Gitea, Grafana, the Console, Kargo and every other platform UI |
-| Shared platform services | `status:complete` | Applications share one Kafka, RustFS, CNPG, Valkey and OpenSearch instead of each bringing its own |
-| Backup and restore | `status:complete` | Velero schedules and CNPG WAL archiving into the platform object store, with a restore drill |
-| Node autoscaling | `status:complete` | A built-in controller adds and removes workers within a range, respecting PDBs |
-| `adhar upgrade` | `status:complete` | Updates the foundation, compares the package stack with Git, and pushes when you confirm |
-| HA control planes (multi-master) | `status:planned` | A load-balanced control plane with stacked etcd |
+| Self-managed clusters (kubeadm) | `status:complete` | AWS, Azure, GCP, DigitalOcean and Civo machines set up with kubeadm, with the full production profile, node autoscaling and a clean `adhar down` |
+| Managed Kubernetes | `status:complete` | `clusterMode: managed` on EKS, AKS, GKE and DOKS: `adhar up`, trusted TLS, Keycloak single sign-on and Harbor pulls; `adhar down` removes the cluster, disks and IPs. It leaves DNS records behind until the next `adhar up` |
+| Install onto an existing cluster | `status:in-progress` | `clusterMode: provided`. Built and tested; still to run on a real cluster |
+| Bring your own hosts | `status:in-progress` | The `custom` provider: kubeadm over SSH on machines you own. Still to run from start to finish |
+| Identity, SSO and edge TLS | `status:complete` | One Keycloak login across the platform's apps, cert-manager certificates, external-dns records, and an oauth2-proxy session per app |
+| Node autoscaling | `status:complete` | A built-in controller adds and removes workers through each provider |
+| Upgrades | `status:complete` | `adhar upgrade` updates the foundation, shows the stack changes for review, and pushes when you confirm |
+| Backup and restore | `status:complete` | Velero with `adhar backup` and `adhar restore`, and CNPG database backups to RustFS |
+| API server OIDC at provisioning (`oidcAuth`) | `status:blocked` | The API server cannot trust a Keycloak that is not running yet, so `oidcAuth: "true"` in `clusterConfig` is rejected. Run `adhar cluster oidc` once Keycloak is up |
+| HA control planes (multi-master) | `status:in-progress` | Three control planes behind an API load balancer in `compute` mode, asked for with `enableHAMode`. Built, not yet run end to end; one control plane stays the default. See [Highly available control plane](/docs/providers/overview#highly-available-control-plane) |
 
 ### Phase 2 — Multi-cluster platform
 
@@ -91,15 +90,13 @@ do-roadmap-phases
 
 | Capability | Status | What it covers |
 |---|---|---|
-| Control-plane / data-plane separation | `status:complete` | The `DataPlane` API in `vcluster` and `adopt` modes; `adhar get dataplanes` lists the fleet |
-| Workload clusters through GitOps | `status:complete` | A `Cluster` XR creates a managed cluster and registers it with Argo CD automatically |
-| Thin workload profile | `status:complete` | Kyverno, its policies, Alloy, External Secrets and metrics-server are installed on every registered cluster |
-| Hub-and-spoke observability | `status:complete` | Every cluster sends labelled metrics, logs and traces to the hub's Mimir, Loki and Tempo |
-| Cilium Cluster Mesh | `status:complete` | Connected Adhar clusters with shared services; connected clusters must share a VPC |
-| Environment promotion | `status:complete` | Kargo promotes to staging automatically and to production on approval; every promotion is a Git commit |
-| Cluster reconstructability SLO | `status:complete` | A monthly drill measures how long a rebuilt cluster takes to be Ready, against a one-hour target |
-| `DataPlane` in `composite` mode | `status:in-progress` | The `Cluster` XR it writes works; the controller that drives it from start to finish has not been run yet |
-| Karmada placement | `status:in-progress` | Every cluster registers as a Karmada member; placement rules in the environments repo are still to come |
+| Control-plane / data-plane separation | `status:complete` | The control plane and the clusters that run workloads are separate. `adhar upgrade split-planes` moves an existing cluster to this layout |
+| `DataPlane` in `vcluster` and `adopt` modes | `status:complete` | Runs in the management cluster, so it works the same on every provider. `adhar get dataplanes` lists the fleet |
+| `DataPlane` in `composite` mode | `status:complete` | Builds the cloud's cluster, registers it with Argo CD and Karmada, and places the workload profile; deleting it removes all of that. An EKS plane is built but still to run from start to finish |
+| Workload clusters through GitOps | `status:complete` | A `Cluster` XR creates a managed cluster and registers it with Argo CD automatically, with the thin workload profile |
+| Cilium Cluster Mesh | `status:complete` | Connected Adhar clusters with shared services |
+| Multi-cluster control plane (Karmada) | `status:complete` | On in production. A plane joins the fleet, Karmada places and withdraws workloads on it, and `adhar fleet list` and `adhar fleet drift` report it |
+| Shared observability hub | `status:complete` | Data planes run collectors; the control plane hosts Mimir, Loki and Tempo |
 
 ### Phase 3 — Developer experience & ecosystem
 
@@ -107,76 +104,64 @@ do-roadmap-phases
 
 | Capability | Status | What it covers |
 |---|---|---|
-| Paved-road CI | `status:complete` | Tekton `app-ci`: webhook → build → scan → cosign sign → Harbor → write back to Git |
-| Preview environments | `status:complete` | Every pull request labelled `preview` gets its own namespace, image and hostname, removed when it closes |
-| Supply-chain policies | `status:complete` | Signature checks, no `:latest` and an allowed-registry list, as matching Audit and Enforce packs |
-| Platform auth CLI | `status:complete` | `adhar auth login/logout/token/whoami`; Keycloak groups map to Kubernetes RBAC |
-| Both bring-up profiles | `status:complete` | Kind gets the local development core; cloud and on-prem get the full catalogue |
-| Golden paths | `status:complete` | Service, frontend, data-pipeline and ML starters, created from the Console and ending as a signed, running workload |
-| Functions | `status:complete` | The `Function` API on Knative: HTTP, cron, CloudEvent and Dapr topic triggers, five templates, Kargo delivery |
-| [Batch jobs](/docs/core-concepts/batch) | `status:complete` | The `BatchJob` API for Spring Batch: scheduled and on-demand runs, holds, restarts and backfill; the Spring Batch templates; `adhar batch`; the Console page, alerts and policies |
-| Batch chains and deadlines | `status:complete` | `dependsOn` chains keyed on the business date, `sla.finishBy` forecasts and alerts, the smoke-run check in test, Argo Workflows steps, and `adhar.batch` events with `adhar batch history` |
-| In-service batch jobs | `status:complete` | adhar-kit's Quartz engine: schedules under a minute and business-hours schedules inside a service, run exactly once across replicas |
-| Batch calendars, retention and repair | `status:complete` | Business calendars for schedules, dependencies and backfills; JobRepository clean-up; control totals and safe restarts after a code change; `adhar batch recover`, `abandon` and `dlq --replay` |
-| Volcano batch scheduling | `status:complete` | Queues, gang scheduling and partitioned jobs, with the partitioned template. On in the production profile, off locally |
-| Batch at scale | `status:complete` | Batch node pools on AWS, Azure, GCP, DigitalOcean and Civo, sized by hand with `adhar cluster scale`; a job's `bucket` with the organisation's own key; and the run-summary archive behind `adhar batch history` |
-| Batch remote chunking and lineage | `status:planned` | The `BatchJob` accepts `mode: chunked` and `lineage`, and says on the job that the kit does not run them yet: chunked runs exit `2` and no lineage is sent |
-| [Team workflows](/docs/core-concepts/workflows) | `status:in-progress` | Teams run Argo Workflows in their own namespaces as `adhar-workflow`, with the `adhar-steps` and `adhar-batch-steps` catalogue, `adhar workflow`, and the Console's Overview, Catalog, Runs, History and Engine tabs. Built; still to run end to end on a real cluster |
-| Workflow builder | `status:in-progress` | The Console's drag-and-drop designer for Argo Workflows: palette, inspector, YAML panel, alignment, tidy, keyboard control, private drafts and test runs in dev. Built; still to run end to end on a real cluster |
-| [Durable workflows](/docs/core-concepts/workflows#durable-workflows-on-temporal) | `status:in-progress` | Temporal beside Argo: the `temporal` package, `TemporalNamespace` and `DurableWorker`, the per-namespace interpreter, `DurableWorkflow`, `DurableRun`, `DurableApproval` and `DurableRunAction`, step Jobs with `adhar-step`, and `adhar workflow lint`. Off by default in both profiles |
-| Durable workflows in the Console and CLI | `status:planned` | Durable runs, history, approvals and signals in the Console; drawing a `DurableWorkflow` on the designer's canvas; `adhar workflow` commands for durable runs |
-| Durable schedules and the Temporal kit | `status:planned` | Schedules for durable workflows, the kit's Temporal module, and a `springboot-temporal-worker` template |
-| Workflow publishing | `status:planned` | Publish a workflow from the designer to Git as a pull request, and the Argo Schedules and Triggers tabs |
-| Scorecards | `status:complete` | Every service graded 0–100 from live signals, shown in the Console |
-| Package marketplace | `status:complete` | Every package has a checked contract; the Console turns packages on and off |
-| Tenant isolation | `status:complete` | Each team gets its own namespace, RBAC and a default-deny rule for incoming traffic |
-| Policy packs | `status:complete` | Optional CIS- and SOC2-style Kyverno profiles, in Audit mode |
-| [Adhar AI](/docs/core-concepts/adhar-ai) | `status:complete` | An agent runtime with specialist agents and event-driven helpers, 37 MCP tools across eight areas, four autonomy levels with the ceiling kept in Git, changes made only by opening Gitea pull requests, the Console assistant and `adhar ai`. Every model call is traced in Langfuse |
-| AI gateway | `status:complete` | agentgateway: one OpenAI-compatible endpoint and one MCP endpoint, with a token check on every call, group rules, prompt masking, budgets per kind of caller, routing by model name and traces |
-| Grounding | `status:complete` | A Qdrant search index and a Neo4j knowledge graph over the docs, the platform's repositories, the tools and the live cluster, refreshed every 30 minutes. The nightly re-index Job cannot embed new content with the current `adhar-ai` image; the runtime's own refresh does |
-| AI agent workloads (`AgentWorkload`) | `status:complete` | An agent you build gets its own namespace, gateway identity, allowed models and tools, network limits and budget alerts. See the [Adhar AI API reference](/docs/reference/ai-api#agentworkload) |
-| PR review and cluster checks | `status:complete` | PR-Agent reviews every Gitea pull request; k8sgpt explains broken objects every ten minutes. Both call models through the AI gateway under their own identity and budget |
-| AI reads and budgets per person | `status:planned` | Today the runtime reads with one shared read-only account, and budgets count per kind of caller per gateway replica. Reads as the asking person, and budgets per person, need token exchange and a rate-limit service |
-| [Self-hosted models](/docs/core-concepts/models) | `status:complete` | The platform serves its own open models by default on a cloud: a `Model` object, a checked catalogue with presets, pinned weights downloaded once, llama.cpp on CPUs, an OpenAI-compatible Service, and each name routed through the AI gateway, so prompts and data never leave the platform. The optional `llm-d` router still answers other `local/*` names |
-| Models node pool | `status:complete` | A `models` node group on AWS, Azure, GCP, DigitalOcean and Civo, chosen from the account's GPU quota, checked against the catalogue before anything is built, and kept at its size by the node autoscaler |
-| Model monitoring | `status:complete` | Per-model alerts, fleet alerts, the Model Serving dashboard and gateway traces in Langfuse |
-| GPU model serving | `status:in-progress` | vLLM on a GPU models node, with the NVIDIA driver, the device plugin and the GPU machine choice. Built; still to run on GPU machines |
-| Team models | `status:in-progress` | A `Model` in a team's namespace serves on its own Service. No team role grants `models` yet, and the Hugging Face token Secret exists only in `adhar-system` |
-| Kubernetes API server OIDC | `status:in-progress` | Works on Kind; on cloud clusters it is a later step you apply once Keycloak is running |
-| API server OIDC at provisioning (`oidcAuth`) | `status:blocked` | The API server cannot trust a Keycloak that is not running yet, so `oidcAuth: "true"` in `clusterConfig` is rejected. Use the later step |
-| GPU inference (`vllm-gpu`) | `status:in-progress` | Needs a run on real GPU nodes |
-| Function `bucket` triggers | `status:planned` | The API accepts them today but reports them as unsupported |
-| Durable CloudEvent delivery for Functions | `status:planned` | Today's broker keeps events in memory, so events on their way are lost on a restart |
+| Developer portal | `status:complete` | The Adhar Console: catalog, Marketplace, cloud shell, and the batch and workflow views |
+| Golden-path templates | `status:complete` | The `adhar/adhar-templates` repository: web services, single-page apps, functions, batch jobs, a Temporal worker and an agent service |
+| Scaffolding from the CLI and the Console | `status:complete` | `adhar application templates` and `adhar application deploy --template` use the same renderer as the Console |
+| Paved-road CI with signing | `status:complete` | Tekton `app-ci`: build → scans → sign → attest → verify → write back to Git |
+| Progressive delivery and promotion | `status:complete` | Kargo and Argo Rollouts; `adhar release create` |
+| Preview environments | `status:complete` | On in production. A pull request labelled `preview` is built, signed and served at `<repo>-pr-<n>.<domain>` with no manual step. Closing it removes the preview within a minute |
+| Scorecards | `status:complete` | Every service graded from live signals, fed by k6 and Litmus |
+| Cloud development environments | `status:complete` | Coder, on in production |
+| Inner loop | `status:complete` | `adhar dev` and `adhar push` |
+| [Functions](/docs/core-concepts/functions) | `status:complete` | The `Function` API on Knative; `adhar function` |
 
 ### Phase 4 — Data & intelligence
 
-`status:complete` The lakehouse and machine-learning layer on top of the platform. RustFS is the main S3 store; MinIO is off in every profile and lakeFS is removed.
+`status:complete` The data, AI and orchestration layer on top of the platform.
 
 | Capability | Status | What it covers |
 |---|---|---|
-| RustFS with S3 Tables | `status:complete` | An Iceberg REST catalog inside the object store, so there is no separate catalog service to run |
-| One catalog, two engines | `status:complete` | Trino and PyIceberg read and write the **same** Iceberg tables |
-| Data golden path | `status:complete` | The Dagster starter writes to the lakehouse with dbt-trino models |
-| Table maintenance | `status:complete` | A nightly job runs maintenance on every table |
-| ML workflow | `status:complete` | MLflow tracks runs and registers models, with files stored in RustFS |
-| Governance | `status:complete` | OpenMetadata reads the lakehouse through Trino every day |
-| GPU node pools in `Cluster` | `status:in-progress` | Built, but not run on GPU machines yet |
+| Object store and lakehouse | `status:complete` | RustFS (S3 and an Iceberg REST catalog) with Trino, on in production |
+| Self-service data services | `status:complete` | The `Database`, `Cache`, `Bucket`, `Table`, `Topic`, `Queue`, `Search`, `Vector`, `GraphDatabase` and `NoSqlDatabase` APIs |
+| Data pipelines and BI | `status:complete` | Airbyte, Dagster and Metabase, on in production |
+| ML tooling | `status:in-progress` | MLflow, Kubeflow, JupyterHub and OpenMetadata are wired, and off in every profile. Turn them on yourself |
+| [Adhar AI](/docs/core-concepts/adhar-ai) and the AI gateway | `status:complete` | agentgateway, the agent runtime, k8sgpt and PR-Agent, on in production |
+| [Self-hosted models](/docs/core-concepts/models) | `status:complete` | `Model` objects served by llama.cpp on CPUs or vLLM on GPUs. `adhar ai models add` serves any open Hugging Face model |
+| Distributed and bare inference | `status:in-progress` | The `llm-d` and `vllm` packages are built and off by default |
+| GPU and microVM isolation | `status:in-progress` | The `gpu-operator` and `kata-containers` packages are built, and off until a GPU or bare-metal pool exists |
+| [Batch jobs](/docs/core-concepts/batch) | `status:complete` | The `BatchJob` API, `adhar batch`, and Volcano scheduling on in production. A few batch items are still open; see [Next](#next) |
+| [Workflows on Argo](/docs/core-concepts/workflows) | `status:complete` | Team workflows, the step catalogue, triggers and `adhar workflow`. Still open: team CLI access to the Argo server, and memoization per tenant. The newer parts are listed under [Status of each part](/docs/core-concepts/workflows#status-of-each-part) |
+| [Durable workflows on Temporal](/docs/core-concepts/workflows#durable-workflows-on-temporal) | `status:complete` | Temporal beside Argo, on in production, with durable commands in `adhar workflow`, durable schedules, the kit's Temporal module and a Temporal worker template. Step Jobs wait for a signed platform image. Nexus, a payload codec, Airbyte on Temporal and wait-for-event are declined |
+| Game days | `status:complete` | `adhar gameday`: plans, guardrails, the safety lever and the report. Step runs wait for a signed platform image |
+| Event bus | `status:complete` | CloudEvents on Kafka; `adhar events` |
 
 ### Phase 5 — Enterprise readiness & scale
 
-`status:in-progress` Features that large organisations need. Most of the unfinished work is here.
+`status:in-progress` Features that large organisations need. One item is still in progress.
 
-| Capability | Status | What is still missing |
+| Capability | Status | What it covers |
 |---|---|---|
-| Chaos engineering (LitmusChaos) | `status:complete` | — |
-| Delivery chain (CI → canary → promotion) | `status:complete` | — |
-| Fleet upgrades (`adhar fleet`) | `status:in-progress` | A run against a real fleet of several clusters |
-| Multi-tenancy hardening (quotas + vcluster) | `status:in-progress` | A vcluster created through the composition, and the quota webhook tested against a real over-allocation |
-| Cost governance | `status:in-progress` | Per-team cost reports in the Console and a budgets UI. The cost rules themselves work |
-| Compliance evidence (`adhar compliance export`) | `status:in-progress` | A scheduled export to object storage, and mapping findings to CIS/SOC2 control ids |
-| Identity federation | `status:in-progress` | SCIM-style group sync, and federation against a real identity provider |
-| Hostile-tenant isolation (Kamaji) | `status:planned` | The Kamaji operator ships as a package; hosted tenant control planes with their own node pools are not built |
-| Air-gapped installation | `status:planned` | An image bundle, a private Sigstore and an offline chart pipeline, as an install mode |
+| Tenancy hierarchy | `status:complete` | The `Organisation`, `Team`, `Project`, `Environment`, `Application` and `Release` APIs |
+| Per-organisation credentials | `status:complete` | Each organisation gets its own Gitea bot, Harbor robot, RustFS user, RabbitMQ vhost, Kafka user and Dapr state store |
+| Tenant route isolation | `status:complete` | A policy stops a tenant from claiming another tenant's hostname. On in production |
+| Open sign-up with invitations | `status:complete` | People sign up themselves and join an organisation by invitation |
+| [Observability tenancy](/docs/operations/observability) | `status:complete` | One tenant per organisation across Mimir, Loki and Tempo, so an organisation reads only its own metrics, logs and traces |
+| Secrets backend | `status:complete` | OpenBao with External Secrets, in production |
+| Policy | `status:complete` | Kyverno with CEL policy types only. The audit and enforce supply-chain packs are on in production |
+| Runtime security and scanning | `status:complete` | Falco, Tetragon and Trivy, on in production |
+| Credential rotation | `status:complete` | A weekly rotation of platform credentials |
+| Cost controls | `status:complete` | OpenCost, the cost-governance rules and `adhar cost` |
+| Compliance reporting | `status:in-progress` | `adhar compliance` and the CIS and SOC 2 policy packs are built, and off by default |
+
+## Next
+
+The work that comes next, in order:
+
+1. **Release the fixes** found while running the platform on each cloud, then a signed platform image so game-day and Temporal step runs can start.
+2. **Providers.** A real run of `clusterMode: provided`; a scale-up and scale-down on Civo; and a run of the Civo `Cluster` composition.
+3. **HA control planes** for kubeadm clusters: a load balancer and stacked etcd.
+4. **Batch and workflow open items.** The remaining batch items, team CLI access to the Argo server, and memoization per tenant.
+5. **`DataPlane` in `composite` mode on EKS.** The plane's identity must be set up with AWS credentials.
 
 ## Providers
 
@@ -184,46 +169,41 @@ Every raw-compute provider uses one shared kubeadm process: node prep, join, dra
 
 | Provider | Status | Notes |
 |---|---|---|
-| Kind (local) | `status:complete` | `make e2e` runs a full `adhar up` → checks → `adhar down` cycle on every push |
-| DigitalOcean | `status:complete` | Droplets with kubeadm, and DOKS through a `Cluster` |
-| GCP | `status:complete` | GCE with kubeadm, a real load balancer, node autoscaling and clean teardown |
-| AWS | `status:in-progress` | Built; config validation and `--dry-run` pass. Not yet brought up on this cloud |
-| Azure | `status:in-progress` | Built; config validation and `--dry-run` pass. Not yet brought up on this cloud |
-| Civo | `status:in-progress` | Built; config validation and `--dry-run` pass. Not yet brought up on this cloud |
+| Kind (local) | `status:complete` | `make e2e` runs a full `adhar up` → checks → `adhar down` cycle |
+| DigitalOcean | `status:complete` | Droplets with kubeadm, or managed DOKS. DOKS needs DigitalOcean's HA control plane, which is the default |
+| GCP | `status:complete` | GCE with kubeadm, or managed GKE |
+| AWS | `status:complete` | EC2 with kubeadm, or managed EKS |
+| Azure | `status:complete` | VMs with kubeadm, or managed AKS. A kubeadm control plane needs 4 or more vCPUs for the full profile |
+| Civo | `status:complete` | Instances with kubeadm only. Civo's managed k3s is refused before anything is built: its control plane is too small for the platform. Civo publishes no prices, so `adhar cost` reads OpenCost |
 | Custom / on-prem | `status:in-progress` | The same kubeadm process over SSH, on machines you own. Not yet brought up from start to finish |
+| Existing cluster (`clusterMode: provided`) | `status:in-progress` | Installs the platform onto a cluster you already have. Not yet run on a real cluster |
 
-An in-progress provider runs the same code as the complete ones. Still, treat your first run on that cloud as a first bring-up. Check the configuration and the plan first; this creates nothing:
+An in-progress provider runs the same code as the complete ones. Still, treat your first run as a first bring-up. Check the configuration and the plan first; this creates nothing:
 
 ```bash
-adhar config create --provider aws --region us-east-1 --name aws.yaml
-adhar config validate aws.yaml
-adhar up -f aws.yaml --env dev --dry-run      # checks the config and prints the plan
+adhar config create --provider custom --name custom.yaml
+adhar config validate custom.yaml
+adhar up -f custom.yaml --env dev --dry-run      # checks the config and prints the plan
 ```
 
 See [Providers Overview](/docs/providers/overview) for what each provider needs.
 
 ## Try the in-progress pieces
 
-Most in-progress items can be used today. Each has a safe first step.
+Most in-progress items are packages that are built and off by default. Turn one on in an editable copy of the stack, then upgrade:
 
 ```bash
-# Fleet upgrades: plan the upgrade waves without changing anything
-adhar fleet list
-adhar fleet drift
-adhar fleet upgrade --to-version v1.37.2 --canary 1 --dry-run
+adhar stack list                                # every package, declared versus running
+adhar stack describe mlflow                     # what a package needs before you turn it on
+adhar stack enable mlflow && adhar upgrade      # ML tooling
+adhar stack enable adhar-policy-packs && adhar upgrade   # the CIS and SOC 2 policy packs
 
-# Compliance evidence: the file for auditors, from PolicyReports
+# Compliance reporting: the file for auditors, from PolicyReports
 adhar compliance --failures-only
 adhar compliance export -o posture.md
-
-# Cost governance: spend per namespace, from the recording rules
-adhar cost
-adhar cost breakdown
 ```
 
-> **Note:** `--rollback-on-failure` is off by default. Add it to a real `adhar fleet upgrade` run.
-
-**Identity federation** is set up with a labelled ConfigMap. The Keycloak config Job turns any ConfigMap labelled `adhar.io/keycloak-idp=true` into an identity provider in the realm. The shipped examples (Okta, Entra, SAML) are turned off.
+`adhar stack enable` needs an editable stack. See [Customization](/docs/operations/customization#enable-or-disable-a-package).
 
 ## Check what your build has
 
@@ -254,8 +234,8 @@ The project holds itself to these rules.
 | Symptom | Cause | Fix |
 |---|---|---|
 | A feature from this page is missing on your cluster | It is off in your profile, or your build is older than the feature | `adhar stack list`, then `adhar stack enable <pkg>` and `adhar upgrade` |
-| A cloud provider fails on first use | It is still in progress | Treat it as a first bring-up; start with `--dry-run` and read the provider page |
-| You planned around HA control planes | HA mode covers platform components, not control planes with several masters | Use `clusterMode: managed` if you need an HA control plane run by the provider |
+| `custom` hosts or `clusterMode: provided` fail on first use | They are still in progress | Treat it as a first bring-up; start with `--dry-run` and read the provider page |
+| You planned around HA control planes | HA mode covers platform components. A kubeadm cluster has one control-plane node | Use `clusterMode: managed` if you need an HA control plane run by the provider |
 | You expected pods to prove their identity to each other | SPIFFE/SPIRE is left out on purpose | Use network policy plus application-level mTLS |
 | This page and the repository disagree | This page is a summary | Trust the repository |
 

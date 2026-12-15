@@ -292,6 +292,7 @@ POST /actuator/resilience/{name}   -> {"name":"payment","result":"reset","state"
 - **`FallbackCache` is one synchronized map**, in memory, per instance. Avoid it on methods called very often.
 - **Use fixed names.** Event counters and meters are kept per name. Never build names from request data.
 - **Other runtimes get the circuit breaker only.** The Quarkus, Micronaut, Helidon and Vert.x adapters each build their own registry (mostly Resilience4j defaults). Annotations, `adhar.resilience.*` names, the endpoint and health are Spring Boot only.
+- **Resilience4j's own registries win.** The kit's five registries are defaults. If Resilience4j's Spring Boot auto-configuration is on the classpath (`resilience4j-spring-boot3`, or the Resilience4j starter of Spring Cloud CircuitBreaker), its registries are the ones in the context. Tune named instances under `resilience4j.<type>.instances.<name>.*` then; `adhar.resilience.<type>.<name>.*` is read only by the kit's own registries.
 - **Two annotation families.** If `resilience4j-spring-boot3` is on the classpath, Resilience4j's own annotation aspects (`io.github.resilience4j.*.annotation.*`) are active too. Use one family per method.
 
 ## Next steps

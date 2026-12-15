@@ -306,8 +306,10 @@ Every kind has a default Composition, so a request with no selector works the sa
 | `GitOps` | An Argo CD AppProject and the ApplicationSets that fill it | `gitops-argocd` |
 | `Service`, `Scale`, `Webhook` | A Service with its ServiceMonitor; an HPA; platform events sent to your endpoint | `service-k8s`, `scale-hpa`, `webhook-k8s` |
 | `AgentWorkload` | A governed AI agent: namespace, quota, egress policy, allowed models and MCP tools | `agentworkload-kubernetes` |
-| `DurableWorker` | A team's Temporal worker or client: its credential, connection settings, metrics and network access. Needs the opt-in `temporal` package. See [Workflows](/docs/core-concepts/workflows) | `durableworker-local` |
-| `TemporalNamespace` | The Temporal namespaces for one Kubernetes namespace. Only the `Project` composition creates these, once the `temporal` package is on | `temporalnamespace-local` |
+| `DurableWorker` | A team's Temporal worker or client: its credential, connection settings, metrics and network access. Needs the `temporal` package, which is on in the production profile and off locally. See [Workflows](/docs/core-concepts/workflows) | `durableworker-local` |
+| `TemporalNamespace` | The Temporal namespaces for one Kubernetes namespace. Only the `Project` composition creates these, where the `temporal` package is on | `temporalnamespace-local` |
+| `GameDay` | A game-day plan for one of a project's environments: a planned failure test. It is checked, then turned into a workflow that `adhar gameday run` starts. Needs the `litmus` and `argo-workflows` packages, which are on in the production profile and off locally. See [Game days](/docs/core-concepts/workflows#game-days) | `gameday-argo` |
+| `Model` | A self-hosted AI model served by the platform. See [Models](/docs/core-concepts/models) | `model-serving` |
 
 ### Backing services
 

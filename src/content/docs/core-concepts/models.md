@@ -78,7 +78,7 @@ You do not have to find weights yourself. The platform ships a **catalogue** of 
 | `embedding` | Qwen3 Embedding 0.6B | embedding | `local/embedding` | 3Gi | 4Gi |
 
 - **`qwen4`** is the default model. It answers `local/default`.
-- **`fast`** is small and quick. k8sgpt and Adhar AI's small jobs (rewriting a search, reranking results, titles) use it. It always runs on llama.cpp, with "thinking" turned off, so it never takes the GPU from the default model.
+- **`fast`** is small and quick. k8sgpt and Adhar AI's small jobs (rewriting a search, reranking results, titles) use it. It always runs on llama.cpp, with "thinking" turned off, so it never takes the GPU from the default model. When the models run on a CPU node and an external key is set, Adhar AI's small jobs move to the external model and k8sgpt stays on `fast`. See [Which model answers what](#which-model-answers-what).
 - **`embedding`** turns text into numbers for search. An **embedding** is a list of numbers that captures what a text means, so similar texts get similar numbers. It always runs on llama.cpp too.
 
 **Presets** are extra checked models you can turn on by name. They are not served until you list them:
@@ -199,11 +199,44 @@ Adding a model therefore needs no change to the gateway. Names the gateway does 
 | Any other `local/*` or `vllm/*` | The optional `llm-d` router; an error when it is not installed |
 | Anything else, or no name | **Fallback:** `local/default` when models are on and the external provider is off; otherwise the external provider |
 
-**When a model fails.** The gateway itself does not retry a failed request on another model. Adhar AI does: it has a **primary** and a **secondary** model, and when a call to the primary still fails after its retries, it asks the secondary. With models on, the primary is `local/default`. The secondary is the external provider's model when one is keyed, and otherwise `local/fast` when the catalogue serves it. A budget or policy refusal is never retried.
+**When a model fails.** The gateway itself does not retry a failed request on another model. Adhar AI does: it has a **primary** and a **secondary** model, and when a call to the primary still fails after its retries, it asks the secondary. Which two models those are depends on where your models run; see [Which model answers what](#which-model-answers-what). A budget or policy refusal is never retried.
 
 ### The external provider
 
-A hosted provider can still sit **behind** your own models. Turn it on with `globalSettings.ai.external` in `config.yaml`. Its API key never goes in that file: give it with `ADHAR_AI_LLM_API_KEY` before `adhar up`, or `adhar ai key set` later. When self-hosted models are off, the external provider is the primary model, as before.
+A hosted provider can work **beside** your own models. Turn it on with `globalSettings.ai.external` in `config.yaml`. Its API key never goes in that file: give it with `ADHAR_AI_LLM_API_KEY` before `adhar up`, or `adhar ai key set` later. When self-hosted models are off, the external provider is the primary model, as before.
+
+### Which model answers what
+
+A model on a CPU node reads slowly: a long prompt can wait minutes for its first word. Someone typing into the Console should not wait that long, but a job that runs by itself does not mind. So the platform sorts requests into two kinds:
+
+- **Interactive** requests have a person waiting: the Console assistant, the agents, and the two small search calls the agent runtime makes for each question (rewrite and rerank).
+- **Background** requests have nobody waiting: embeddings, the knowledge re-index and k8sgpt.
+
+`adhar up` records whether the models pool it built is GPU or CPU, and the platform routes from that. With the default setting, `serve: auto`:
+
+| Models run on | External key | Interactive requests go to | If that model fails | Background work |
+|---|---|---|---|---|
+| GPU nodes | Set | `local/default` | The external model | Your own models |
+| GPU nodes | None | `local/default` | `local/fast`, when served | Your own models |
+| A CPU node | Set | The external model | `local/default` | Your own models |
+| A CPU node | None | `local/default`, slowly for a long prompt | `local/fast`, when served | Your own models |
+
+"Set" means the external provider is on and holds a key. With no key, or with the provider off, every request stays on your own models, because there is nowhere else to send it.
+
+`globalSettings.ai.models.serve` changes the rule:
+
+| `serve` | What your own models answer |
+|---|---|
+| `auto` (default) | Everything on GPU nodes. On a CPU node with an external key, only the background work |
+| `interactive` | Everything, even on a CPU node. The external model is only the secondary |
+| `background` | Only the background work, even on GPU nodes. Interactive requests go to the keyed external model, with `local/default` as the fallback |
+
+- **A key set later counts.** `adhar ai key set` on a CPU platform moves the interactive requests to the external model. No new `adhar up` is needed.
+- **`adhar up` warns you.** When the models land on a CPU node and there is no external key, it says the Console and the agents will answer slowly.
+- **`serve: background` needs the external provider.** With `external.enabled: false` it is refused.
+- **Where Adhar built no pool** (`clusterMode: provided` with `placement: auto`), the platform cannot tell what the node is and treats it as CPU. Set `serve: interactive` to keep every request on your own models.
+- **See it.** `adhar ai key status` lists the model for each role and why. `adhar ai status` and `adhar ai models list` print one line, such as `CPU models pool · interactive → <external model> (fallback local/default) · background → local`.
+- **Change it** in `config.yaml`, then run `adhar up -f config.yaml` again.
 
 ## Models node pools
 
@@ -221,9 +254,9 @@ ncc-model-pool-choice
 | `gpu` | The smallest GPU machine that holds the largest model. No quota for it fails the preflight and names the quota to raise |
 | `cpu` | The high-memory CPU machine. A catalogue that does not fit it fails the preflight |
 
-- **The CPU machine** has about 8 vCPU and 64 GiB on every cloud. The built-in catalogue asks for 4.5 CPU and 49 GiB of it in all, so the three built-in models share one machine.
+- **The CPU machine** has about 8 vCPU and 64 GiB on every cloud. The built-in catalogue asks for 7 CPU and 49 GiB of it in all, so the three built-in models share one machine. On a CPU node, each model runs as many threads as its CPU request, so the three do not fight over the cores.
 - **The GPU machines** each have at least 80 GiB of GPU memory on one node (an A100 or H100 class GPU), except Civo's L40S.
-- **The disk** is SSD-class and large enough for the weights, on every cloud that lets Adhar choose. On DigitalOcean and Civo the machine's own disk is used.
+- **The disk** is SSD-class on every cloud that lets Adhar choose, and sized for the node: smaller on a CPU machine, larger on a GPU machine. When the catalogue needs more than that disk, `adhar up` warns and tells you to put the largest models' caches on a block volume. On DigitalOcean and Civo the machine's own disk is used.
 - **A GPU node in compute mode** gets the NVIDIA driver and container toolkit installed before it joins. It is recognised as a GPU node from its hardware, and labelled `nvidia.com/gpu.present=true`. `adhar up` installs the NVIDIA **device plugin**, which tells Kubernetes the GPU exists, everywhere except on GKE, which runs its own.
 - **The "Models node" stage** is the last line of `adhar up`'s checklist. It says CPU or GPU, which machine, and why.
 
@@ -291,7 +324,7 @@ The **KV cache** is the engine's short-term memory of the tokens it is working o
 | Models node pool | None | One `models` node group, CPU or GPU |
 | `ai/adhar-models` package | Off | On; `config.yaml` decides |
 | `observability/langfuse` package | Off | On |
-| Primary model | The external provider, when keyed | `local/default` |
+| Primary model | The external provider, when keyed | `local/default` on GPU nodes. On a CPU node, the external model when keyed, else `local/default`. See [Which model answers what](#which-model-answers-what) |
 
 The `adhar-models` package carries the catalogue as `Model` objects. `adhar up` writes your catalogue into it and turns it on or off from `enabled`, so `config.yaml` always wins over the profile.
 

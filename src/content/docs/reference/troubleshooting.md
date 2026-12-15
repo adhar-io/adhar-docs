@@ -129,6 +129,7 @@ kubectl -n adhar-system patch application <app> --type merge \
 | Argo CD is healthy but the UI is empty | The GitOps phase never finished; the Gitea `adhar` org was never filled | Run `adhar up` again, without `--recreate` |
 | One commit to `adhar/packages` turns every application `OutOfSync` | This is normal. Every Application follows `main` of the same repository, so one commit changes them all | Wait for them to catch up. Only look into an app that is still `Degraded` afterwards |
 | A sync sits at `waiting for healthy state of <resource>`; pushing a fix changes nothing | The running sync is stuck on the old commit it started with, and keeps applying old files | Stop the running sync, then hard-refresh the Application (see below) |
+| The platform ApplicationSet was deleted | Normally it comes back by itself: the Argo CD Application `adhar-platform-applicationset` keeps it equal to `applicationset.yaml` in the `adhar/packages` repository | Hard-refresh that Application to restore it now (see below). If the Application is gone too, run `adhar up` locally or `adhar upgrade` on a cloud. Do not apply files by hand |
 | Your `kubectl edit` changes undo themselves | Argo CD self-heal puts managed objects back to what Git says | Change the stack and run `adhar upgrade`. See [Customization](/docs/operations/customization) |
 | On HA, a Keycloak user sees no applications, while the local `admin` sees everything | `argocd-rbac-cm.policy.csv` is empty, so no group gets a role | Restore the shipped policy, then restart the Argo CD server (see below) |
 | `Invalid redirect URL` when logging in to Argo CD (HA) | `argocd-cm.url` is wrong | Set it to `https://argocd.<defaultHost>` and restart the Argo CD server |
@@ -147,6 +148,16 @@ kubectl get svc -n adhar-system gitea-argocd               # missing = never fil
 kubectl -n adhar-system annotate application <app> \
   argocd.argoproj.io/refresh=hard --overwrite
 ```
+
+**Restore a deleted ApplicationSet now:**
+
+```bash
+kubectl -n adhar-system get application adhar-platform-applicationset
+kubectl -n adhar-system annotate application adhar-platform-applicationset \
+  argocd.argoproj.io/refresh=hard --overwrite
+```
+
+`adhar upgrade` also pushes the whole stack to Gitea, so preview it with `adhar upgrade --diff-only` first.
 
 **Restore the access policy.** Check it is empty, copy the full `policy.csv` back, and restart the server:
 
@@ -170,9 +181,11 @@ The shipped policy maps `platform-admin` to `role:admin`, `platform-viewer` to `
 ```bash
 kubectl get gateway -n adhar-system adhar-gateway \
   -o custom-columns=PROGRAMMED:'.status.conditions[?(@.type=="Programmed")].status'
-kubectl get svc -n adhar-system cilium-gateway-adhar-gateway   # should be NodePort locally
+kubectl get svc -n adhar-system cilium-gateway-adhar-gateway   # NodePort locally, LoadBalancer with an address on a cloud
 kubectl get ciliumgatewayclassconfig                           # empty = this is the cause
 ```
+
+Civo and the `custom` provider have no such Service. There the Gateway listens on ports 80 and 443 of every node directly.
 
 **Check TLS and routes:**
 
@@ -197,7 +210,7 @@ kubectl port-forward -n adhar-system svc/console              3000:80
 | Pods stay `Pending` on Kind; the node is low on memory | One Kind node cannot run the whole catalogue | `adhar stack disable <package>`, then `adhar upgrade`. Or give the container engine more resources: 8 GB of RAM is the minimum, and 8 CPU with 16 GiB free is comfortable for the local core. If everything is stuck, `adhar up --recreate` |
 | `0/3 nodes are available: 3 node(s) exceed max volume count` on a cloud, while CPU and memory look fine | Every cloud limits how many disks one machine can attach: 7 per DigitalOcean droplet, 4–16 on Azure depending on size. Claims on `adhar-block` hit that limit | Add workers; each one brings its own disk slots. Keep `adhar-local` as the default StorageClass |
 | Pods `Pending` with `volume node affinity conflict` | **Not** a capacity problem. The disk is tied to a zone or node the pod cannot use, so more workers do not help | Check the PV's `nodeAffinity` and the StorageClass `volumeBindingMode` |
-| A worker drops to `NotReady`; `SystemOOM` events; containerd died | The node is overloaded. eBPF agents usually fail first, and a starved kubelet takes its pods down | Run `sudo systemctl restart containerd kubelet` on the node. Then add workers and set limits on memory-hungry agents |
+| A worker drops to `NotReady`; `SystemOOM` events; containerd died | The node is overloaded. eBPF agents usually fail first, and a starved kubelet takes its pods down | Run `sudo systemctl restart containerd kubelet` on the node. Then add workers and set memory limits on memory-hungry agents |
 
 **Check:**
 
@@ -236,9 +249,13 @@ kubectl get adharplatform -n adhar-system \
 | `cluster idle for Xs of the required 10m0s` | The cluster has not been idle for `scaleDownDelay` yet (default 10m0s) | Wait, or lower the delay |
 | `cluster idle … but minWorkers=N reached` | The lower limit | Lower `autoscaling.minWorkers` |
 | `cluster idle but a worker was added recently; holding` (or `removed recently`) | Only one change per waiting period, so the cluster can settle | Wait |
-| `… no worker is safe to drain: pod <ns>/<name> holds ReadWriteOnce volume <claim>` | A node with a ReadWriteOnce disk is never removed | Move or remove the disk if you need the node gone |
+| `cluster idle but every worker joined too recently to retire` | A worker that has just joined is never the one removed | Wait |
+| `… no worker is safe to drain: pod <ns>/<name> holds ReadWriteOnce volume <claim>` | A node with a ReadWriteOnce disk is never removed. The same message names a pod annotated `cluster-autoscaler.kubernetes.io/safe-to-evict: "false"`, or a pod no controller manages | Move or remove the disk or the pod if you need the node gone |
+| `… no worker is safe to drain: <node>: holds node-local volume of <claim> (its data lives on this machine)` | A node that holds any bound `adhar-local` volume is never removed, wherever its pod runs now | Expected. The data lives on that machine |
 
 Pods stuck on taints, node affinity or a disk affinity conflict do not trigger a scale-up. A new worker is a copy of the existing ones, so it would not help them either.
+
+**A worker left cordoned.** The autoscaler marks its own cordons with the annotation `adhar.io/autoscaler-cordoned-at`. It lifts one when removing the node fails, and clears any of its cordons that are left over. A cordon without that annotation is yours, and the autoscaler never touches it: run `kubectl uncordon <node>` yourself.
 
 ### Storage saturation
 
@@ -254,12 +271,23 @@ kubectl -n adhar-system get clusters.postgresql.cnpg.io \
   -o custom-columns=NAME:.metadata.name,STATUS:.status.phase,LASTFAILED:.status.lastFailedBackup
 ```
 
-**Grow a full Postgres claim:**
+**Grow a full Postgres claim.** First fix the failing backups, then check which StorageClass the claim uses:
+
+```bash
+kubectl -n adhar-system get pvc keycloak-db-1 -o jsonpath='{.spec.storageClassName}{"\n"}'
+```
+
+- **`adhar-local`** (the default on clusters Adhar builds with kubeadm) or Kind's `standard`: the volume is a folder on the node. It cannot be grown, and its size is not enforced, so "full" means the node's disk is full. Free space on that node, or move to workers with bigger disks. Once backups work again, the database clears its old logs by itself.
+- **`adhar-block`** or a cloud disk class: grow the claim while it is in use.
 
 ```bash
 kubectl -n adhar-system patch pvc keycloak-db-1 --type merge \
   -p '{"spec":{"resources":{"requests":{"storage":"20Gi"}}}}'
 ```
+
+To make the new size last, also raise `storageSize` on the package's `Database` (`keycloak-db` in the `keycloak` package).
+
+`rustfs-data` is the one platform volume on `adhar-block`, so on AWS, Azure, GCP and DigitalOcean the same patch grows a real disk. On Kind and Civo, `adhar-block` is another name for node-local storage: free space on the node instead.
 
 In production, send backups to object storage outside the cluster, and alert when the object store's PVC is more than 80% full. See [Backup and Restore](/docs/guides/backup-and-restore).
 
@@ -353,7 +381,7 @@ Start with `adhar ai status`. It checks each part of the AI layer on its own and
 
 ```bash
 adhar ai status                                           # every part, and the next step
-adhar ai key status                                       # which key slots are set
+adhar ai key status                                       # which key slots are set, and which model answers what
 kubectl -n adhar-system get externalsecret adhar-ai-llm   # Ready once a key entry exists
 kubectl -n adhar-system logs deploy/adhar-ai-runtime --tail=50
 ```
@@ -364,7 +392,7 @@ kubectl -n adhar-system logs deploy/adhar-ai-runtime --tail=50
 |---|---|---|
 | You are looking at the wrong cluster | Another kube-context is selected | Run `kubectl config current-context` before anything else |
 | `adhar up --recreate` "fixed" it but the data is gone | `--recreate` deletes the cluster | Run `adhar up` without it first; it continues where it stopped |
-| `adhar up -f config.yaml` changed every environment | No `--env` | Always pass `--env <name>` |
+| `adhar up -f config.yaml` changed every environment | No `--env`. The `isolation: namespace` environments (the default) become namespaces on one shared cluster, and each `isolation: cluster` environment gets its own cluster | Always pass `--env <name>` |
 | `adhar get apps` is empty | It lists your own applications, not platform packages | `adhar stack list --problems` |
 | `Invalid username or password` for `user1@noreply.com` on a cloud | The test users exist only on a local (Kind) platform, so `adhar get secrets` does not list them elsewhere | Get the Keycloak admin login with `adhar get secrets`, then create a real user in the `adhar` realm |
 | A `Project` is refused with `project exceeds the "<org>.<team>" team's tenant quota` | The team's projects together would pass the ceiling in the `adhar-tenant-quotas` ConfigMap. The key is `<organisation>.<team>`, else `default` | Raise that team's entry, or lower the project's quotas. See [Onboard a Team](/docs/guides/onboard-a-team#step-3--set-the-teams-quota-ceiling) |

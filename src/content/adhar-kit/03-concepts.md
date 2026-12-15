@@ -107,6 +107,7 @@ Each module has its own Spring Boot auto-configuration (the code that creates it
 | cache | `adhar.cache.enabled`; aspects: `adhar.cache.aspects.enabled` | Kafka sync is off until `adhar.cache.kafka.enabled=true` |
 | graphql | `adhar.graphql.enabled` | `graphql-java` and Spring GraphQL |
 | batch | `adhar.batch.enabled` | A Spring Batch `Job` bean |
+| temporal | `adhar.temporal.enabled` | Not in the starter: add `adhar-kit-temporal` yourself |
 | commons | always on | — |
 
 Messaging's transactional outbox is off until `adhar.messaging.outbox.enabled=true`.

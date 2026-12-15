@@ -13,7 +13,7 @@ Adhar Kit is split into modules, so you only take what you need. Each module is 
 
 | | |
 |---|---|
-| Artifacts | 29: 27 library modules, plus `adhar-kit-bom` and `adhar-kit-parent` |
+| Artifacts | 30: 28 library modules, plus `adhar-kit-bom` and `adhar-kit-parent` |
 | Coordinates | `com.adhar.kit:<artifactId>:0.1.0` |
 | Versions | Import `adhar-kit-bom`, then add modules without versions |
 | Facade gate | `adhar.kit.modules.<id>`: 22 ids, Spring Boot only |
@@ -56,6 +56,7 @@ In the tables below, **Gate** is the `adhar.kit.modules` id and its default. "�
 | [Event Sourcing](/adhar-kit/modules/event-sourcing) | `adhar-kit-event-sourcing` | `event-sourcing` (off) | Event store, CQRS, snapshots, projections |
 | [Analytics](/adhar-kit/modules/analytics) | `adhar-kit-analytics` | `analytics` (off) | PostHog product analytics, feature flags |
 | [Batch](/adhar-kit/modules/batch) | `adhar-kit-batch` | `batch` (off) | Spring Batch jobs, scheduling, partitioning. Optional in the starter: add it yourself. |
+| [Temporal](/adhar-kit/modules/temporal) | `adhar-kit-temporal` | — | A Temporal worker or client on the platform: TLS, Keycloak tokens, clean shutdown, readiness. Not in the starter: add it yourself. |
 | [AI](/adhar-kit/modules/ai) | `adhar-kit-ai` | `ai` (off) | Spring AI chat, embeddings, retrieval, tool calls |
 | [Dapr](/adhar-kit/modules/dapr) | `adhar-kit-dapr` | `dapr` (off) | Dapr state, pub/sub, service invocation, actors. Runs in memory without a sidecar |
 | [Kubernetes](/adhar-kit/modules/kubernetes) | `adhar-kit-kubernetes` | `kubernetes` (off) | Fabric8 client, ConfigMaps and Secrets, leader election, discovery, scaling |
@@ -67,7 +68,7 @@ In the tables below, **Gate** is the `adhar.kit.modules` id and its default. "�
 |---|---|---|---|
 | — | `adhar-kit-starter` | — | `AdharFacade`, its getters and shortcuts, the framework adapters, `/actuator/adhar` |
 | [Maven Plugin](/adhar-kit/modules/maven-plugin) | `adhar-kit-maven-plugin` | — | The `adhar:` goals: code from an OpenAPI spec, versioning, release, validation, scaffolding |
-| [Test Commons](/adhar-kit/modules/test-commons) | `adhar-kit-test-commons` | — | `@AdharIntegrationTest` with TestContainers, WireMock, Toxiproxy, `@AdharBatchTest` |
+| [Test Commons](/adhar-kit/modules/test-commons) | `adhar-kit-test-commons` | — | `@AdharIntegrationTest` with TestContainers, WireMock, Toxiproxy, `@AdharBatchTest`, `@AdharTemporalTest` |
 | [Rewrite](/adhar-kit/modules/rewrite) | `adhar-kit-rewrite` | `rewrite` (off) | OpenRewrite recipes and `RewriteFacade` |
 | — | `adhar-kit-bom` | — | Versions for every kit artifact and the third-party libraries |
 | — | `adhar-kit-parent` | — | Build parent: Spring Boot parent, Java 25, Enforcer, 80% coverage rule |
@@ -84,8 +85,8 @@ nka-module-dependencies
 |---|---|
 | Need `adhar-kit-commons` (compile) | ai, analytics, batch, cache, config, dapr, event-sourcing, graphql, health, logging, maven-plugin, messaging, metrics, notification, perf-profiler, persistence, resilience, rewrite, starter |
 | Use `commons` only if present (optional) | docs, kubernetes, security, tracing |
-| `provided` scope | test-commons (on commons and batch) |
-| No kit dependency | core, grpc |
+| `provided` scope | test-commons (on commons, batch and temporal) |
+| No kit dependency | core, grpc, temporal |
 
 Every link between sibling modules is `<optional>true</optional>`:
 
@@ -116,7 +117,8 @@ Import the BOM once, then start from one of these sets:
 | CRUD service | `core`, `persistence`, `health`, `logging` | Add your JDBC driver and `spring.datasource.url` |
 | Event-driven service | `messaging`, `event-sourcing`, `persistence` | Add `spring-kafka` or `spring-rabbit` |
 | API documentation | `docs`, plus `grpc` or `graphql` | `grpc` has no kit dependency |
-| Everything behind one object | `starter` | 23 modules; add `batch` if you run jobs |
+| Durable workflows | `temporal` | No kit dependency; brings Temporal's Spring Boot starter and gRPC |
+| Everything behind one object | `starter` | 23 modules; add `batch` if you run jobs, `temporal` for durable workflows |
 
 For example, metrics plus resilience:
 

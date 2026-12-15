@@ -19,9 +19,10 @@ Everything above the cluster is the same code that runs on a cloud: Argo CD, Git
 | **Status** | `status:complete` |
 | **Model** | Local containers (Kubernetes in Docker) |
 | **Credentials** | None |
-| **DNS / TLS** | `*.adhar.localtest.me` → `127.0.0.1`; self-signed certificate |
+| **DNS / TLS** | `*.adhar.localtest.me` → `127.0.0.1`; a certificate signed by a local CA that your machine trusts |
 | **Cluster name** | `adhar` (kube-context `kind-adhar`) |
-| **Packages** | A smaller local set, not the full catalogue; `adhar stack list` shows what is on |
+| **Packages** | A smaller local set (20 entries), not the full catalogue; `adhar stack list` shows what is on |
+| **Time to a working platform** | About 13 minutes |
 | **Preflight** | Skipped: no account, quota or permissions to check |
 | **Cost** | Free |
 | **Best for** | Learning Adhar, development, demos, CI |
@@ -59,9 +60,9 @@ Cached registries: `docker.io`, `quay.io`, `ghcr.io`, `registry.k8s.io`, `xpkg.u
 | | Kind | Cloud |
 |---|---|---|
 | Packages enabled | A smaller set that fits a laptop | The full production set |
-| TLS | Self-signed platform certificate | Let's Encrypt wildcard through DNS-01 |
-| Ingress | Host ports 8443/8080 mapped to node ports 30443/30080 | A cloud load balancer from the in-cluster CCM |
-| Storage | Kind's local-path provisioner | `adhar-local` default, `adhar-block` through CSI |
+| TLS | Signed by a local CA that your machine trusts | Let's Encrypt wildcard through DNS-01 |
+| Ingress | Host ports 8443/8080 mapped to node ports 30443/30080 | A cloud load balancer (Civo compute and custom hosts serve the Gateway from the nodes) |
+| Storage | Kind's local-path provisioner (`adhar-block` is an alias of it) | `adhar-local` default, `adhar-block` through CSI |
 | Autoscaling | Not applicable | Adds and removes real machines (compute mode) |
 | Preflight | Skipped | Credentials, quota, machine-size availability |
 | Image cache | One pull-through cache per registry on your machine | Node preparation pre-pulls the Cilium images |
@@ -72,8 +73,8 @@ Cached registries: `docker.io`, `quay.io`, `ghcr.io`, `registry.k8s.io`, `xpkg.u
 |---|---|
 | A container engine: Docker 20.10+, Podman 4+, nerdctl, or Finch | `adhar version` shows the engine as `● Available` |
 | `kubectl` on your PATH | `kubectl version --client` |
-| About 8 CPU / 16 GiB free for the local packages | Your engine's resource settings |
-| Room for about 10 GB of images plus the cache volume | `docker system df` (or your engine's equivalent) |
+| 12 CPUs and 24 GB of memory given to the container engine | Your engine's resource settings (Docker Desktop, or the Podman machine) |
+| 100 GB of free disk for images, the cache volume and platform volumes | `docker system df` (or your engine's equivalent) |
 | DNS that returns `127.0.0.1` answers (no rebinding protection dropping them) | `dig +short console.adhar.localtest.me` → `127.0.0.1` |
 | The `adhar` CLI: `brew install adhar-io/tap/adhar`, the install script, or `make build` from a clone | `adhar version` prints a version |
 
@@ -96,7 +97,7 @@ That engine is used for everything: creating nodes, running the image cache, and
 On macOS and Windows, give the Podman VM enough room **before** the first run:
 
 ```bash
-podman machine init --cpus 6 --memory 12288
+podman machine init --cpus 12 --memory 24576
 podman machine start
 ```
 
@@ -187,13 +188,16 @@ adhar get secrets
 
 Kind is the only place with ready-made **test users**: `user1@noreply.com` (in `platform-admin`) and `user2@noreply.com` (in `platform-developer`). Sign in with the full email address; `user1` alone fails with "Invalid username or password". A cloud platform has no test users.
 
-The local certificate is the platform's own **self-signed** one. You cannot prove you own `localtest.me`, so Let's Encrypt cannot issue one, and your browser warns on the first visit. To stop the warning, trust the platform's certificate authority (CA):
+### The local certificate
 
-```bash
-kubectl -n default get secret adhar-cert -o jsonpath='{.data.ca\.crt}' | base64 -d > adhar-ca.crt
-# macOS:
-sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain adhar-ca.crt
-```
+You cannot prove you own `localtest.me`, so Let's Encrypt cannot issue a certificate for it. Instead `adhar up` signs the platform certificate with a local **certificate authority (CA)** and makes your machine trust that CA. Every platform URL then opens without a browser warning.
+
+- **Where the CA comes from.** If you use [mkcert](https://github.com/FiloSottile/mkcert), its CA is reused. Otherwise Adhar creates one in `~/.adhar/ca` on the first run. Adhar's own CA can only sign for `localtest.me`, `localhost` and your configured host, so it cannot be used for any other site.
+- **How it is trusted.** Once per machine, for your user only, with no `sudo`. macOS shows one confirmation dialog and adds it to the login keychain. Linux adds it to the Chrome and Firefox certificate stores, which needs `certutil` (package `libnss3-tools` or `nss-tools`). Windows uses the current user's Root store. A non-interactive run, such as CI, skips this step.
+- **An older cluster.** The certificate is chosen when the cluster is created. A cluster made before this change keeps its self-signed certificate until you run `adhar up --recreate`.
+- **Opting out.** `ADHAR_LOCAL_TLS=self-signed adhar up` keeps the old self-signed certificate.
+
+The CA's private key never leaves your machine.
 
 ## Scale, upgrade and tear down
 
@@ -236,8 +240,8 @@ adhar down --force               # skip the confirmation prompt
 | `adhar version` shows the engine `✖ Not found` | Docker or the Podman machine is not answering | Start Docker Desktop, or `podman machine start` |
 | `KIND_EXPERIMENTAL_PROVIDER` names an engine that is not running | The setting always wins, so you get an error, not a switch | Unset it, or start that engine |
 | `*.adhar.localtest.me` does not resolve | No DNS access, or DNS-rebinding protection dropping `127.0.0.1` answers | Allow the resolver, or use one that returns loopback answers |
-| Browser warns about the certificate | The local certificate is self-signed | Trust the platform CA (see [Sign in](#sign-in)), or accept the warning |
-| Apps never reach Healthy; the node is maxed out | Extra packages turned on beyond the local set | Turn them off again, or move to a cloud provider |
+| Browser warns about the certificate | The cluster was created before local CA signing, or you declined the trust confirmation | `adhar up --recreate`, and confirm the dialog (see [The local certificate](#the-local-certificate)) |
+| Apps never reach Healthy; the node is maxed out | The engine has too little CPU or memory, or extra packages are on beyond the local set | Give the engine 12 CPUs and 24 GB, turn the extra packages off again, or move to a cloud provider |
 | Every run pulls all images again | `--purge-image-cache` was used, or the cache volume was removed | Leave the cache volume in place between runs |
 
 ## Next steps
