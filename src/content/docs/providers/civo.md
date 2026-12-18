@@ -188,24 +188,35 @@ providers:
       # image: ubuntu-jammy             # the instance image (this is the default)
       tags: [adhar, adhar-mgmt]         # on every instance
 
-environmentTemplates:
-  defaults:                             # REQUIRED by validation; has no effect at install
-    coreServices:
-      cilium:
-        chart: { repoURL: https://helm.cilium.io/, name: cilium, version: 1.15.7 }
-
-environments:                           # dev, test, prod: namespaces on ONE cluster
-  dev:
-    isolation: namespace                # the default; `cluster` = a cluster of its own
+environmentTemplates:                   # what every environment of a kind shares
+  non-production:
     type: non-production
     provider: civo                      # must match the provider block above
-    template: defaults
+    isolation: namespace                # the default; `cluster` = a cluster of its own
     clusterConfig:
-      - { key: name,      value: adhar-dev }   # the Cilium cluster-mesh name, not the cluster name
-      - { key: nodeCount, value: "3" }         # workers at creation
+      - { key: nodeCount, value: "3" }  # workers at creation
+    autoscaling: { enabled: true, minWorkers: 2, maxWorkers: 3 }  # maxWorkers = spend and quota ceiling
+  production:
+    type: production                    # sizes the shared cluster when no --env is given
+    provider: civo
+    isolation: namespace
+    clusterConfig:
+      - { key: nodeCount, value: "3" }
     autoscaling: { enabled: true, minWorkers: 2, maxWorkers: 3 }
-  # test: same as dev, with name adhar-test
-  # prod: same, with name adhar-prod and type: production (it sizes the shared cluster)
+
+environments:                           # dev, test and prod: namespaces on ONE cluster
+  dev:
+    template: non-production            # states only what is its own; its own entries win
+    clusterConfig:
+      - { key: name, value: adhar-dev }  # the Cilium cluster-mesh name, not the cluster name
+  test:
+    template: non-production
+    clusterConfig:
+      - { key: name, value: adhar-test }
+  prod:
+    template: production
+    clusterConfig:
+      - { key: name, value: adhar-prod }
 ```
 
 ### What the main fields mean

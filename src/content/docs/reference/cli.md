@@ -170,7 +170,7 @@ Creates, checks, shows and edits `config.yaml`. `-f/--file` picks the file on ev
 
 | Command | What it does | Key flags |
 |---|---|---|
-| `config create` | Create a new file | `-p/--provider` (default `kind`), `-r/--region`, `-n/--name` (output path, default `./config.yaml`), `-t/--template` (default `nonprod-defaults`), `--force` |
+| `config create` | Create a new file | `-p/--provider` (default `kind`), `-r/--region`, `-n/--name` (output path, default `./config.yaml`), `--force` |
 | `config validate [file]` | Check a file for mistakes | — |
 | `config view` | Print the configuration as loaded; `config export --resolve` merges templates into each environment | `-o yaml\|json` (default `yaml`) |
 | `config get [key]` / `config set [key] [value]` | Read or change a `globalSettings` value | — |

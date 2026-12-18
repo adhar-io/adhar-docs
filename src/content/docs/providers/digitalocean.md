@@ -106,7 +106,7 @@ You can skip DNS. The platform then runs on its self-signed certificate. `adhar 
 
 ## Write config.yaml
 
-Start from the shipped example `examples/digitalocean-config.yaml` and change three values: `defaultHost`, `email` and `region`. Here it is, shortened, with a comment on each important line. `test` and `prod` are spelled out in full in the example file.
+Start from the shipped example `examples/digitalocean-config.yaml` and change three values: `defaultHost`, `email` and `region`. Here it is, shortened, with a comment on each important line. The example file is laid out the same way.
 
 ```yaml
 globalSettings:
@@ -133,25 +133,35 @@ providers:
       image: ubuntu-24-04-x64           # the operating system image (compute mode)
       tags: [adhar, adhar-mgmt]         # on DOKS node pools (managed mode)
 
-environmentTemplates:                   # REQUIRED by validation; has no effect at install
-  defaults:
-    coreServices:
-      cilium:
-        chart: { repoURL: https://helm.cilium.io/, name: cilium, version: 1.15.7 }
-
-environments:                           # dev, test, prod: namespaces on ONE cluster
-  dev:
-    isolation: namespace                # the default; `cluster` = a cluster of its own
+environmentTemplates:                   # what every environment of a kind shares
+  non-production:
     type: non-production
     provider: digitalocean              # must match the provider block above
-    template: defaults
+    isolation: namespace                # the default; `cluster` = a cluster of its own
     clusterConfig:
-      - { key: name,      value: adhar-dev }   # the Cilium cluster-mesh name, not the cluster name
-      - { key: nodeCount, value: "2" }         # workers at creation
-    autoscaling: { enabled: true, minWorkers: 2, maxWorkers: 4 }   # maxWorkers = your spend ceiling
-  # test: same as dev, with name adhar-test
-  # prod: same, with name adhar-prod, type: production (it sizes the shared cluster
-  #       when no --env is given) and nodeCount: "3"
+      - { key: nodeCount, value: "2" }  # workers at creation
+    autoscaling: { enabled: true, minWorkers: 2, maxWorkers: 4 }  # maxWorkers = your spend ceiling
+  production:
+    type: production                    # sizes the shared cluster when no --env is given
+    provider: digitalocean
+    isolation: namespace
+    clusterConfig:
+      - { key: nodeCount, value: "3" }
+    autoscaling: { enabled: true, minWorkers: 2, maxWorkers: 4 }
+
+environments:                           # dev, test and prod: namespaces on ONE cluster
+  dev:
+    template: non-production            # states only what is its own; its own entries win
+    clusterConfig:
+      - { key: name, value: adhar-dev }  # the Cilium cluster-mesh name, not the cluster name
+  test:
+    template: non-production
+    clusterConfig:
+      - { key: name, value: adhar-test }
+  prod:
+    template: production
+    clusterConfig:
+      - { key: name, value: adhar-prod }
 ```
 
 ### What the main fields mean
@@ -171,7 +181,7 @@ environments:                           # dev, test, prod: namespaces on ONE clu
 | `kubeVersion` (in `clusterConfig`) | Pins Kubernetes for this environment. `--kube-version` wins over it; the built-in default is v1.37.0. |
 | `autoscaling.maxWorkers` | The spend ceiling. Three or four `g-8vcpu-32gb` workers carry the production set; lower it to keep a smaller platform cheap. |
 
-`clusterConfig: []` and an empty `coreServices` are rejected. The chart details in the template are recorded and printed by `--dry-run`; otherwise they do nothing, because the foundation ships inside the binary.
+An environment whose `clusterConfig` is still empty once its template's entries are added is rejected, and so is a `template:` that names no template. An environment's own entry replaces the template's for the same setting, so `- { key: nodeCount, value: "1" }` under `dev` starts only `dev` smaller.
 
 ### Highly available control plane
 

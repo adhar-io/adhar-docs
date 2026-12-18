@@ -240,27 +240,37 @@ providers:
       diskType: gp3
       # ami: ami-0123456789abcdef0     # pin an exact image; default: the newest Ubuntu 24.04
 
-environmentTemplates:
-  defaults:
-    coreServices:                      # may not be empty; has no effect at install
-      cilium:
-        chart: { repoURL: https://helm.cilium.io/, name: cilium, version: 1.15.7 }
-
-environments:                          # dev, test and prod: namespaces on ONE cluster
-  dev:
-    isolation: namespace               # the default; `cluster` = a cluster of its own
+environmentTemplates:                   # what every environment of a kind shares
+  non-production:
     type: non-production
-    provider: aws                      # must match the provider block above
-    template: defaults
+    provider: aws                       # must match the provider block above
+    isolation: namespace                # the default; `cluster` = a cluster of its own
     clusterConfig:
-      - { key: name,      value: adhar-dev }   # the Cilium cluster-mesh name, not the cluster name
-      - { key: nodeCount, value: "2" }         # workers at creation
-    autoscaling: { enabled: true, minWorkers: 2, maxWorkers: 4 }   # maxWorkers = spend and quota ceiling
-  # test: same as dev except name: adhar-test
-  # prod: same except name: adhar-prod, type: production and nodeCount: "3"
+      - { key: nodeCount, value: "2" }  # workers at creation
+    autoscaling: { enabled: true, minWorkers: 2, maxWorkers: 4 }  # maxWorkers = spend and quota ceiling
+  production:
+    type: production                    # sizes the shared cluster when no --env is given
+    provider: aws
+    isolation: namespace
+    clusterConfig:
+      - { key: nodeCount, value: "3" }
+    autoscaling: { enabled: true, minWorkers: 2, maxWorkers: 4 }
+
+environments:                           # dev, test and prod: namespaces on ONE cluster
+  dev:
+    template: non-production            # states only what is its own; its own entries win
+    clusterConfig:
+      - { key: name, value: adhar-dev }  # the Cilium cluster-mesh name, not the cluster name
+  test:
+    template: non-production
+    clusterConfig:
+      - { key: name, value: adhar-test }
+  prod:
+    template: production
+    clusterConfig:
+      - { key: name, value: adhar-prod }
 ```
 
-The example file spells out `test` and `prod` in full.
 
 ### What the main fields mean
 

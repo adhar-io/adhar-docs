@@ -441,34 +441,6 @@ const CloudPrep = () => (
   />
 );
 
-/* ---------------- configuration: one merged list, two readers ---------------- */
-const ClusterConfigReaders = () => (
-  <Split
-    label="When a template and an environment both set kubeVersion, the merged clusterConfig list holds both entries, template first. The provisioner walks the whole list and the last match wins, so the cluster runs the environment's version. The kubernetesVersion recorded in the adhar-cluster-spec ConfigMap, which the in-cluster autoscaler reads, takes the first exact-spelling match, so it records the template's version."
-    caption="Merged list: [kubeVersion=v1.36.0 (template), kubeVersion=v1.37.0 (environment)]"
-    left={{
-      heading: "Provisioner — last match wins",
-      tone: "primary",
-      items: [
-        "Builds the cluster spec",
-        "Walks the whole list in order",
-        "Ignores case and separators in key names",
-        "Result: v1.37.0 (the environment)",
-      ],
-    }}
-    right={{
-      heading: "adhar-cluster-spec — first match wins",
-      tone: "accent",
-      items: [
-        "Records kubernetesVersion for the autoscaler",
-        "Takes the first entry for the key",
-        "Matches the exact spelling only",
-        "Result: v1.36.0 (the template)",
-      ],
-    }}
-  />
-);
-
 /* ---------------- configuration: from a file to a cluster ---------------- */
 const ConfigWorkflow = () => (
   <Pipeline
@@ -637,7 +609,6 @@ export const deep_start: Record<string, ComponentType> = {
   "nst-local-access": LocalAccess,
   "nst-install-paths": InstallPaths,
   "nst-cloud-prep": CloudPrep,
-  "nst-clusterconfig-readers": ClusterConfigReaders,
   "nst-config-workflow": ConfigWorkflow,
   "nst-app-environments": AppEnvironments,
   "nst-dev-loop": DevLoop,

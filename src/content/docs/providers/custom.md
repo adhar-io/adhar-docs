@@ -173,16 +173,13 @@ providers:
       #                                              # from the host IPs above
 
 environmentTemplates:
-  nonprod-defaults:
-    coreServices:                    # may not be empty; has no effect at install
-      cilium:
-        chart: { repoURL: https://helm.cilium.io/, name: cilium, version: 1.15.7 }
+  non-production:                    # what every non-production environment shares
+    type: non-production
+    provider: custom                 # must match the provider block above
 
 environments:
   dev:
-    type: non-production
-    provider: custom                 # must match the provider block above
-    template: nonprod-defaults
+    template: non-production         # its own entries below win over the template's
     clusterConfig:
       - { key: name,      value: adhar-mgmt }   # the Cilium cluster-mesh name; the cluster is named `adhar` unless --name
       - { key: nodeCount, value: "3" }          # keep equal to the number of workerIPs

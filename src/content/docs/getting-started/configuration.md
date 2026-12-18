@@ -30,7 +30,7 @@ ds-config-boundary
 |---|---|
 | **File** | `config.yaml` (any name works), used as `adhar up -f <file> --env <name>` |
 | **Sections** | `globalSettings` → `providers` → `environmentTemplates` → `environments` |
-| **Required** | At least one provider, one template and one environment. `globalSettings` keys get defaults, but set them yourself |
+| **Required** | At least one provider and one environment. Templates are optional. `globalSettings` keys get defaults, but set them yourself |
 | **Providers** | **One** cloud provider per file, named after its type and marked `primary: true` |
 | **Check the file** | `adhar config validate ./config.yaml` |
 | **See the merged result** | `adhar config export --file <file> --resolve` · `adhar up -f <file> --env <name> --dry-run` |
@@ -75,11 +75,11 @@ The rest of this page is about the file.
 
 | Command | What it does |
 |---|---|
-| `adhar config create --provider <type> --region <region>` | Writes a starter file. Never overwrites one unless you pass `--force`. `--name <path>` picks the path, `--template <name>` the template name (default `nonprod-defaults`) |
+| `adhar config create --provider <type> --region <region>` | Writes a starter file. Never overwrites one unless you pass `--force`. `--name <path>` picks the path |
 | `adhar config validate ./config.yaml` | Runs every check the platform runs when it loads the file, then prints the machine sizes each environment will get |
 | `adhar config view --file ./config.yaml` | Prints the file as loaded: defaults filled in, the built-in `kind` provider added, and `resolvedEnvironments` (each environment after merging). `-o json` for JSON |
 | `adhar config export --file ./config.yaml --resolve` | The same, as YAML or JSON (`--format json`), to stdout or a file (`-o <path>`). Without `--resolve` it leaves out `resolvedEnvironments` |
-| `adhar config list-templates --file ./config.yaml` | Lists the templates and which environments use them |
+| `adhar config list-templates --file ./config.yaml` | Lists the templates, what each one sets, and which environments use them |
 | `adhar config get <key>` | Prints one `globalSettings` value |
 | `adhar config set <key> <value>` | Changes one `globalSettings` value and writes the file back |
 
@@ -115,25 +115,19 @@ providers:                            # 2. the cloud account to build in
     primary: true                     # the default provider; always set it
     useEnvironment: true              # read the token from DIGITALOCEAN_TOKEN
 
-environmentTemplates:                 # 3. settings environments can share
-  shared:
+environmentTemplates:                 # 3. what environments share
+  non-production:                     # one for non-production, one for production
+    type: non-production              # production or non-production
+    provider: digitalocean            # the provider block above
     clusterConfig:
       - key: nodeSize                 # worker machine size
         value: s-8vcpu-16gb
       - key: controlPlaneMachineType  # control-plane machine size
         value: g-8vcpu-32gb
-    coreServices:                     # required by validation; recorded, not used
-      cilium:
-        chart:
-          repoURL: https://helm.cilium.io/
-          name: cilium
-          version: 1.15.7
 
 environments:                         # 4. the clusters you can build
   dev:                                # the name you pass to --env
-    type: non-production              # production or non-production
-    provider: digitalocean            # the provider block above
-    template: shared                  # the template above
+    template: non-production          # type, provider and sizes come from it
     clusterConfig:
       - key: nodeCount                # workers to start with
         value: "2"
@@ -188,13 +182,12 @@ config-layers
 
 | Field | How `--env dev` gets its value |
 |---|---|
-| `provider` | `env.provider` → else the provider with `primary: true` → else any provider. Which one is not guaranteed, so always set one of the first two |
-| `region` | `env.region` → else `providers.<name>.region` |
-| `type` | `env.type`. Required |
-| `isolation` | `env.isolation` → else `namespace` |
-| `clusterConfig` | `[ …template entries… , …environment entries… ]`. Joined in that order, **both kept** |
-| `coreServices` | The environment's block for each of `argocd`, `gitea`, `gateway`, `cilium`; the template fills gaps. Recorded, not used |
-| `addons` | `[ …template addons… , …environment addons… ]`. Recorded, not installed |
+| `provider` | `env.provider` → else the template's → else the provider with `primary: true` → else any provider. Which one is not guaranteed, so always set one of the first three |
+| `region` | `env.region` → else the template's → else `providers.<name>.region` |
+| `type` | `env.type` → else the template's. One of the two is required |
+| `isolation` | `env.isolation` → else the template's → else `namespace` |
+| `clusterConfig` | The template's entries, **minus every setting the environment states itself**, then the environment's. Other spellings of one setting count as that setting, so an environment's `machineType` replaces a template's `nodeSize` |
+| `addons` | The template's addons minus any the environment declares by name, then the environment's. Recorded, not installed |
 | `autoscaling` | The environment's **whole block**, else the template's. Fields are not mixed |
 | `nodeGroups` | The environment's list if it has any entries, else the template's |
 | `batchPool` | The environment's **whole block**, else the template's |
@@ -221,9 +214,9 @@ resolvedEnvironments:
     resolvedType: non-production
 ```
 
-### Set each `clusterConfig` key at one layer
+### An environment's `clusterConfig` key replaces the template's
 
-`clusterConfig` is a *list* of `{key, value}` pairs, not a map. Merging adds the environment's entries after the template's. So if both set the same key, the list has it twice:
+`clusterConfig` is a *list* of `{key, value}` pairs, not a map. When the environment sets a key the template also sets, the template's entry is dropped, so the merged list holds each setting once:
 
 ```yaml
 environmentTemplates:
@@ -242,15 +235,7 @@ environments:
         value: v1.37.0          # this environment wants a newer version
 ```
 
-Two readers of that list then disagree:
-
-```diagram
-nst-clusterconfig-readers
-```
-
-The cluster runs the version you asked for, but the record inside the cluster says something else, and nothing reports an error.
-
-> **Warning:** Set each `clusterConfig` key at exactly one layer. Put shared values in the template. Put anything an environment changes *only* in the environment, and remove it from the template.
+`dev` gets `kubeVersion: v1.37.0` and nothing else for that setting. Every other environment that names `shared` keeps `v1.36.0`. Put the value most environments use in the template, and the exceptions in the environments that need them.
 
 ### Where a provider setting can live
 
@@ -628,14 +613,17 @@ A template holds settings several environments share. It is a map: `environmentT
 
 | Key | Type | Default | Required | What it does | Example |
 |---|---|---|---|---|---|
-| `clusterConfig` | list of `{key, value}` | — | No | Shared cluster settings, placed **before** the environment's. See [clusterConfig keys](#clusterconfig-keys) | `- key: nodeSize` |
-| `coreServices` | map | — | Yes, not empty | **Recorded, not used.** See [coreServices and addons](#coreservices-and-addons) | `cilium: …` |
-| `addons` | list | — | No | **Recorded, not installed** | — |
+| `type` | text | — | No | `production` or `non-production`, for every environment that does not set its own | `production` |
+| `provider` | text | — | No | The provider block, for every environment that does not set its own | `digitalocean` |
+| `region` | text | — | No | A region override, for every environment that does not set its own | `blr1` |
+| `isolation` | text | — | No | `namespace` or `cluster`, for every environment that does not set its own | `cluster` |
+| `clusterConfig` | list of `{key, value}` | — | No | Shared cluster settings. An environment's entry for the same setting replaces the template's. See [clusterConfig keys](#clusterconfig-keys) | `- key: nodeSize` |
+| `addons` | list | — | No | **Recorded, not installed.** An environment's addon of the same name replaces the template's | — |
 | `autoscaling` | block | — | No | The default autoscaling block. An environment's own block replaces it | see [autoscaling](#autoscaling) |
 | `nodeGroups` | list | — | No | The default extra node groups. An environment's own list replaces it | see [nodeGroups](#nodegroups) |
 | `batchPool` | block | — | No | The default batch pool. An environment's own block replaces it | see [batchPool](#batchpool) |
 
-At least one template must exist. An environment that names a template that does not exist passes validation and silently gets nothing from it: check `resolvedClusterConfig` with `adhar config export --resolve`.
+Templates are optional. The shipped configs use two, `production` and `non-production`, so each environment states only its name and what differs. An environment that names a template that does not exist is refused (`names template "…", which environmentTemplates does not define`). A template's `type` and `isolation` are checked even while no environment uses it.
 
 ### environments
 
@@ -643,16 +631,15 @@ One block per cluster (or namespace) you can build. The block name is what `--en
 
 | Key | Type | Default | Required | What it does | Example |
 |---|---|---|---|---|---|
-| `type` | text | — | Yes | `production` or `non-production`. Picks the production or non-production treatment and sizing | `production` |
-| `template` | text | — | Yes | Which template to start from | `shared` |
-| `clusterConfig` | list of `{key, value}` | — | Yes, not empty | This environment's cluster settings, placed **after** the template's | `- key: nodeCount` |
-| `provider` | text | the `primary` provider | No, but set it | Which provider block. A typo is not caught until `adhar up` | `digitalocean` |
-| `region` | text | the provider's `region` | No | Build this environment in another region of the same cloud | `blr1` |
-| `isolation` | text | `namespace` | No | `namespace`: a namespace on a shared cluster. `cluster`: a cluster of its own. Anything else is refused | `cluster` |
+| `type` | text | the template's | Yes, here or in the template | `production` or `non-production`. Picks the production or non-production treatment and sizing | `production` |
+| `template` | text | — | No | Which template to inherit from. It must exist | `production` |
+| `clusterConfig` | list of `{key, value}` | the template's | Yes, not empty once the template's are added | This environment's cluster settings. Each replaces the template's entry for the same setting | `- key: nodeCount` |
+| `provider` | text | the template's, else the `primary` provider | No, but set it here or in the template | Which provider block. A typo is not caught until `adhar up` | `digitalocean` |
+| `region` | text | the template's, else the provider's `region` | No | Build this environment in another region of the same cloud | `blr1` |
+| `isolation` | text | the template's, else `namespace` | No | `namespace`: a namespace on a shared cluster. `cluster`: a cluster of its own. Anything else is refused | `cluster` |
 | `autoscaling` | block | template's | No | The autoscaler's range. See [autoscaling](#autoscaling) | — |
 | `nodeGroups` | list | template's | No | Extra node groups. See [nodeGroups](#nodegroups) | — |
 | `batchPool` | block | template's | No | Machines for batch jobs only. See [batchPool](#batchpool) | — |
-| `coreServices` | map | template's | No | **Recorded, not used** | — |
 | `addons` | list | — | No | **Recorded, not installed** | — |
 
 A **namespace** is like a folder inside a cluster: each environment's things live in their own folder. The word *environment* also means two things on these pages:
@@ -762,15 +749,12 @@ A group of machines only batch jobs use, so a big nightly run never squeezes the
 
 The pool grows only for waiting runs that may add machines (`scaleUp: true`, prod), and only while `autoscaling.enabled` is on; otherwise it stays at `minNodes`. `batchPool` is refused on `kind`, on `custom` and with `clusterMode: provided`.
 
-### coreServices and addons
+### addons
 
-Both are **recorded, not used**. The foundation (Argo CD, Gitea, the Gateway, Cilium) is built into the `adhar` binary, and packages come from the platform stack. These blocks are checked, merged and shown by `--dry-run`, and that is all. `coreServices` exists only because validation needs a non-empty one in every template.
+`addons` is **recorded, not used**. The foundation (Argo CD, Gitea, the Gateway, Cilium) is built into the `adhar` binary, and packages come from the platform stack. The block is checked, merged and shown by `--dry-run`, and that is all. Older files also carry a `coreServices` block: it has been removed, and a file that still has one loads with the block ignored.
 
 | Key | Type | What it holds |
 |---|---|---|
-| `coreServices.<name>` | block | `<name>` is `argocd`, `gitea`, `gateway` or `cilium` (others are kept but never looked at) |
-| `coreServices.<name>.chart` | block | `repoURL`, `name`, `version` of a Helm chart |
-| `coreServices.<name>.values` | list | `{key, value}` pairs |
 | `addons[].name` | text | A name |
 | `addons[].chart` | block | `repoURL`, `name`, `version` |
 | `addons[].targetNamespace`, `createNamespace` | text, true/false | Where it would go |
@@ -782,7 +766,7 @@ To change what the platform ships, see [Changing what the platform ships](#chang
 
 The first one set wins: `adhar up --kube-version` (only if you pass it) → the environment's `kubeVersion`/`version` → the built-in default, `v1.37.0`.
 
-The flag replaces only the first `kubeVersion`/`version` entry in the merged `clusterConfig` list. So if the template and the environment both set one, the environment's value still wins. One more reason to set each key at one layer. In `managed` mode the cloud gets the `major.minor` part. Workers that join later get the version the cluster already runs.
+The flag replaces the `kubeVersion`/`version` entry in the merged `clusterConfig` list, which holds at most one: an environment's entry replaces its template's. In `managed` mode the cloud gets the `major.minor` part. Workers that join later get the version the cluster already runs.
 
 ### Keys that are accepted but not read
 
@@ -801,7 +785,8 @@ All in one place. Leave them out of new files.
 | Civo | `credentials_file`, `config.disk_image`, `reuse_existing_network`, `ssh_key_ids`, `firewall_rules`, `cidr`, `default_node_count` | Ignored |
 | custom | `config.nodes`, `password`, `isExisting`, `discoveryMode`, `clusterType`, `kubeadmPath`, `containerEngine`, `cni`, `storageClass`, `kubeconfigPath` | Ignored |
 | kind | `config.kind_path`, `kubectl_path`, `registry`, `cluster_config` | Ignored |
-| templates, environments | `coreServices`, `addons` | Recorded and shown, never installed |
+| templates, environments | `addons` | Recorded and shown, never installed |
+| templates, environments | `coreServices` | Removed; ignored if present |
 | `clusterConfig` | `autoScale`, `minNodes`, `maxNodes`; `name` (except as the mesh name) | Ignored |
 | `nodeGroups` | `labels`, `taints` in `compute` mode | Not applied |
 
@@ -944,36 +929,44 @@ providers:
 
 ### dev, test and prod in one file
 
-Add blocks next to `dev`. Here `dev` and `test` are namespaces on one shared cluster, and `prod` gets a cluster of its own, the usual choice for hard isolation:
+Describe each kind of environment once, in a template, and let each environment name one. Here `dev` and `test` share the `non-production` template and are namespaces on one shared cluster, and `prod` takes the `production` template, which gives it a cluster of its own, the usual choice for hard isolation:
 
 ```yaml
-environments:
-  dev:
+environmentTemplates:
+  non-production:
     type: non-production
     provider: digitalocean
-    template: shared
     clusterConfig:
+      - key: nodeSize
+        value: s-8vcpu-16gb
+      - key: controlPlaneMachineType
+        value: g-8vcpu-32gb
       - key: nodeCount
         value: "2"
     autoscaling: {enabled: true, minWorkers: 2, maxWorkers: 4}
-  test:
-    type: non-production
-    provider: digitalocean
-    template: shared
-    clusterConfig:
-      - key: nodeCount
-        value: "2"
-    autoscaling: {enabled: true, minWorkers: 2, maxWorkers: 4}
-  prod:
+  production:
     type: production                 # treated and sized as production
-    isolation: cluster               # its own cluster, API server and etcd
     provider: digitalocean
-    template: shared
+    isolation: cluster               # its own cluster, API server and etcd
     clusterConfig:
+      - key: nodeSize
+        value: s-8vcpu-16gb
+      - key: controlPlaneMachineType
+        value: g-8vcpu-32gb
       - key: nodeCount
         value: "3"
     autoscaling: {enabled: true, minWorkers: 3, maxWorkers: 10}
+
+environments:
+  dev:
+    template: non-production
+  test:
+    template: non-production
+  prod:
+    template: production
 ```
+
+An environment that needs something different says so itself, and its own value wins: give `dev` a `clusterConfig` entry `nodeCount: "1"` and only `dev` starts smaller.
 
 **Check:** `adhar config validate` prints one size line per environment:
 
@@ -994,7 +987,7 @@ adhar up -f config.yaml --env test                # reuses "adhar", adds test
 adhar up -f config.yaml --env prod --name prod    # prod's own cluster, "prod"
 ```
 
-Without `isolation: cluster` on `prod`, `adhar up -f config.yaml` with no `--env` builds one cluster for all three, sized from `prod`, and says so first:
+Without `isolation: cluster` in the `production` template, `adhar up -f config.yaml` with no `--env` builds one cluster for all three, sized from `prod`, and says so first:
 
 ```terminal
   ▸ Building ONE cluster; dev, prod, test environments as namespaces on it.
@@ -1008,13 +1001,9 @@ Two production clusters in two regions of the same cloud, ready to join a Cluste
 ```yaml
 environments:
   sgp:
-    type: production
-    isolation: cluster                # a cluster of its own
-    provider: digitalocean            # region sgp1, from the provider
-    template: shared
+    template: production              # production, its own cluster, 3 workers
+                                      # region sgp1, from the provider
     clusterConfig:
-      - key: nodeCount
-        value: "3"
       - key: podCIDR
         value: 10.244.0.0/16          # must not overlap blr's
       - key: clusterMeshName
@@ -1025,14 +1014,9 @@ environments:
         value: "true"
     autoscaling: {enabled: true, minWorkers: 3, maxWorkers: 8}
   blr:
-    type: production
-    isolation: cluster
-    provider: digitalocean
+    template: production
     region: blr1                      # overrides the provider's sgp1
-    template: shared
     clusterConfig:
-      - key: nodeCount
-        value: "3"
       - key: podCIDR
         value: 10.245.0.0/16
       - key: clusterMeshName
@@ -1064,19 +1048,18 @@ Copy [the minimal config](#a-minimal-cloud-config) and change `defaultHost`, `em
 ```terminal
 $ adhar config create --provider digitalocean --region sgp1
   ▸ Created starter configuration: ./config.yaml
-   provider=digitalocean  region=sgp1  template=nonprod-defaults
+   provider=digitalocean  region=sgp1
    Validate it any time with: adhar config validate ./config.yaml
 ```
 
-The starter file is set up for a laptop, lists every possible key in lower case, and has `autoScale`, `minNodes` and `maxNodes` entries that do nothing. Change these values for a cloud:
+The starter file is set up for a laptop, lists every possible key in lower case, and has one `dev` environment and no templates. Change these values for a cloud:
 
 | Key | It writes | Set it to |
 |---|---|---|
 | `defaultHost` | `adhar.localtest.me` | A domain you have delegated to the cloud |
 | `email` | `you@example.com` | Your own address |
 | `useEnvironment` (on the provider) | `false` | `true` |
-| template `clusterConfig` | `autoScale`, `minNodes`, `maxNodes` | `nodeSize` and `controlPlaneMachineType`, as in the minimal config |
-| template `coreServices` | an empty `argocd` entry | keep it (validation needs one) |
+| `dev`'s `clusterConfig` | `name`, `nodeCount` | add `nodeSize` and `controlPlaneMachineType`, or move them into a template as in the minimal config |
 
 Then add the environment's `autoscaling` block.
 
@@ -1097,14 +1080,14 @@ A failure prints `✖ invalid configuration:` and every problem it found, for ex
 Error: ✖ invalid configuration: configuration validation failed: validation error in field 'environments.dev.type': invalid type, must be one of: production, non-production (value: )
 ```
 
-Some checks run only after others pass, so fix and run it again until it is clean. Validation does not check `clusterMode` values, `dnsProvider`, template names, provider names or `oidcAuth`; those surface at `adhar up` or not at all.
+Some checks run only after others pass, so fix and run it again until it is clean. Validation does not check `clusterMode` values, `dnsProvider`, provider names or `oidcAuth`; those surface at `adhar up` or not at all.
 
 **Check:** `● Configuration is valid`, with no `⚠` line under it.
 
 ### 3. Read the merged result
 
 **What it does:** shows what the file turns into after the template is merged in.
-**Why:** a typo in a template name, or a key set twice, is easy to see here and hard to see anywhere else.
+**Why:** which of a template's settings an environment kept and which it replaced is easy to see here and hard to see anywhere else.
 
 ```bash
 adhar config export --file ./config.yaml --resolve     # resolvedEnvironments: the merged lists
@@ -1143,18 +1126,12 @@ $ adhar up -f config.yaml --env dev --dry-run
   controlPlaneMachineType: g-8vcpu-32gb
   nodeCount: 2
 
-  Core Services:
-  ArgoCD:    false
-  Gitea:     false
-  Gateway:   false
-  Cilium:    true
-
   ┌─────────────────────────────────────────┐
   │ No changes will be made in dry-run mode │
   └─────────────────────────────────────────┘
 ```
 
-The **Core Services** lines only report which services the `coreServices` block mentions. Argo CD, Gitea, the Gateway and Cilium are always installed, from the binary.
+Argo CD, Gitea, the Gateway and Cilium are not listed: they are always installed, from the binary.
 
 **Check:** the provider and region are the ones you meant, and your quota covers them. `--dry-run` never checks quota or credentials.
 
@@ -1276,9 +1253,8 @@ One block is the exception: `globalSettings.ai.models` turns the `adhar-models` 
 | `only a single control-plane node is supported` | `controlPlaneReplicas` above `1` | Remove it. For a control plane the cloud keeps highly available, use `clusterMode: managed` |
 | `clusterMode "doks" names a cloud service` | A service name instead of a mode | Use `managed` |
 | `useManagedK8s has been removed` | The old key | Use `clusterMode: managed` (or `compute`) |
-| `adhar-cluster-spec` shows a different `kubernetesVersion` from the one running | The template and the environment both set `kubeVersion` | Set each key at exactly one layer |
 | Certificates go to `admin@adhar.io`, or URLs end in `platform.adhar.io` | A `globalSettings` key was left out and got its default | Set `defaultHost` and `email` yourself |
-| `invalid type, must be one of: production, non-production` | The environment has no `type`, or a misspelt one | Add `type: production` or `type: non-production` |
+| `invalid type, must be one of: production, non-production` | Neither the environment nor its template has a `type`, or it is misspelt | Add `type: production` or `type: non-production` to the environment or its template |
 | `isolation must be "namespace" or "cluster"` | A typo in `isolation` | Use one of the two values, or leave it out for `namespace` |
 | `autoscaling is enabled but maxWorkers is 0` | `maxWorkers` missing | Set your spending limit in `maxWorkers` |
 | `minWorkers is greater than maxWorkers` | The limits are swapped | Make `minWorkers` the smaller one |
@@ -1291,12 +1267,12 @@ One block is the exception: `globalSettings.ai.models` turns the `adhar-models` 
 | `the prod share is larger than the batch ceiling` | `globalSettings.batch.prodDeserved` above `capacity` | Lower `prodDeserved` or raise `capacity` |
 | `autoScale: "true"` in `clusterConfig` does nothing | Nothing reads that key | Use the `autoscaling:` block |
 | Install stops with an error about `oidcAuth` | Refused on purpose: Kubernetes would wait for a Keycloak that does not exist yet | Remove it. Turn on OIDC once the platform runs |
-| An environment ignores its template | The `template` name has a typo; validation does not catch it | Fix the name, then check `adhar config export --resolve` |
+| `names template "…", which environmentTemplates does not define` | A typo in `template:`, or the template was removed | Fix the name or define the template, then check `adhar config export --resolve` |
 | `Civo token is required` | No token in the file and none in the shell | Export `CIVO_TOKEN` |
 | Certificates never arrive; URLs show the self-signed certificate | `defaultHost` is not delegated to the cloud, `dnsProvider` is misspelt, or `dnsProvider: none` | Delegate the domain before you build (check with `dig NS <zone> +short`) and fix `dnsProvider` |
 | `no environments are defined` though the file has some | A stray YAML `...` line earlier in the file stops the reader there | Remove the `...` line |
 | Comments vanished from the file | `adhar config set` rewrote it | Keep the file in Git and edit it by hand |
-| Changing `coreServices` versions does nothing | That block is recorded, not used | Change the basic parts through the platform stack or a newer CLI |
+| Changing `coreServices` versions does nothing | That block has been removed and is ignored | Delete it. Change the basic parts through the platform stack or a newer CLI |
 
 ## What's next
 
