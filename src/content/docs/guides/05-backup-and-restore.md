@@ -380,7 +380,44 @@ Apply it with `kubectl apply -f orders-daily.yaml`. Three things to know:
 
 - **`adhar backup schedule create` covers everything.** `adhar backup schedule create orders-daily --interval daily --time 02:30` also makes a Schedule, but with an empty template, which means every namespace. Use the file for a schedule limited to one namespace.
 - **Cron formats differ.** Velero cron has five fields. A CNPG `ScheduledBackup` has **six**, and the first is seconds. CNPG accepts five fields, but then runs at a different time than it seems to say.
-- **The `BackupPolicy` resource is `status:in-progress`.** Its composition (`examples/backup-policy.yaml`) writes its Schedule and storage location into a `velero` namespace, but this platform runs Velero in `adhar-system`. The schema also accepts `verification` and `notifications` fields that do nothing yet. Use plain Velero Schedules.
+- **A `BackupPolicy` adds a restore test and alerts.** See the next section.
+
+### A schedule with a restore test: `BackupPolicy`
+
+`status:in-progress` — built and tested against the Velero 1.18 and Prometheus Operator schemas and a real API server; its first run on a cluster is pending.
+
+A `BackupPolicy` is a Velero Schedule plus what a schedule alone does not give you: its own storage location, a weekly **restore test**, and **alerts** when a backup fails or is overdue. It is a platform object, so it lives in `adhar-system`:
+
+```yaml
+apiVersion: platform.adhar.io/v1alpha1
+kind: BackupPolicy
+metadata:
+  name: orders-nightly
+  namespace: adhar-system           # refused anywhere else
+spec:
+  parameters:
+    schedule: "30 2 * * *"
+    retentionDays: 14
+    storageLocation:
+      provider: minio               # the platform's RustFS, with its own credential
+      bucket: adhar-backups
+      prefix: orders                # Velero owns this prefix
+    includedNamespaces: [orders]
+    verification:
+      enabled: true                 # restores into orders-nightly-verify every Sunday 05:00
+    notifications:
+      enabled: true                 # alerts in the Console; add channels for Slack, email or a webhook
+```
+
+| Part | What it does |
+|---|---|
+| Storage | A `BackupStorageLocation` named after the policy, in `adhar-system`. `minio` is the platform's RustFS through Velero's AWS plugin; `aws`, `gcp` and `azure` need `credentialsSecretRef`, a Secret in `adhar-system` |
+| Schedule | A Velero `Schedule` with your namespaces, filters, hooks and `retentionDays`. `snapshotVolumes` is off by default: no snapshot location is installed and the default StorageClass is node-local |
+| Encryption | Asks the store to encrypt: SSE on AWS (or SSE-KMS with `kmsKeyId`), a Cloud KMS key on GCP. RustFS and Azure encrypt at rest themselves. A customer key Secret is refused |
+| Restore test | A CronJob restores the latest **completed** backup into namespaces it owns (`<restoreNamespace>`, or `-0`, `-1`… for several namespaces), checks that Velero restored items with no errors, and deletes them. Only ConfigMaps, ServiceAccounts, RBAC, Deployments and StatefulSets (scaled to zero) and CronJobs (suspended) come back, so nothing starts, claims a hostname or touches data. It runs as `adhar-backup-verify`, which the API server lets create and delete only namespaces labelled `adhar.io/backup-verify` |
+| Alerts | `BackupPolicyBackupFailed`, `BackupPolicyBackupOverdue` (no success for two days) and `BackupPolicyVerificationFailed`, plus `BackupPolicyBackupSucceeded` with `onSuccess: true`. They reach the Console's notification centre. Each channel adds an Alertmanager route: `slack` (`apiURLSecret`, the Secret holding the webhook URL), `webhook` (`urlSecret`) or `email` (`to`) |
+
+`kubectl -n adhar-system get backuppolicies` shows the phase: `Active`, `Paused`, or `Failed` when Velero cannot reach the storage location. The full example is [`examples/backup-policy.yaml`](https://github.com/adhar-io/adhar/blob/main/examples/backup-policy.yaml).
 
 ## Moving backups off-cluster
 

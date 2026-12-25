@@ -48,7 +48,7 @@ The kit is a library inside your application. The [Adhar Platform](/docs) is the
 
 ### How does the kit know which framework it is on?
 
-`FrameworkDetector` looks for one known class per framework, in a fixed order: Spring Boot, Quarkus, Micronaut, Helidon, Vert.x. It remembers the first match. `adhar.currentFramework()` returns `SPRING_BOOT`, `QUARKUS`, `MICRONAUT`, `HELIDON`, `VERTX` or `OTHER`. The starter brings Spring Boot along, so an application that uses the starter always reports `SPRING_BOOT`.
+Each runtime declares itself when it hands you the facade: Spring Boot through a run listener, Quarkus and Helidon MP through the CDI producer, Micronaut through its factory, Helidon SE and Vert.x through their bootstraps. Until something declares, `FrameworkDetector` looks for Quarkus, Micronaut and Helidon classes, then for a Vert.x context thread. Spring Boot jars alone do not count, because the starter puts them on every classpath. `adhar.currentFramework()` returns `SPRING_BOOT`, `QUARKUS`, `MICRONAUT`, `HELIDON`, `VERTX` or `OTHER`. See [Framework Support](/adhar-kit/frameworks#how-the-runtime-is-detected).
 
 ### Can I use the facade without a DI container?
 
@@ -135,17 +135,13 @@ Either `adhar.kit.enabled` is `false`, or `adhar-kit-starter` is not on the runt
 
 Spring Boot Actuator is not on the classpath (the starter declares it optional), or `adhar` is missing from `management.endpoints.web.exposure.include`.
 
-### `resilient(...)` or `safe(...)` throws `UnsupportedOperationException`
+### `resilient(...)` ignores my `resilience4j.circuitbreaker.*` settings
 
-The facade has no `CircuitBreakerRegistry` bean to use. Either `adhar.resilience.enabled` is `false`, or the application is not running on Spring Boot. Turn the module back on, or define the bean.
+The facade found no `CircuitBreakerRegistry` bean, so it uses Resilience4j's defaults (50% failure rate over 100 calls, 60 s open). On Spring Boot, `adhar.resilience.enabled` is probably `false`; elsewhere, the container has no registry bean. Turn the module back on, or define the bean.
 
 ### `getBatch()` says `adhar-kit-batch is not on the classpath`
 
 The starter declares `adhar-kit-batch` optional. Add `com.adhar.kit:adhar-kit-batch` to the service that runs jobs.
-
-### `AmbiguousResolutionException` for `AdharFacade` on Quarkus
-
-You are on Quarkus 3. The starter's Helidon and Micronaut beans step aside only under CDI 5, which arrives with Quarkus 4. Move to Quarkus 4.0 or later; the `quarkus-latest` recipe in [Rewrite](/adhar-kit/modules/rewrite) helps.
 
 ### Compilation fails with `class file has wrong version 69.0`
 

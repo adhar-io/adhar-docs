@@ -18,7 +18,7 @@ path: "/adhar-kit"
 | Entry point | `com.adhar.kit.starter.AdharFacade`, in `adhar-kit-starter` |
 | Java | 25 or later. The jars are built for Java 25 |
 | Spring Boot | 4.2 or later, `status:complete`. The starter sets everything up for you |
-| Quarkus 4, Micronaut, Helidon, Vert.x | `status:in-progress`. You get the facade object; see [Framework Support](/adhar-kit/frameworks) |
+| Quarkus 4, Micronaut 5, Helidon 4.5, Vert.x 5 | `status:complete`. See [Framework Support](/adhar-kit/frameworks) for what is Spring Boot only |
 | License | Apache 2.0 |
 | Source | [github.com/adhar-io/adhar-kit](https://github.com/adhar-io/adhar-kit) |
 

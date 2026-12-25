@@ -294,7 +294,7 @@ curl -s http://localhost:8080/actuator/adhar
 | `IllegalStateException: adhar-kit-batch is not on the classpath` from `getBatch()` | The starter does not include `adhar-kit-batch` | Add `com.adhar.kit:adhar-kit-batch` |
 | No banner, and `/actuator/adhar` is missing | `adhar.kit.enabled` is `false`, or the starter is not on the runtime classpath | Remove the property or fix the dependency scope. With the switch off, the `AdharFacade` bean still exists, with every module enabled. |
 | `/actuator/adhar` returns `404` | Actuator is missing, or `adhar` is not in the exposure list | Add `spring-boot-starter-actuator` and include `adhar` |
-| `UnsupportedOperationException` from `getResilience()`, `resilient(...)` or `safe(...)` | No `CircuitBreakerRegistry` bean, usually because `adhar.resilience.enabled` is `false` | Turn the module back on, or define a `CircuitBreakerRegistry` bean |
+| Circuit breakers ignore `resilience4j.circuitbreaker.*` | No `CircuitBreakerRegistry` bean, usually because `adhar.resilience.enabled` is `false`; the facade then uses Resilience4j's defaults | Turn the module back on, or define a `CircuitBreakerRegistry` bean |
 | `class file has wrong version 69.0` or `UnsupportedClassVersionError` | JDK older than 25 | Build and run on JDK 25 or later |
 | Log warns `No Dapr sidecar configured … run in memory` | `adhar-kit-dapr` sets itself up whenever it is on the classpath; `adhar.kit.modules.dapr` does not stop it | Expected without a Dapr sidecar. Set `adhar.dapr.enabled: false` to turn it off. |
 

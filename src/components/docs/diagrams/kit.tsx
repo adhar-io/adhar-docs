@@ -680,16 +680,16 @@ const TwoSwitches = () => (
 /* Framework Support: how each runtime obtains the one AdharFacade singleton. */
 const FrameworkAdapters = () => (
   <Stack
-    label="Every runtime reaches the same AdharFacade singleton. Spring Boot's SpringAdharFacadeConfiguration builds it from adhar.kit.modules.* and wires the Spring tracing and resilience adapters. Quarkus and Helidon MP use a CDI producer, Micronaut a factory, Helidon SE and Vert.x a static bootstrap; these call AdharFacade.getInstance(), which enables every module. Without a container, call getInstance() yourself."
-    caption="Only the Spring Boot adapter reads adhar.kit.modules.*. The others create the singleton with every module enabled."
+    label="Every runtime reaches the same AdharFacade singleton. Spring Boot's SpringAdharFacadeConfiguration builds it from adhar.kit.modules.*. Quarkus and Helidon MP use one CDI producer, Micronaut a factory with generated bean definitions, Helidon SE and Vert.x a static bootstrap. Each declares its runtime to FrameworkDetector and binds the container's MeterRegistry, OpenTelemetry and CircuitBreakerRegistry to the facade. Without a container, call getInstance() yourself."
+    caption="Outside Spring Boot the module switches come from the Micronaut Environment, system properties, ADHAR_KIT_MODULES_<ID> and MicroProfile Config."
     width={780}
     layers={[
       { name: "Your code", items: "the same AdharFacade calls on every runtime", tone: "primary" },
-      { name: "Spring Boot — SpringAdharFacadeConfiguration", items: "@Bean from adhar.kit.modules.*; wires Spring tracing and resilience adapters" },
-      { name: "Quarkus / Helidon MP — Quarkus- and HelidonAdharFacadeProducer", items: "CDI @Produces @ApplicationScoped → AdharFacade.getInstance()" },
-      { name: "Micronaut — MicronautAdharFacadeFactory", items: "@Factory + @Singleton → AdharFacade.getInstance()" },
+      { name: "Spring Boot — SpringAdharFacadeConfiguration", items: "@Bean from adhar.kit.modules.*; Spring's Tracer, MeterRegistry and CircuitBreakerRegistry" },
+      { name: "Quarkus / Helidon MP — CdiAdharFacadeProducer", items: "CDI @Produces; declares QUARKUS or HELIDON; binds the container's beans" },
+      { name: "Micronaut — MicronautAdharFacadeFactory", items: "@Factory @Context, bean definitions in the jar; reads the Environment" },
       { name: "Helidon SE / Vert.x — HelidonSeBootstrap, VertxAdharFacadeBootstrap", items: "static adhar(); Vert.x can also store it in sharedData()" },
-      { name: "AdharFacade.getInstance()", items: "one process-wide singleton; ServiceLoader customizers applied once", tone: "accent" },
+      { name: "AdharFacade.getInstance()", items: "one process-wide singleton; switches from configuration; customizers applied once", tone: "accent" },
     ]}
   />
 );

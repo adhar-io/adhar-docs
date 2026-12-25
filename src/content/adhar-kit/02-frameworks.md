@@ -7,22 +7,22 @@ path: "/adhar-kit/frameworks"
 
 # Framework Support
 
-`AdharFacade` is a plain Java class, so any framework can hand it to your code. `adhar-kit-starter` ships a small adapter for Spring Boot, Quarkus, Micronaut, Helidon and Vert.x. Spring Boot gets the whole kit. The other runtimes get the facade object, but several modules do not work there yet. This page shows what works on each one.
+`AdharFacade` is a plain Java class, so any framework can hand it to your code. `adhar-kit-starter` ships a small integration for Spring Boot, Quarkus, Micronaut, Helidon and Vert.x, plus a plain `getInstance()` for code with no container. On every one of them the facade records metrics, creates spans, runs circuit breakers and reports health. A few features are Spring Boot only; this page lists them.
 
 ## At a glance
 
 | Runtime | Minimum | Status | How you get `AdharFacade` |
 |---|---|---|---|
 | Spring Boot | 4.2 | `status:complete` | Constructor injection; set up for you |
-| Quarkus | 4.0 | `status:in-progress` | `@Inject`, from a CDI producer |
-| Micronaut | 4.8 | `status:in-progress` | `@Inject`, from a factory you write |
-| Helidon MP / SE | 4.2 | `status:in-progress` | `@Inject` (MP) or `HelidonSeBootstrap.adhar()` (SE) |
-| Vert.x | 4.5 | `status:in-progress` | `VertxAdharFacadeBootstrap.adhar()` |
-| No container | — | `status:in-progress` | `AdharFacade.getInstance()` |
+| Quarkus | 4.0 | `status:complete` | `@Inject`, from the starter's CDI producer |
+| Micronaut | 5.0 | `status:complete` | `@Inject`, from the starter's factory |
+| Helidon MP / SE | 4.5 | `status:complete` | `@Inject` (MP) or `HelidonSeBootstrap.adhar()` (SE) |
+| Vert.x | 5.0 | `status:complete` | `VertxAdharFacadeBootstrap.from(vertx)` or `.adhar()` |
+| No container | — | `status:complete` | `AdharFacade.getInstance()` |
 
-The minimums are the ones the kit declares. The kit itself is built and tested against newer lines: Spring Boot 4.2.0, Quarkus 4.0.1, Micronaut 5.0.2, Helidon 4.5.0 and Vert.x 5.1.2. Only Spring Boot and Quarkus are built on their minimum line. For the others, test on the version you run.
+The kit is built and tested on Spring Boot 4.2.0, Quarkus 4.0.2.1, Micronaut 5.2 (platform 5.2.10), Helidon 4.5.8 and Vert.x 5.2. Quarkus 3, Micronaut 4 and Vert.x 4 are not tested.
 
-The kit's own tests cover the Spring Boot wiring. The other adapters have no tests in the kit repository.
+Every runtime has a test in the kit's `adhar-kit-it` modules that starts it for real and checks the facade, `currentFramework()`, metrics, tracing, resilience, health, logging, cache, config, utilities and the module switches.
 
 ## How the facade reaches your code
 
@@ -30,56 +30,40 @@ The kit's own tests cover the Spring Boot wiring. The other adapters have no tes
 nka-framework-adapters
 ```
 
-The adapters live in `adhar-kit-starter`, in the packages `starter.spring`, `starter.quarkus`, `starter.micronaut`, `starter.helidon` and `starter.vertx`. Each framework is an `<optional>true</optional>` dependency. Every adapter returns the same single instance for the whole process. So a `static` helper or a `main` method that calls `AdharFacade.getInstance()` gets the same object the container injected.
+The integrations live in `adhar-kit-starter`, in the packages `starter.spring`, `starter.cdi`, `starter.micronaut`, `starter.helidon` and `starter.vertx`. Each framework is an `<optional>true</optional>` dependency. Every integration returns the same single instance for the whole process. So a `static` helper or a `main` method that calls `AdharFacade.getInstance()` gets the same object the container injected.
+
+When a container has its own `MeterRegistry`, `OpenTelemetry` or `CircuitBreakerRegistry` bean, the integration hands it to the facade (`AdharFacadeBindings.bind`). Your metrics and spans then go where the rest of the application's go.
 
 ## What works outside Spring Boot
 
-> **Warning:** The starter always puts Spring Boot on the classpath. Modules it needs, such as `adhar-kit-core`, `adhar-kit-persistence` and `adhar-kit-security`, depend on Spring Boot starters. `FrameworkDetector` looks for Spring Boot first. So in a Quarkus, Micronaut, Helidon or Vert.x application that uses the starter, `adhar.currentFramework()` reports `SPRING_BOOT`. Module facades then take their Spring code path, without the Spring beans that path expects.
-
-With the starter in a non-Spring application:
-
 | Feature | What happens |
 |---|---|
-| `adhar.kit.modules.*` switches | Not read. Every module is on, unless you [create the instance yourself](#gating-modules-outside-spring-boot). |
+| `adhar.kit.modules.*` switches | Read from the Micronaut `Environment`, system properties, `ADHAR_KIT_MODULES_<ID>` environment variables and MicroProfile Config (`application.properties`, `microprofile-config.properties`). A module nobody switches off is on. |
 | Module auto-configuration, banner, `/actuator/adhar` | None. These are Spring Boot features. |
-| `getMetrics()`, `count(...)` | Records to Micrometer's global registry, `Metrics.globalRegistry`. |
-| `getTracing()`, `traced(...)` | Runs the code without a span (tracing does nothing). `traced` still records the timer. |
-| `getResilience()`, `resilient(...)`, `safe(...)` | Throws `UnsupportedOperationException`. |
+| `getMetrics()`, `count(...)`, the `traced(...)` timer | Recorded in the container's `MeterRegistry` bean (Quarkus, Helidon MP, Micronaut), else in Micrometer's global registry. |
+| `getTracing()`, `traced(...)` | A span through the OpenTelemetry API: the container's `OpenTelemetry` bean, else `GlobalOpenTelemetry`. With neither set up, the span does nothing. |
+| `getResilience()`, `resilient(...)`, `safe(...)` | Resilience4j circuit breakers, from the container's `CircuitBreakerRegistry` or with defaults. Failures answered by the fallback still count, so the circuit opens. |
 | Persistence, messaging and security shortcuts (`save`, `publish`, `hasPermission`, …) | Throw `No … configured` until you set a delegate, for example `PersistenceFacade.getInstance().setDelegate(...)`. On Spring Boot, each module's auto-configuration sets it for you. |
-| `getHealth()`, `isHealthy()` | A default service backed by a simple registry. |
+| `getHealth()`, `isHealthy()` | The registry-backed health service, the same on every runtime. |
 | Logging, cache, config, `getUtils()` | Work the same as on Spring Boot. |
+| API docs (`adhar-kit-docs`) | Quarkus and Helidon MP: set `mp.openapi.filter=com.adhar.kit.docs.integration.AdharOasFilter`. Micronaut: `MicronautOpenApiIntegration.mergedOpenApiYaml(...)` over the document micronaut-openapi generates. Swagger UI and API groups are Spring Boot only. |
 
-Tracing and resilience work on Spring Boot because `SpringAdharFacadeConfiguration` builds adapters from the `Tracer` and `CircuitBreakerRegistry` beans. `adhar-kit-tracing` and `adhar-kit-resilience` register those beans.
+Also Spring Boot only: `AdharFacadeCustomizer` beans, `@ConfigurationProperties` binding with Spring's defaults (on Spring Boot, optional modules such as `ai`, `analytics`, `kubernetes` and `dapr` start off), and the resilience annotations.
 
 ### Modules without the starter
 
-If you add single modules instead of the starter, Spring Boot is not on the classpath unless a module brings it. Then `MetricsFacade`, `TracingFacade`, `CircuitBreakerFacade` and `HealthFacade` pick an adapter for the detected runtime. Several of those adapters exist in the source but are left out of the published jars:
-
-| Facade | Quarkus | Micronaut | Helidon | Vert.x |
-|---|---|---|---|---|
-| `MetricsFacade` | Adapter included | Adapter included | Not in jar: throws | Not in jar: throws |
-| `TracingFacade` | Throws `UnsupportedOperationException` | Throws `UnsupportedOperationException` | Not in jar: throws | Not in jar: throws |
-| `CircuitBreakerFacade` | Not in jar: throws | Not in jar: throws | Not in jar: throws | Not in jar: throws |
-| `HealthFacade` | Default, registry-backed | Default, registry-backed | Falls back to the default | Falls back to the default |
-
-"Not in jar" means the module's `pom.xml` leaves that adapter package out of compilation. The facade then fails with `IllegalStateException` (`Failed to create adapter …` or `… adapter not available`).
+`MetricsFacade`, `TracingFacade`, `CircuitBreakerFacade` and `HealthFacade` have one implementation for every runtime: Micrometer, OpenTelemetry, Resilience4j and the health registry. No per-framework adapter is involved, so adding single modules instead of the starter behaves the same way.
 
 ## How the runtime is detected
 
-`FrameworkDetector` looks for one known class per framework, in a fixed order. It remembers the first match:
+The starter puts Spring Boot jars on every classpath, so the kit does not go by them. Instead, each runtime declares itself when it hands you the facade. `FrameworkDetector` decides in this order:
 
-| Order | `Framework` | Class it looks for |
-|---|---|---|
-| 1 | `SPRING_BOOT` | `org.springframework.boot.SpringApplication` |
-| 2 | `QUARKUS` | `io.quarkus.runtime.Quarkus` |
-| 3 | `MICRONAUT` | `io.micronaut.context.ApplicationContext` |
-| 4 | `HELIDON` | `io.helidon.webserver.WebServer` or `io.helidon.microprofile.cdi.Main` |
-| 5 | `VERTX` | `io.vertx.core.Vertx` |
-| — | `OTHER` | none found |
+1. **Declared.** The integration that created the facade declares its runtime: a Spring `SpringApplicationRunListener` for any started `SpringApplication`, the CDI producer (Quarkus under ArC, Helidon under Helidon MP), the Micronaut factory, `HelidonSeBootstrap` and `VertxAdharFacadeBootstrap`. The first declaration stands, except that a container framework replaces Vert.x.
+2. **Classpath**, only until something declares: Quarkus, then Micronaut, then Helidon. The kit never brings these jars itself, so finding one is evidence.
+3. **`VERTX`**, only when the caller is on a Vert.x context thread.
+4. **`OTHER`** otherwise. Spring Boot classes alone are not evidence, and neither is `vertx-core` (fabric8 brings it).
 
-Read the result with `adhar.currentFramework()`. The first match wins, so a Spring Boot application that also contains Vert.x reports `SPRING_BOOT`. Module facades such as `MetricsFacade` use the same result to pick their implementation.
-
-Detection does not create beans. Each container only turns on its own adapter. `SpringAdharFacadeConfiguration` has `@ConditionalOnClass(name = "org.springframework.boot.SpringApplication")`, and the CDI producers only work inside a CDI container.
+Read the result with `adhar.currentFramework()`; `FrameworkDetector.declaredFramework()` shows what was declared.
 
 ## Per-framework setup
 
@@ -97,7 +81,7 @@ public class OrderService {
 
 ### Quarkus
 
-You need Quarkus 4.0 or later. `QuarkusAdharFacadeProducer` is a `@Singleton` class with an `@ApplicationScoped` `@Produces` method. Quarkus's CDI container (ArC) finds it through the `META-INF/beans.xml` in the starter jar.
+You need Quarkus 4.0 or later. `cdi.CdiAdharFacadeProducer` is found by ArC through the starter jar's `META-INF/beans.xml`.
 
 ```java
 @ApplicationScoped
@@ -106,33 +90,24 @@ public class OrderService {
 }
 ```
 
-The same jar also has `HelidonAdharFacadeProducer` and `MicronautAdharFacadeFactory`, which make the same type. Both are marked as CDI 5 *reserve* beans (`@Reserve`): a reserve bean steps aside when another bean of the same type exists. So on Quarkus 4 the Quarkus producer wins and `@Inject AdharFacade` is not ambiguous.
-
-> **Note:** Quarkus 3 uses CDI 4, which ignores `@Reserve`. There, `@Inject AdharFacade` fails with `AmbiguousResolutionException`. Move to Quarkus 4; the `quarkus-latest` recipe in [Rewrite](/adhar-kit/modules/rewrite) migrates a 3.x app.
+> **Note:** Import `quarkus-bom` before Spring Boot's BOM in `<dependencyManagement>`. Spring Boot pins Jandex 3.3, which breaks the Quarkus 4 build. To move a Quarkus 3 app, use the `quarkus-latest` recipe in [Rewrite](/adhar-kit/modules/rewrite).
 
 ### Micronaut
 
-The starter has `MicronautAdharFacadeFactory`, but it is not compiled with Micronaut's annotation processor. So the jar has no bean definitions for Micronaut to find. Write the factory in your own code, where your build runs the processor:
+You need Micronaut 5. `micronaut.MicronautAdharFacadeFactory` ships with its bean definitions already generated, so there is nothing to write:
 
 ```java
-import com.adhar.kit.starter.AdharFacade;
-import io.micronaut.context.annotation.Factory;
-import jakarta.inject.Singleton;
-
-@Factory
-public class AdharFacadeFactory {
-    @Singleton
-    AdharFacade adharFacade() {
-        return AdharFacade.getInstance();
-    }
+@Singleton
+public class OrderService {
+    @Inject AdharFacade adhar;
 }
 ```
 
-Then inject it as usual: `@Inject AdharFacade adhar;`.
+The factory also reads `adhar.kit.modules.*` from Micronaut's `Environment` before the other sources.
 
 ### Helidon MP
 
-`HelidonAdharFacadeProducer` is the same CDI producer pattern as on Quarkus:
+The same `cdi.CdiAdharFacadeProducer` serves Helidon MP:
 
 ```java
 @ApplicationScoped
@@ -141,7 +116,7 @@ public class OrderService {
 }
 ```
 
-If CDI reports an unsatisfied `AdharFacade`, add your own `@ApplicationScoped` class with a `@Produces` method that returns `AdharFacade.getInstance()`.
+An application built on `adhar-kit-parent` also needs `helidon-dependencies` imported and `jakarta.annotation-api` 2.1.1, because Spring Boot's dependency management otherwise wins. An application on Helidon's own parent does not.
 
 ### Helidon SE
 
@@ -154,6 +129,8 @@ public static void main(String[] args) {
 }
 ```
 
+To use your own Micrometer registry or OpenTelemetry instance, pass them to `AdharFacadeBindings.bind(...)`.
+
 ### Vert.x
 
 `VertxAdharFacadeBootstrap` has three methods:
@@ -164,7 +141,10 @@ public static void main(String[] args) {
 
 ```java
 public class OrderVerticle extends AbstractVerticle {
-    private final AdharFacade adhar = VertxAdharFacadeBootstrap.adhar();
+    @Override
+    public void start() {
+        AdharFacade adhar = VertxAdharFacadeBootstrap.from(vertx);
+    }
 }
 ```
 
@@ -174,11 +154,20 @@ public class OrderVerticle extends AbstractVerticle {
 AdharFacade adhar = AdharFacade.getInstance();
 ```
 
-`getInstance()` creates the instance with every module on. It also applies each `AdharFacadeCustomizer` registered under `META-INF/services/com.adhar.kit.starter.AdharFacadeCustomizer`.
+`getInstance()` creates the instance with the module switches from system properties, environment variables and MicroProfile Config. It also applies each `AdharFacadeCustomizer` registered under `META-INF/services/com.adhar.kit.starter.AdharFacadeCustomizer`.
 
 ## Gating modules outside Spring Boot
 
-Only the Spring adapter reads `adhar.kit.*` from `application.yaml`. Everywhere else, the first call to `getInstance` decides which modules are on. Create the instance yourself before the container asks for it, for example at the top of `main`:
+Set the switches in configuration, for example in Quarkus's `application.properties`:
+
+```properties
+adhar.kit.modules.ai=false
+adhar.kit.modules.dapr=false
+```
+
+or as environment variables: `ADHAR_KIT_MODULES_AI=false`. The first source that names a module wins: the Micronaut `Environment`, then system properties, then environment variables, then MicroProfile Config.
+
+To decide in code instead, create the instance yourself before the container asks for it, for example at the top of `main`:
 
 ```java
 AdharFacade.getInstance(AdharModuleAccess.of(Map.of(
@@ -186,11 +175,11 @@ AdharFacade.getInstance(AdharModuleAccess.of(Map.of(
         "dapr", false)));
 ```
 
-Later `getInstance()` calls, including the adapters', return this instance.
+Later `getInstance()` calls, including the integrations', return this instance.
 
 ## Migrating between frameworks
 
-Calls on `AdharFacade` do not use framework types. So a move to another framework changes the startup code, the build and the framework's own annotations. It also hits any kit module that does not work yet on the new runtime (see the table above). Framework-specific code, such as Spring Data repositories or Panache entities, still has to be rewritten by hand.
+Calls on `AdharFacade` do not use framework types. So a move to another framework changes the startup code, the build and the framework's own annotations. Framework-specific code, such as Spring Data repositories or Panache entities, still has to be rewritten by hand, and the Spring Boot only features above have no counterpart.
 
 `adhar-kit-rewrite` has OpenRewrite recipes for the simple annotation changes, such as `SpringToQuarkus` and `SpringToMicronaut`, and `quarkus-latest` to move a Quarkus 3 app to 4. See [Rewrite](/adhar-kit/modules/rewrite).
 

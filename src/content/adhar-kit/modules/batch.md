@@ -13,7 +13,7 @@ Why use it instead of plain Spring Batch? A run on the platform must never do th
 
 Use it for any Spring Batch job you deploy as a BatchJob, or for a small job that runs inside a service on the built-in scheduler. Underneath it is plain Spring Batch: your jobs, steps, readers and writers are ordinary beans.
 
-> **Status:** `status:complete` — declared parameters, restart-safe steps, readers and writers, partitioning, the Kubernetes runner, calendars, control totals, safe restarts, clean-up, ops commands and the in-service scheduler. Remote chunking and lineage reporting are `status:planned`: see [Not in the kit yet](#not-in-the-kit-yet).
+> **Status:** `status:complete` — declared parameters, restart-safe steps, readers and writers, partitioning, the Kubernetes runner, calendars, control totals, safe restarts, clean-up, ops commands and the in-service scheduler. Remote chunking and lineage reporting are `status:in-progress`: built and tested, first run on a cluster pending. See [Remote chunking and lineage](#remote-chunking-and-lineage).
 
 ## At a glance
 
@@ -339,14 +339,36 @@ An **ops command** acts on one execution in the job's own JobRepository, with th
 - **A live owner is never touched.** If the pod that holds the execution may still be running, the command exits `2` with reason `owner-alive`.
 - **Each item is written once.** A restart can set the same item aside twice, under two executions. A replay writes it once and counts the other as a duplicate.
 
-## Not in the kit yet
+## Remote chunking and lineage
 
-`status:planned`
+`status:in-progress` — built and tested with real RabbitMQ, PostgreSQL and a lineage receiver; first run on a cluster pending.
 
-The platform's BatchJob accepts two things the kit does not do yet. The kit says so instead of doing something else:
+### Remote chunking
 
-- **Remote chunking.** A pod with `ADHAR_BATCH_DISTRIBUTION=chunked` (a BatchJob with `mode: chunked`) exits `2` with reason `unsupported-distribution` before any step runs. No pod runs the job on its own instead. Use `mode: partitioned`.
-- **Lineage.** With `OPENLINEAGE_*` variables set (a BatchJob with `lineage.enabled`), the runner logs one line naming them and sends nothing. The run's outcome is unchanged.
+A BatchJob with `mode: chunked` runs one manager pod and worker pods. The manager reads and sends each chunk to the request queue. The workers process and write it in their own transaction, and answer on the reply queue. Use it when a job is bound by processing or writing, not reading, and cannot be split by key; otherwise partition it. Add `spring-batch-integration` and `spring-integration-amqp`, and build the step with `RemoteChunking`:
+
+```java
+@Bean
+@AdharBatchJob(parameters = @JobParam(name = "businessDate", type = ParamType.DATE, source = ParamSource.SCHEDULE))
+Job scoreJob(JobRepository jobRepository, RemoteChunking chunking, ItemReader<Account> reader,
+             ItemProcessor<Account, Score> scorer, ItemWriter<Score> upsert) {
+    return new JobBuilder("scoreJob", jobRepository).start(chunking.<Account, Score>step("scoreStep")
+            .reader(reader).processor(scorer).writer(upsert).build()).build();
+}
+```
+
+Define the job the same way in every role. The pod's role decides what `build()` returns: the manager gets a step that reads and sends chunks, a worker serves the processor and writer, and anything else (a local run, a test, `mode: partitioned`) gets Spring Batch's local chunking on one thread per CPU.
+
+- **Nothing is lost.** A worker acknowledges a chunk only after its transaction commits. A worker that dies mid-chunk has its chunk delivered again, so writers must be idempotent (the kit's upsert writer is).
+- **A poison chunk stops.** A chunk that fails is retried once, then sent to the request queue's dead-letter queue with the reason, and the step fails.
+- **Stale replies are ignored.** A reply from an earlier execution of the same job is discarded and not counted.
+- **It fails closed.** A pod whose queue variables are missing or unusable exits `2` with reason `chunking-connection` before any step runs. No pod runs the job on its own instead.
+
+### Lineage
+
+With `OPENLINEAGE_URL` set (a BatchJob with `lineage.enabled`) and `io.openlineage:openlineage-java` on the class path, the kit sends START when a job execution begins and COMPLETE, FAIL or ABORT when it ends. The job is named `<ADHAR_BATCH_NAME>.<job>`, in `OPENLINEAGE_NAMESPACE`. Inputs and outputs are the tables (`postgresql://<host>:<port>/<db>.<schema>.<table>`) and S3 prefixes the kit's readers and writers touch. `OPENLINEAGE_API_KEY` is sent as a Bearer token.
+
+Events go out from a bounded queue on their own thread. A receiver that is down, slow or refuses the token never changes the run's exit code; the run waits at most `adhar.batch.lineage.flush-timeout` (5s) for unsent events when it stops. `adhar.batch.lineage.events{result=sent|failed|dropped|unsent}` counts what happened. On a chunked run only the manager sends events.
 
 The partition channel is always `jdbc`. `kafka` and `amqp` are reserved: a run that names one exits `2` with reason `unsupported`.
 
@@ -406,7 +428,10 @@ adhar:
 | `adhar.batch.partition.grid-size` | `ADHAR_BATCH_PARTITION_GRIDSIZE` (`4`) | Parts per run. The platform passes 4 × `workers` |
 | `adhar.batch.partition.timeout` | `ADHAR_BATCH_PARTITION_TIMEOUT` | How long the manager waits for every part. The platform passes the deadline minus 5 minutes, or half the deadline if that is longer |
 | `adhar.batch.partition.poll-interval` | `5s` | How often the manager and idle workers check the repository |
-| `adhar.batch.distribution` | `ADHAR_BATCH_DISTRIBUTION` (`partitioned`) | `chunked` is [not in the kit yet](#not-in-the-kit-yet) |
+| `adhar.batch.distribution` | `ADHAR_BATCH_DISTRIBUTION` (`partitioned`) | `partitioned` or `chunked` ([remote chunking](#remote-chunking)) |
+| `adhar.batch.chunking.timeout` | `ADHAR_BATCH_CHUNKING_TIMEOUT` | How long the manager waits for replies. Unset: until the pod's deadline |
+| `adhar.batch.chunking.throttle-limit` | `6` | Chunks in flight per manager |
+| `adhar.batch.lineage.flush-timeout` | `5s` | The longest the run waits for unsent lineage events when it stops |
 | `adhar.batch.scheduler.enabled` | `false` | The built-in scheduler |
 | `adhar.batch.scheduler.engine` | `simple` | `simple` or `quartz` (needs `spring-boot-starter-quartz`) |
 | `adhar.batch.scheduler.time-zone` | `UTC` | |
@@ -438,7 +463,7 @@ It checks three things in `deploy/base/batchjob.yaml`: it declares exactly the p
 | Not provided | What to do instead |
 |---|---|
 | An in-memory JobRepository outside tests | Use PostgreSQL. Without `adhar.batch.repository.allow-in-memory: true`, the application refuses to start, and the runner exits with `2` |
-| Remote chunking and lineage reporting | See [Not in the kit yet](#not-in-the-kit-yet) |
+| Iceberg datasets in lineage | The kit has no Iceberg reader or writer; tables written through Trino or the Iceberg API do not appear as datasets |
 | Kafka or AMQP partition channels | The `jdbc` channel |
 | Staged S3 writes (write to a staging prefix, then publish) | Use object keys that are safe to write twice. Let readers wait for the run to succeed |
 | Kafka, fixed-width and XML reader and writer presets | Configure Spring Batch's own classes in the job |

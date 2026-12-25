@@ -19,7 +19,7 @@ path: "/adhar-kit/modules/docs"
 | Facade | `ApiDocsFacade` |
 | Required dependencies | `springdoc-openapi-starter-webmvc-ui`, `spring-boot-autoconfigure`, Jackson 3 (`tools.jackson`) |
 | Optional dependencies | `adhar-kit-commons` (shipped specs), `spring-boot-starter-webmvc` |
-| Frameworks | Spring Boot (Spring MVC) `status:complete`. Quarkus and Micronaut: `QuarkusOpenApiIntegration` and `MicronautOpenApiIntegration` only build an `OpenAPI` object, `status:in-progress` |
+| Frameworks | Spring Boot (Spring MVC, springdoc) `status:complete`. Quarkus and Helidon MP (`AdharOasFilter` through `mp.openapi.filter`) and Micronaut (`MicronautOpenApiIntegration` over micronaut-openapi's document) `status:complete`; Swagger UI and groups are Spring Boot only |
 
 ## Add it
 

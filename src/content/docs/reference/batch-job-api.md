@@ -164,7 +164,7 @@ Leave `schedule` out for a job that runs only when started.
 | `env` | map of strings | — | Extra environment variables. The runner's own names are refused: anything starting with `ADHAR_BATCH_`, plus `ADHAR_ENVIRONMENT`, `POD_NAME`, `POD_UID`, `NODE_NAME`, `JOB_COMPLETION_INDEX` and `SPRING_DATASOURCE_URL`, `_USERNAME`, `_PASSWORD`. `OPENLINEAGE_*` names are refused while lineage is on |
 | `envFrom` | list | — | Secrets and ConfigMaps given to the run as environment variables, as on any container. A `prefix` that could produce an `ADHAR_BATCH_` name (such as `ADHAR_`), or `OPENLINEAGE_` while lineage is on, is refused |
 | `bucket` | string, a DNS label | — | A `Bucket` in the job's namespace. Every run pod gets its endpoint, region, bucket name and key as `ADHAR_S3_*`, which the kit turns into Spring Cloud AWS settings. The key is the organisation's own and reaches only its buckets, whose real names are `<organisation>.<name>`. `ADHAR_S3_` names in `env` are then refused |
-| `lineage.enabled` | boolean | `false` | Gives every run pod the OpenLineage client's settings. **The kit sends nothing yet**: the variables are set, and `status.message` says "lineage emission is not in the kit; no events are sent" |
+| `lineage.enabled` | boolean | `false` | Gives every run pod the OpenLineage client's settings. The kit sends START and COMPLETE/FAIL/ABORT for each job execution when `io.openlineage:openlineage-java` is on the application's class path |
 | `lineage.url` | string, `http(s)://…` | the platform's OpenMetadata | Send lineage to another OpenLineage receiver |
 | `lineage.endpoint` | string, a path | `/api/v1/openlineage/lineage` with the default receiver | The receiver's path |
 | `lineage.credentialsSecretRef.name`, `.key` | string | key `token` | The Secret holding the receiver's API key, passed as `OPENLINEAGE_API_KEY` |
@@ -237,19 +237,19 @@ A promotion into a test environment passes only once `<name>-smoke-<sha7>` succe
 
 ### Remote chunking
 
-`status:planned`
+`status:in-progress` — built and tested; its first run on a cluster is pending.
 
-The platform accepts and builds a chunked job, but **the kit does not run it yet**. Every pod of a chunked run exits `2` with reason `unsupported-distribution` before any step runs. `status.message`, `adhar batch describe` and the Console say "remote chunking needs a kit with KIT-4.1; this kit refuses the run with exit 2 unsupported-distribution". Use `mode: partitioned` instead.
+The manager reads and sends chunks over the request Queue; the workers process and write them and answer on the reply Queue. The application builds the step with the kit's `RemoteChunking.step(...)`. A pod that cannot reach its queues exits `2` with reason `chunking-connection` before any step runs.
 
 With `mode: chunked`, `chunking` names two `Queue` objects (`platform.adhar.io`) in the job's namespace, one per direction:
 
 | Field | Type | What it does |
 |---|---|---|
-| `chunking.requestQueue` | string, a DNS label | **Required.** The Queue the manager would send chunks on, and the workers read |
-| `chunking.replyQueue` | string, a DNS label | **Required.** The Queue the workers would answer on, and the manager reads. Must differ from `requestQueue` |
+| `chunking.requestQueue` | string, a DNS label | **Required.** The Queue the manager sends chunks on, and the workers read. It must keep `deadLetter.enabled`: a chunk that fails twice goes to its dead-letter queue |
+| `chunking.replyQueue` | string, a DNS label | **Required.** The Queue the workers answer on, and the manager reads. Must differ from `requestQueue` |
 
 - **Shape.** A chunked run has the partitioned shape: one manager plus `workers` pods, with the same quota check. `gridSize` is refused, and `workers` must be at least 1.
-- **Queues.** `chunking` without `mode: chunked` is refused. A missing Queue reports `PrerequisitesReady=False` (`ChunkQueueUnavailable`) and pauses the schedule.
+- **Queues.** `chunking` without `mode: chunked` is refused. A missing Queue, or a request Queue with `deadLetter.enabled: false`, reports `PrerequisitesReady=False` (`ChunkQueueUnavailable`) and pauses the schedule.
 - **Credentials.** The broker password reaches the run from ExternalSecret `<name>-batch-broker`. It is the organisation's own RabbitMQ user, which reaches only the organisation's virtual host.
 
 ## Holds
@@ -406,7 +406,7 @@ The container's environment:
 | `ADHAR_BATCH_RESTART_OF`, `ADHAR_BATCH_COMMAND`, `ADHAR_BATCH_EXECUTION_ID` | Set by a client on a restart or an ops run |
 | `ADHAR_S3_ENDPOINT`, `ADHAR_S3_REGION`, `ADHAR_S3_BUCKET` | With `bucket`: from the Bucket's Secret `<bucket>-bucket` |
 | `ADHAR_S3_ACCESS_KEY`, `ADHAR_S3_SECRET_KEY` | With `bucket`: from the Secret `<name>-s3`, which the platform creates |
-| `ADHAR_BATCH_DISTRIBUTION`, `ADHAR_BATCH_CHUNKING_TIMEOUT` | Chunked runs: `chunked`, and the longest a chunk's round trip may take. A chunked run gets no `ADHAR_BATCH_PARTITION_*`. The kit refuses a pod with `ADHAR_BATCH_DISTRIBUTION=chunked` (exit `2`) |
+| `ADHAR_BATCH_DISTRIBUTION`, `ADHAR_BATCH_CHUNKING_TIMEOUT` | Chunked runs: `chunked`, and the longest a chunk's round trip may take. A chunked run gets no `ADHAR_BATCH_PARTITION_*`. The kit exits `2` (`chunking-connection`) when a chunked pod's queue variables are missing or unusable |
 | `ADHAR_BATCH_CHUNKING_REQUESTS_*`, `ADHAR_BATCH_CHUNKING_REPLIES_*`, `ADHAR_BATCH_CHUNKING_PASSWORD` | Chunked runs: each Queue's connection Secret, and the broker password |
 | `OPENLINEAGE_URL`, `OPENLINEAGE_ENDPOINT`, `OPENLINEAGE_NAMESPACE`, `OPENLINEAGE_API_KEY` | With `lineage.enabled`. The namespace is `adhar/<organisation>/<team>[/<project>]/<environment>`. The kit logs one line naming them and sends nothing |
 | `ADHAR_BATCH_SHUTDOWN_TIMEOUT` | The grace period minus 30 seconds, at least 10 seconds: `90s` by default |
@@ -461,7 +461,7 @@ The CLI, the Console, the kit and the observer all work out the same name from t
 |---|---|---|
 | `0` | Completed, or skipped: `already-complete`, `duplicate` or `calendar` | — |
 | `1` | The JVM failed before the run started | Yes |
-| `2` | Invalid request. Reasons include `parameters`, `unknown-job`, `business-date`, `calendar-file` (the calendar cannot be read), `definition-changed` (a restart into steps the new image no longer has), `unsupported-distribution` (a chunked run) and `owner-alive` (an ops command on an execution still held by its pod) | No: the run fails at once |
+| `2` | Invalid request. Reasons include `parameters`, `unknown-job`, `business-date`, `calendar-file` (the calendar cannot be read), `definition-changed` (a restart into steps the new image no longer has), `chunking-connection` (a chunked pod that cannot reach its queues) and `owner-alive` (an ops command on an execution still held by its pod) | No: the run fails at once |
 | `3` | Failed, and retrying will not help: a non-retryable error, a skip limit, `control-totals` (a step's counts do not add up), or `rejected` (a dead-letter replay left items unprocessed) | No: the run fails at once |
 | `4` | Stopped on request | No: the run fails at once |
 | `5` | Failed, and a retry may work | Yes |

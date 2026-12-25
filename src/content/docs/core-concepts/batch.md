@@ -13,7 +13,7 @@ The work itself is a **Spring Batch** job. Spring Batch is a Java framework for 
 
 To build one step by step, follow [Deploy a Batch Job](/docs/guides/deploy-a-batch-job). Every field, condition, event and command is in the [BatchJob API reference](/docs/reference/batch-job-api).
 
-> **Status:** `status:complete` — scheduled and on-demand runs, holds, restarts and backfill; `dependsOn` chains, `sla.finishBy` deadlines and business calendars; the smoke-run gate and workflow steps; execution repair, dead-letter replay and JobRepository clean-up; Volcano queues and partitioned runs; batch node pools; a job's bucket; `adhar.batch` events and the run-summary archive; and in-service jobs on the kit's Quartz engine. Remote chunking (`mode: chunked`) and lineage reporting are `status:planned`: the BatchJob accepts them, but the kit does not run them yet.
+> **Status:** `status:complete` — scheduled and on-demand runs, holds, restarts and backfill; `dependsOn` chains, `sla.finishBy` deadlines and business calendars; the smoke-run gate and workflow steps; execution repair, dead-letter replay and JobRepository clean-up; Volcano queues and partitioned runs; batch node pools; a job's bucket; `adhar.batch` events and the run-summary archive; and in-service jobs on the kit's Quartz engine. Remote chunking (`mode: chunked`) and lineage reporting are `status:in-progress`: built and tested in the kit and the platform, with their first run on a cluster still to come.
 
 ## A first BatchJob
 
@@ -483,21 +483,25 @@ spec:
 
 ### Remote chunking
 
-`status:planned`
+`status:in-progress` — built and tested; its first run on a cluster is pending.
 
-**Remote chunking** would keep one reader, the manager, and spread the *processing and writing* over `workers` pods, over two RabbitMQ queues. It is meant for input that cannot be split by key, such as one file or one stream.
+**Remote chunking** keeps one reader, the manager, and spreads the *processing and writing* over `workers` pods, over two RabbitMQ queues. It is meant for input that cannot be split by key, such as one file or one stream. If the input can be split by key, use `mode: partitioned`: it scales further and restarts more precisely.
 
-The platform half is built: the BatchJob accepts `mode: chunked` with `chunking.requestQueue` and `chunking.replyQueue`, checks that both `Queue`s exist, and builds the manager and workers. But the kit does not run it yet. **Every pod of a chunked run exits `2` with reason `unsupported-distribution` before any step runs.** The job's `status.message`, `adhar batch describe` and the Console say so.
+The BatchJob takes `mode: chunked` with `chunking.requestQueue` and `chunking.replyQueue`, checks that both `Queue`s exist, and builds the manager and workers. In the application, build the step with the kit's `RemoteChunking.step(...)` and add `spring-batch-integration` and `spring-integration-amqp`. How it behaves:
 
-Use `mode: partitioned` instead. The [reference](/docs/reference/batch-job-api#remote-chunking) lists the fields.
+- A worker acknowledges a chunk only after its transaction commits, so a worker that dies mid-chunk loses nothing: the chunk is delivered again. Writers must be idempotent.
+- A chunk that fails twice goes to the request Queue's dead-letter queue, and the step fails. So the request Queue must keep `deadLetter.enabled`; the job reports one without it as a missing prerequisite.
+- A pod that cannot reach its queues exits `2` with reason `chunking-connection` before any step runs. No pod runs the job alone instead.
+
+The [reference](/docs/reference/batch-job-api#remote-chunking) lists the fields.
 
 ### Lineage
 
-`status:planned`
+`status:in-progress` — built and tested; its first run on a cluster is pending.
 
 **Lineage** is a record of which jobs read and wrote which data. `lineage.enabled: true` gives every run pod the OpenLineage client's settings (`OPENLINEAGE_URL`, `OPENLINEAGE_ENDPOINT`, `OPENLINEAGE_NAMESPACE` and `OPENLINEAGE_API_KEY`), pointed at the platform's OpenMetadata or at `lineage.url`.
 
-**Nothing is sent yet.** The kit does not report lineage. A run with these settings logs one line saying so and carries on as usual. The job's `status.message` and `adhar batch describe` say "lineage emission is not in the kit; no events are sent".
+With `io.openlineage:openlineage-java` in the application, the kit sends a START event when a job execution begins and COMPLETE, FAIL or ABORT when it ends. The job is named `<batch job name>.<Spring Batch job>`. Its inputs and outputs are the tables and S3 prefixes the kit's readers and writers touch. Sending happens in the background: a receiver that is down or refuses the token never changes a run's result, and the run waits at most 5 seconds for unsent events when it stops.
 
 ## Delivery
 

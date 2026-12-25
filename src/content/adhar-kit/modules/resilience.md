@@ -174,7 +174,7 @@ CircuitBreakerService.State state = adhar.getResilience().getState("payment");
 adhar.getResilience().reset("payment");
 ```
 
-`CircuitBreakerService` offers `execute`, `executeWithFallback`, `getState`, `getMetrics` and `reset`. It covers the circuit breaker only: no retry, rate limiter, bulkhead or time limiter. On Spring Boot the starter builds it from the `CircuitBreakerRegistry` bean, so it shares the breakers that the annotations and properties use. `CircuitBreakerFacade.getInstance()` on its own throws `UnsupportedOperationException` under Spring Boot. Go through `AdharFacade`, or inject `CircuitBreakerRegistry`.
+`CircuitBreakerService` offers `execute`, `executeWithFallback`, `getState`, `getMetrics` and `reset`. It covers the circuit breaker only: no retry, rate limiter, bulkhead or time limiter. On Spring Boot the starter builds it from the `CircuitBreakerRegistry` bean, so it shares the breakers that the annotations and properties use. `CircuitBreakerFacade.getInstance()` on its own uses a separate registry with Resilience4j's defaults, the same on every runtime. To share the configured breakers, go through `AdharFacade` or inject `CircuitBreakerRegistry`.
 
 ## Test with injected faults
 

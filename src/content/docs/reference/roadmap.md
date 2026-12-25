@@ -76,7 +76,7 @@ do-roadmap-phases
 | Self-managed clusters (kubeadm) | `status:complete` | AWS, Azure, GCP, DigitalOcean and Civo machines set up with kubeadm, with the full production profile, node autoscaling and a clean `adhar down` |
 | Managed Kubernetes | `status:complete` | `clusterMode: managed` on EKS, AKS, GKE and DOKS: `adhar up`, trusted TLS, Keycloak single sign-on and Harbor pulls; `adhar down` removes the cluster, disks and IPs. It leaves DNS records behind until the next `adhar up` |
 | Install onto an existing cluster | `status:in-progress` | `clusterMode: provided`. Built and tested; still to run on a real cluster |
-| Bring your own hosts | `status:in-progress` | The `custom` provider: kubeadm over SSH on machines you own. Still to run from start to finish |
+| Bring your own hosts | `status:complete` | The `custom` provider: kubeadm over SSH on machines you own. Run on five hand-made hosts with the production profile: 84 of 85 apps healthy, Let's Encrypt on every URL through `edgeAddresses`, and the node autoscaler reaching the hosts with the cluster's own SSH key |
 | Identity, SSO and edge TLS | `status:complete` | One Keycloak login across the platform's apps, cert-manager certificates, external-dns records, and an oauth2-proxy session per app |
 | Node autoscaling | `status:complete` | A built-in controller adds and removes workers through each provider |
 | Upgrades | `status:complete` | `adhar upgrade` updates the foundation, shows the stack changes for review, and pushes when you confirm |
@@ -174,15 +174,15 @@ Every raw-compute provider uses one shared kubeadm process: node prep, join, dra
 | AWS | `status:complete` | EC2 with kubeadm, or managed EKS |
 | Azure | `status:complete` | VMs with kubeadm, or managed AKS. A kubeadm control plane needs 4 or more vCPUs for the full profile |
 | Civo | `status:complete` | Instances with kubeadm only. Civo's managed k3s is refused before anything is built: its control plane is too small for the platform. Civo publishes no prices, so `adhar cost` reads OpenCost |
-| Custom / on-prem | `status:in-progress` | The same kubeadm process over SSH, on machines you own. Not yet brought up from start to finish |
+| Custom / on-prem | `status:complete` | The same kubeadm process over SSH, on machines you own. Run `adhar up` from inside the hosts' network and list their private addresses; `edgeAddresses` names the public ones |
 | Existing cluster (`clusterMode: provided`) | `status:in-progress` | Installs the platform onto a cluster you already have. Not yet run on a real cluster |
 
 An in-progress provider runs the same code as the complete ones. Still, treat your first run as a first bring-up. Check the configuration and the plan first; this creates nothing:
 
 ```bash
-adhar config create --provider custom --name custom.yaml
-adhar config validate custom.yaml
-adhar up -f custom.yaml --env dev --dry-run      # checks the config and prints the plan
+adhar config create --provider custom --name provided.yaml   # then set clusterMode: provided
+adhar config validate provided.yaml
+adhar up -f provided.yaml --env dev --dry-run      # checks the config and prints the plan
 ```
 
 See [Providers Overview](/docs/providers/overview) for what each provider needs.
@@ -233,7 +233,7 @@ The project holds itself to these rules.
 | Symptom | Cause | Fix |
 |---|---|---|
 | A feature from this page is missing on your cluster | It is off in your profile, or your build is older than the feature | `adhar stack list`, then `adhar stack enable <pkg>` and `adhar upgrade` |
-| `custom` hosts or `clusterMode: provided` fail on first use | They are still in progress | Treat it as a first bring-up; start with `--dry-run` and read the provider page |
+| `clusterMode: provided` fails on first use | It is still in progress | Treat it as a first bring-up; start with `--dry-run` and read the provider page |
 | You planned around HA control planes | HA mode covers platform components. A kubeadm cluster has one control-plane node | Use `clusterMode: managed` if you need an HA control plane run by the provider |
 | You expected pods to prove their identity to each other | SPIFFE/SPIRE is left out on purpose | Use network policy plus application-level mTLS |
 | This page and the repository disagree | This page is a summary | Trust the repository |
