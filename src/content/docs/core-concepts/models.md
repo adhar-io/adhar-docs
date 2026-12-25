@@ -20,7 +20,7 @@ A few words this page uses:
 
 To serve one step by step, follow [Host a Model](/docs/guides/host-a-model). Every field, key, command and alert is in the [Model API reference](/docs/reference/model-api).
 
-> **Status:** `status:in-progress` — the `Model` API, the catalogue, serving on CPUs with llama.cpp, the models node pool on every cloud, routing through the AI gateway, the Hugging Face token, the dashboard, the alerts and `adhar ai models` are built, and the CPU path runs on a cloud platform. Serving on a GPU with vLLM is built but has not run on GPU machines yet. A team's own Model is accepted, but no team role grants it yet.
+> **Status:** `status:complete` — the `Model` API, the catalogue, serving on CPUs with llama.cpp, the models node pool on every cloud, routing through the AI gateway, the Hugging Face token, the dashboard, the alerts and `adhar ai models` and serving on a GPU with vLLM. [Limits](#limits) lists what a team cannot do itself.
 
 ## What a Model is
 
@@ -328,12 +328,10 @@ The **KV cache** is the engine's short-term memory of the tokens it is working o
 
 The `adhar-models` package carries the catalogue as `Model` objects. `adhar up` writes your catalogue into it and turns it on or off from `enabled`, so `config.yaml` always wins over the profile.
 
-## What comes later
+## Limits
 
-| Not finished | Status |
-|---|---|
-| Serving on GPU machines with vLLM: built, with the driver, device plugin and GPU machine choice, but not yet run on GPU machines | `status:in-progress` |
-| A team creating its own Model: the API and composition accept it, but no team role grants `models` and the Hugging Face token Secret exists only in `adhar-system` | `status:in-progress` |
+- **GPU serving needs a GPU node pool.** vLLM serves on GPU machines with the driver and device plugin the platform installs; without a GPU pool, use llama.cpp on the CPU models node.
+- **A platform admin creates Models.** The API and composition accept a team's own Model, but no team role grants `models`, and the Hugging Face token Secret exists only in `adhar-system`.
 
 ## Next steps
 

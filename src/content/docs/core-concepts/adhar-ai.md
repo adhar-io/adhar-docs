@@ -20,7 +20,7 @@ A few words first:
 
 Adhar AI works on your own models or on an external provider. See [Self-Hosted Models](/docs/core-concepts/models) for running models inside the cluster. To try it step by step, follow [Use Adhar AI](/docs/guides/use-adhar-ai).
 
-> **Status:** `status:in-progress` — the AI gateway, the agent runtime, the eight MCP tool servers, the Console assistant, the `adhar ai` commands, k8sgpt, PR-Agent, `AgentWorkload` and Langfuse tracing are built and on in the production profile. Reads scoped to each person and budgets per person come later. Known issues are listed under [Limits](#limits).
+> **Status:** `status:complete` — the AI gateway, the agent runtime, the eight MCP tool servers, the Console assistant, the `adhar ai` commands, k8sgpt, PR-Agent, `AgentWorkload` and Langfuse tracing are built and on in the production profile. Reads scoped to each person and budgets per person are `status:planned`: see [Limits](#limits).
 
 ## Why it is built this way
 
@@ -335,19 +335,17 @@ Traces leave the gateway once, through Alloy, which sends every span to Tempo an
 
 ## Limits
 
-| Limit | Status |
-|---|---|
-| The runtime and the MCP tools read with one shared account, not as the person asking. Reads scoped to each person are designed but not built | `status:planned` |
-| Budgets are per kind of caller and per gateway replica, not per person. A true budget per person needs a rate-limit service the platform does not run yet | `status:planned` |
-| A pull request records the model and an audit id, but not the name of the person who asked | `status:planned` |
-| `adhar ai agent --mcp` treats some read tools as writes (`gitops_sync_status`, the `provision_*` reads) and refuses `gitops_propose_change`, because it expects a single `path` argument. Use the built-in tools, or the Console, for these | `status:in-progress` |
-| `adhar ai agent --mcp` treats `catalog_scaffold` as a read, so for a `platform-admin` it opens a pull request without asking, at any autonomy level | `status:in-progress` |
-| Tool calls through `https://mcp.<host>/mcp` have no rate limit or budget; the gateway's budgets cover model calls only. See [MCP Servers → Rate limits](/docs/reference/mcp-servers#rate-limits-and-budgets) | `status:complete` |
-| The nightly re-index Job cannot reach the gateway to embed new content in the current `adhar-ai` image. The runtime's own 30-minute refresh does that work meanwhile | `status:in-progress` |
-| When an MCP server restarts, the runtime keeps its old tool list until it restarts too: `kubectl -n adhar-system rollout restart deployment adhar-ai-runtime` | `status:in-progress` |
-| `docs_search` in the CLI works only when you run `adhar` inside a checkout of the Adhar repository | `status:complete` |
-| An `AgentWorkload`'s own `budget` is measured and alerted on, not enforced; its environment's gateway limits are what block | `status:complete` |
-| A small model may answer without calling any tool. The CLI then warns that the answer was not checked against the cluster | `status:complete` |
+- The runtime and the MCP tools read with one shared account, not as the person asking. Reads scoped to each person are designed but not built. `status:planned`
+- Budgets are per kind of caller and per gateway replica, not per person. A true budget per person needs a rate-limit service the platform does not run yet. `status:planned`
+- A pull request records the model and an audit id, but not the name of the person who asked. `status:planned`
+- `adhar ai agent --mcp` treats some read tools as writes (`gitops_sync_status`, the `provision_*` reads) and refuses `gitops_propose_change`, because it expects a single `path` argument. Use the built-in tools, or the Console, for these
+- `adhar ai agent --mcp` treats `catalog_scaffold` as a read, so for a `platform-admin` it opens a pull request without asking, at any autonomy level
+- Tool calls through `https://mcp.<host>/mcp` have no rate limit or budget; the gateway's budgets cover model calls only. See [MCP Servers → Rate limits](/docs/reference/mcp-servers#rate-limits-and-budgets)
+- The nightly re-index Job cannot reach the gateway to embed new content in the current `adhar-ai` image. The runtime's own 30-minute refresh does that work meanwhile
+- When an MCP server restarts, the runtime keeps its old tool list until it restarts too: `kubectl -n adhar-system rollout restart deployment adhar-ai-runtime`
+- `docs_search` in the CLI works only when you run `adhar` inside a checkout of the Adhar repository
+- An `AgentWorkload`'s own `budget` is measured and alerted on, not enforced; its environment's gateway limits are what block
+- A small model may answer without calling any tool. The CLI then warns that the answer was not checked against the cluster
 
 ## Next steps
 

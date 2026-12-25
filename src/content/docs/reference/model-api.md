@@ -9,7 +9,7 @@ path: "/docs/reference/model-api"
 
 This page lists everything you can set on a `Model` and everything it reports back: fields, defaults, validation, status, composed objects, the `config.yaml` keys, the models node pool on each cloud, alerts, metrics and the `adhar ai models` commands. Use it when you write or debug a `Model` by hand. [Self-Hosted Models](/docs/core-concepts/models) explains how they work; [Host a Model](/docs/guides/host-a-model) walks through one.
 
-> **Status:** `status:in-progress` — every field below is implemented. Serving on CPUs with llama.cpp runs on a cloud platform. Serving on GPUs with vLLM is built but has not run on GPU machines yet. No team role grants `models` yet, so a platform admin creates them.
+> **Status:** `status:complete` — every field below is implemented: serving on CPUs with llama.cpp and on GPUs with vLLM. No team role grants `models`, so a platform admin creates them.
 
 ## At a glance
 

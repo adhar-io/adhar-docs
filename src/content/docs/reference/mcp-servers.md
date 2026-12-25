@@ -555,13 +555,11 @@ Adding your own server or tools to the platform endpoint is **not supported**. T
 
 ## Limits
 
-| Limit | Status |
-|---|---|
-| The servers read with the shared `adhar-ai` account, not as the person asking. Reads scoped to each person are designed but not built | `status:planned` |
-| A pull request does not name the person who asked, or the model | `status:planned` |
-| `adhar ai agent --mcp` treats `gitops_sync_status` and the `provision_*` reads as writes, and refuses `gitops_propose_change` because it expects one `path` argument | `status:in-progress` |
-| `adhar ai agent --mcp` treats `catalog_scaffold` as a read, so it opens a pull request with no prompt, at any autonomy level, when the caller is `platform-admin` | `status:in-progress` |
-| An `AgentWorkload` given `observability` gets `NoObservabilityTenant` from its tools: its ServiceAccount token names no organisation | `status:in-progress` |
+- The servers read with the shared `adhar-ai` account, not as the person asking. Reads scoped to each person are designed but not built. `status:planned`
+- A pull request does not name the person who asked, or the model. `status:planned`
+- `adhar ai agent --mcp` treats `gitops_sync_status` and the `provision_*` reads as writes, and refuses `gitops_propose_change` because it expects one `path` argument
+- `adhar ai agent --mcp` treats `catalog_scaffold` as a read, so it opens a pull request with no prompt, at any autonomy level, when the caller is `platform-admin`
+- An `AgentWorkload` given `observability` gets `NoObservabilityTenant` from its tools: its ServiceAccount token names no organisation
 
 Three more facts to plan around, described above: tool calls have [no rate limit](#rate-limits-and-budgets), `gitops_app_diff` [cannot show a diff](#the-gitops-server) on the platform, and a policy exception's [expiry is only an annotation](#the-security-server).
 

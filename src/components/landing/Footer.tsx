@@ -25,6 +25,7 @@ const Footer = () => {
       title: "Resources",
       links: [
         { label: "Documentation", to: "/docs" },
+        { label: "Free ebook", href: "/#ebook" },
         { label: "Examples", to: "/examples" },
         { label: "Blog", to: "/blog" },
         { label: "Support", to: "/support" }

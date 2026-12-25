@@ -9,7 +9,7 @@ path: "/docs/reference/workflow-api"
 
 This page lists everything you can write and read for durable workflows: the `DurableWorkflow` document, the three request objects, the `TemporalNamespace` and `DurableWorker` APIs, the step Jobs, the roles, the policies and the commands of `adhar workflow` and `adhar gameday`. It ends with the Argo Workflows step catalogue. Use it when you write or debug a workflow by hand. [Workflows](/docs/core-concepts/workflows) explains how the pieces fit.
 
-> **Status:** `status:in-progress` — every field and command below is implemented. Parts marked `status:in-progress` are built and still being proven on running platforms. The `temporal` package that serves the four `workflows.adhar.io` APIs is on in the production profile and off locally.
+> **Status:** `status:complete` — every field and command below is implemented. The `temporal` package that serves the four `workflows.adhar.io` APIs is on in the production profile and off locally.
 
 ## At a glance
 
@@ -169,8 +169,6 @@ The step's outputs are `decision`, `approver` and `comment`. **`reject` and a ti
 
 ### Argo template tasks
 
-`status:in-progress`
-
 A task whose `templateRef` names a `WorkflowTemplate` of the same namespace, or a `ClusterWorkflowTemplate` with `clusterScope: true`, hands that step to Argo Workflows.
 
 | Item | Value |
@@ -185,8 +183,6 @@ A task whose `templateRef` names a `WorkflowTemplate` of the same namespace, or 
 | Cancel | Cancelling the durable run **stops** the Argo run, so its exit handlers still run |
 
 ### Schedules
-
-`status:in-progress`
 
 Each entry of `spec.schedules` becomes one Temporal schedule called `adhar-<workflow>-<name>` in `<ns>.adhar`. The namespace's interpreter creates it, updates it when the workflow's `spec` changes, and deletes it when the entry goes. An unknown field in an entry is refused.
 
@@ -334,7 +330,7 @@ Decides a waiting approval: an approval task of a canvas run, or an Update of a 
 
 **On a canvas run**, the interpreter refuses an approval for another run, for a node that is not waiting, from someone in none of the frozen `approvers`, from the run's starter under `forbidSelfApproval`, and any second decision of the same node.
 
-**On a code run** (`status:in-progress`), the interpreter sends the Update named by `node` to the workflow, with one argument: `{actor, decision, comment}`. `actor` is the object's `spec.actor`, which admission checked. The run's workflow type and task queue are read from Temporal, never from the request.
+**On a code run**, the interpreter sends the Update named by `node` to the workflow, with one argument: `{actor, decision, comment}`. `actor` is the object's `spec.actor`, which admission checked. The run's workflow type and task queue are read from Temporal, never from the request.
 
 - The run must be running, and a `DurableWorker` in the namespace must declare its type with that Update. Otherwise nothing is sent.
 - **Who may approve is decided by the workflow's own code**, in the Update's validator. A refusal there leaves no trace in the run.
@@ -559,8 +555,6 @@ Printer columns: `APPLICATION`, `QUEUE`, `READY`.
 
 ### Signing in without a secret
 
-`status:in-progress`
-
 A pod that runs as the ServiceAccount `temporal-w-<name>` can sign in to Keycloak with its own Kubernetes token, and needs no client secret. Mount a short-lived token for Keycloak at the path in `ADHAR_TEMPORAL_OIDC_CLIENT_ASSERTION_FILE`:
 
 ```yaml
@@ -630,8 +624,6 @@ In Temporal, people hold `read` on their own project's namespaces and nothing mo
 **Which engine.** A command uses the durable engine when you give it `--engine temporal`, a run named `temporal:<namespace>/<canvas|code>/<workflow id>`, or `submit --from durable/NAME` or `submit --type`. Otherwise it uses Argo.
 
 ### Durable workflows
-
-`status:in-progress`, except `lint`.
 
 **Definitions.** These use your kubeconfig, and `lint` and `convert` need no cluster.
 
@@ -711,8 +703,6 @@ A run is `NAME` or `NAMESPACE/NAME`.
 
 ### Game days
 
-`status:in-progress`
-
 `adhar gameday` (aliases `gamedays`, `gd`) plans and runs [game days](/docs/core-concepts/workflows#game-days). `-n` is the project's home namespace, where its `GameDay` plans live.
 
 | Command | What it does |
@@ -740,7 +730,7 @@ Three `ClusterWorkflowTemplate`s, written only by Argo CD. Call a step with `tem
 | `http-check` | `url`, `method` (`GET`; `GET`, `HEAD` or `POST`), `successCondition` (`response.statusCode >= 200 && response.statusCode < 300`), `body` (`""`), `timeout` (`5m`) | — |
 | `wait-healthy` | `kind` (`Deployment`, `StatefulSet`, `Rollout` or `Job`), `name`, `timeout` (`10m`) | — |
 | `k6-load` | `url`, `vus` (`10`), `duration` (`60s`), `p95Ms` (`500`), `errorRate` (`0.01`), `failOnThresholds` (`"false"`) | `summary` |
-| `durable-run` | `definition` (a `DurableWorkflow` in the workflow's namespace), `parameters` (`{}`; a JSON object of strings), `timeout` (`23h`) | `result`: the `DurableRun` as JSON. The step succeeds only when the durable run succeeds. It is never retried, because a retry would start a second run. `status:in-progress` |
+| `durable-run` | `definition` (a `DurableWorkflow` in the workflow's namespace), `parameters` (`{}`; a JSON object of strings), `timeout` (`23h`) | `result`: the `DurableRun` as JSON. The step succeeds only when the durable run succeeds. It is never retried, because a retry would start a second run. |
 
 **`adhar-batch-steps`**
 
@@ -748,7 +738,7 @@ Three `ClusterWorkflowTemplate`s, written only by Argo CD. Call a step with `tem
 |---|---|---|
 | `run` | `batchJob`, `parameters` (a JSON object) | Runs `adhar batch run <batchJob> --wait`. See the [BatchJob reference](/docs/reference/batch-job-api#from-a-workflow) |
 
-**`adhar-gameday-steps`** `status:in-progress`
+**`adhar-gameday-steps`**
 
 The steps a compiled game-day plan runs: `guard`, `preflight`, `checkpoint`, `fault`, `load`, `recover`, `revert` and `collect`. The platform writes these into the plan's template; you do not call them yourself. One step is for your own workflows:
 

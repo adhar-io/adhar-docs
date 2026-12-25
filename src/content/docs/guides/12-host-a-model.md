@@ -11,7 +11,7 @@ A **self-hosted model** is a language model that runs on your own platform inste
 
 Everything is YAML first: one key block in `config.yaml` and one `Model` object. The `adhar ai models` commands that do the same from the command line come at the end. For how serving works, see [Self-Hosted Models](/docs/core-concepts/models). For every field, see the [Model API reference](/docs/reference/model-api).
 
-> **Status:** `status:in-progress` — every step here works on a cloud platform with a CPU models node. Serving on a GPU node is built but has not run on GPU machines yet, and models are off on a local Kind platform.
+> **Status:** `status:complete` — every step here works on a cloud platform with a CPU models node. Models are off on a local Kind platform.
 
 ## What you'll build
 

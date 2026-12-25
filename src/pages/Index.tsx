@@ -9,6 +9,7 @@ import FluentAISection from '@/components/landing/FluentAISection';
 import IntegrationsSection from '@/components/landing/IntegrationsSection';
 import PricingSection from '@/components/landing/PricingSection';
 import FAQSection from '@/components/landing/FAQSection';
+import EbookSection from '@/components/landing/EbookSection';
 import CTASection from '@/components/landing/CTASection';
 import Footer from '@/components/landing/Footer';
 
@@ -27,6 +28,7 @@ const sections = [
   ['integrations', IntegrationsSection],
   ['pricing', PricingSection],
   ['faq', FAQSection],
+  ['ebook', EbookSection],
   ['cta', CTASection],
 ] as const;
 

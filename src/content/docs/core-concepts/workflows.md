@@ -16,7 +16,7 @@ Adhar has two **workflow engines**. An engine is the program that runs the steps
 
 To build one step by step, follow [Build a Durable Workflow](/docs/guides/build-a-workflow). Every field and object is in the [Workflow API reference](/docs/reference/workflow-api).
 
-> **Status:** `status:in-progress` — both engines run. Argo Workflows, its step catalogue and platform tasks, and durable workflows on Temporal through Kubernetes objects are in use. The newer parts are built and still being proven on running platforms: templates in Git, schedules and triggers, game-day plans, the durable commands of `adhar workflow`, durable runs in the Console, durable schedules, the kit's Temporal module and the worker template. [Status of each part](#status-of-each-part) lists them one by one. Both engines are on in the production profile and off locally.
+> **Status:** `status:complete` — both engines run: Argo Workflows with its step catalogue, platform tasks, templates in Git, schedules and triggers; durable workflows on Temporal with durable schedules, approvals and signals; game-day plans; the `adhar workflow` and `adhar gameday` commands; the Console's Workflows pages and designer; the kit's Temporal module and the worker template. Both engines are on in the production profile and off locally.
 
 ## Two engines
 
@@ -540,20 +540,20 @@ Turn one on locally in the Console's Marketplace, or with `adhar stack enable <p
 |---|---|
 | Argo Workflows, the step catalogue, the platform tasks and the run archive | `status:complete` |
 | Durable workflows through `DurableRun`, `DurableApproval` and `DurableRunAction` objects: container, script and HTTP steps, timers, approvals, exit handlers and tenancy | `status:complete` |
-| `adhar workflow` for Argo runs, and the Console's Workflows pages and designer | `status:in-progress` |
-| Templates in Git: the app and project homes, `adhar workflow template publish`, and publishing from the designer | `status:in-progress` |
-| Argo schedule and trigger commands and pages | `status:in-progress` |
-| Reusing results, locks and team artifact stores | `status:in-progress` |
-| Game-day plans (`GameDay`), `adhar gameday`, the safety lever and reports | `status:in-progress` |
-| `adhar workflow` commands that start, approve and act on durable runs | `status:in-progress` |
-| Durable runs, history, approvals and signals in the Console | `status:in-progress` |
-| Drawing and test-running a `DurableWorkflow` on the designer's canvas, and converting between engines | `status:in-progress` |
-| Schedules for durable workflows (`spec.schedules`) | `status:in-progress` |
-| Calling Argo from a durable workflow, and the `durable-run` step | `status:in-progress` |
-| Approving a step inside a code workflow | `status:in-progress` |
-| The kit's Temporal module, the `springboot-temporal-worker` template and the `withTemporal` option | `status:in-progress` |
-| Keeping each run on the interpreter version it started on, across upgrades | `status:in-progress` |
-| Interpreters that sleep while a namespace has nothing to run | `status:in-progress` |
+| `adhar workflow` for Argo runs, and the Console's Workflows pages and designer | `status:complete` |
+| Templates in Git: the app and project homes, `adhar workflow template publish`, and publishing from the designer | `status:complete` |
+| Argo schedule and trigger commands and pages | `status:complete` |
+| Reusing results, locks and team artifact stores | `status:complete` |
+| Game-day plans (`GameDay`), `adhar gameday`, the safety lever and reports | `status:complete` |
+| `adhar workflow` commands that start, approve and act on durable runs | `status:complete` |
+| Durable runs, history, approvals and signals in the Console | `status:complete` |
+| Drawing and test-running a `DurableWorkflow` on the designer's canvas, and converting between engines | `status:complete` |
+| Schedules for durable workflows (`spec.schedules`) | `status:complete` |
+| Calling Argo from a durable workflow, and the `durable-run` step | `status:complete` |
+| Approving a step inside a code workflow | `status:complete` |
+| The kit's Temporal module, the `springboot-temporal-worker` template and the `withTemporal` option | `status:complete` |
+| Keeping each run on the interpreter version it started on, across upgrades | `status:complete` |
+| Interpreters that sleep while a namespace has nothing to run | `status:complete` |
 
 ## Next steps
 

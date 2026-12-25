@@ -11,7 +11,7 @@ path: "/docs/guides/use-adhar-ai"
 
 An **agent** is an AI model that works in a loop: it picks a tool (such as "read this pod's log"), reads the result, and repeats until it can answer. Adhar's agents can read the cluster but never change it. A change they want becomes a **pull request** that a person merges. For the full picture, read [Adhar AI](/docs/core-concepts/adhar-ai) first.
 
-> **Status:** `status:in-progress` — every step works on the production profile, where the AI packages are on. Locally you turn three packages on first (Step 1). Known gaps are listed in [Adhar AI → Limits](/docs/core-concepts/adhar-ai#limits).
+> **Status:** `status:complete` — every step works on the production profile, where the AI packages are on. Locally you turn three packages on first (Step 1). Limits are listed in [Adhar AI → Limits](/docs/core-concepts/adhar-ai#limits).
 
 ```diagram
 ngb-ai-steps

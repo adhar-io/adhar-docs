@@ -7,7 +7,7 @@ import { btnPrimary, btnSecondary } from "./styles";
 
 const CTASection = () => {
   return (
-    <section aria-labelledby="cta-heading" className="section-padding container-padding relative overflow-hidden bg-muted/30">
+    <section aria-labelledby="cta-heading" className="section-padding container-padding relative overflow-hidden bg-background">
       <div className="max-width-content">
         <div className="relative isolate overflow-hidden rounded-3xl border border-border/70 bg-card">
           {/* Mesh + grid backdrop */}

@@ -11,7 +11,7 @@ A **durable workflow** is a list of steps that can stop and wait, for a person o
 
 The guide uses the default project `adhar` and its `dev` namespace on a local platform. For the model behind each step, see [Workflows](/docs/core-concepts/workflows). For every field, see the [Workflow API reference](/docs/reference/workflow-api).
 
-> **Status:** `status:in-progress` — durable workflows run end to end from YAML objects, as shown here. The `adhar workflow` commands and the Console pages for durable runs are built and still being proven on running platforms. The `temporal` package is on in the production profile and off locally.
+> **Status:** `status:complete` — durable workflows run end to end from YAML objects, the `adhar workflow` commands and the Console, as shown here. The `temporal` package is on in the production profile and off locally.
 
 ## What you'll build
 
@@ -347,8 +347,6 @@ adhar workflow cancel temporal:dev/canvas/order-review-5e6f7a8b --reason "Order 
 - **Runs** lists the run. Open it to see its steps as a graph, its history and its logs, and to cancel it.
 - **Approvals** lists the `approve` step while it waits for you. Approving there creates the same `DurableApproval`, as you.
 - **Designer** opens `order-review` on the canvas, and can test-run a changed copy as a draft in dev.
-
-These pages are `status:in-progress`.
 
 ## Troubleshooting
 

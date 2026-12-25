@@ -129,8 +129,8 @@ do-roadmap-phases
 | [Self-hosted models](/docs/core-concepts/models) | `status:complete` | `Model` objects served by llama.cpp on CPUs or vLLM on GPUs. `adhar ai models add` serves any open Hugging Face model |
 | Distributed and bare inference | `status:in-progress` | The `llm-d` and `vllm` packages are built and off by default |
 | GPU and microVM isolation | `status:in-progress` | The `gpu-operator` and `kata-containers` packages are built, and off until a GPU or bare-metal pool exists |
-| [Batch jobs](/docs/core-concepts/batch) | `status:complete` | The `BatchJob` API, `adhar batch`, and Volcano scheduling on in production. A few batch items are still open; see [Next](#next) |
-| [Workflows on Argo](/docs/core-concepts/workflows) | `status:complete` | Team workflows, the step catalogue, triggers and `adhar workflow`. Still open: team CLI access to the Argo server, and memoization per tenant. The newer parts are listed under [Status of each part](/docs/core-concepts/workflows#status-of-each-part) |
+| [Batch jobs](/docs/core-concepts/batch) | `status:complete` | The `BatchJob` API, `adhar batch`, and Volcano scheduling on in production |
+| [Workflows on Argo](/docs/core-concepts/workflows) | `status:complete` | Team workflows, the step catalogue, triggers, templates in Git and `adhar workflow`. See [Status of each part](/docs/core-concepts/workflows#status-of-each-part) |
 | [Durable workflows on Temporal](/docs/core-concepts/workflows#durable-workflows-on-temporal) | `status:complete` | Temporal beside Argo, on in production, with durable commands in `adhar workflow`, durable schedules, the kit's Temporal module and a Temporal worker template. Step Jobs wait for a signed platform image. Nexus, a payload codec, Airbyte on Temporal and wait-for-event are declined |
 | Game days | `status:complete` | `adhar gameday`: plans, guardrails, the safety lever and the report. Step runs wait for a signed platform image |
 | Event bus | `status:complete` | CloudEvents on Kafka; `adhar events` |
@@ -160,8 +160,7 @@ The work that comes next, in order:
 1. **Release the fixes** found while running the platform on each cloud, then a signed platform image so game-day and Temporal step runs can start.
 2. **Providers.** A real run of `clusterMode: provided`; a scale-up and scale-down on Civo; and a run of the Civo `Cluster` composition.
 3. **HA control planes** for kubeadm clusters: a load balancer and stacked etcd.
-4. **Batch and workflow open items.** The remaining batch items, team CLI access to the Argo server, and memoization per tenant.
-5. **`DataPlane` in `composite` mode on EKS.** The plane's identity must be set up with AWS credentials.
+4. **`DataPlane` in `composite` mode on EKS.** The plane's identity must be set up with AWS credentials.
 
 ## Providers
 
