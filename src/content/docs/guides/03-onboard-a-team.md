@@ -21,7 +21,7 @@ Each level is a YAML object in `platform.adhar.io`. Each is a Crossplane composi
 
 Who is *in* the team is kept in Keycloak, the platform's login service. What the team is *allowed to do* comes from the objects that name its group.
 
-> **Note:** An **organisation** is a tenant: a company or department with its own Gitea organisation, Harbor project, object-store user and credentials. This guide uses the built-in organisation `adhar`. A new tenant starts with its own `Organisation` object (usually made by the Console's sign-up and onboarding flow), then follows the same steps with its own name in place of `adhar`.
+> **Note:** An **organisation** is a tenant: a company or department with its own Gitea organisation, Harbor project, object-store user and credentials. This guide uses the built-in organisation `adhar`. A new tenant starts with its own `Organisation` object, made by the Console's sign-up and onboarding flow or by `adhar organisation create <name>` (see the [CLI reference](/docs/reference/cli#adhar-organisation-and-adhar-team)). Then it follows the same steps with its own name in place of `adhar`.
 
 ```diagram
 nga-onboard-steps
@@ -140,6 +140,15 @@ spec:
 
 Commit it to the repository your platform team syncs, or apply it with `kubectl apply -f team-payments.yaml`. A Team needs no `compositionSelector`: the kind has a default composition.
 
+Or let the CLI write it:
+
+```bash
+adhar team create payments --org adhar --display-name Payments \
+  --description "Payment capture, settlement and reconciliation" --wait
+```
+
+The CLI names the object `<organisation>-<team>` (here `adhar-payments`), as the Console does, and refuses an organisation that does not exist. If the Keycloak group from Step 1 does not exist yet, the Console creates it within a minute of the Team being accepted.
+
 A Team creates the Gitea team `payments` in organisation `adhar`, and records which Keycloak group it expects. It has no namespace or quota of its own; its projects have those. `owners`, `members` and `delivery` are reserved team names.
 
 **Check:**
@@ -149,7 +158,7 @@ kubectl -n adhar-system get teams.platform.adhar.io payments \
   -o jsonpath='{.status.group}{"  "}{.status.giteaTeam}{"  "}{.status.phase}{"\n"}'
 ```
 
-The output is `ws-team-adhar.payments  adhar/payments  Provisioned`. While the Gitea team is being made, the phase is `Provisioning` and the `GiteaTeamReady` condition says why.
+If the CLI made it, the object is `adhar-payments`, or run `adhar team status payments --org adhar`. The output is `ws-team-adhar.payments  adhar/payments  Provisioned`. While the Gitea team is being made, the phase is `Provisioning` and the `GiteaTeamReady` condition says why.
 
 ## Step 3 — Set the team's quota ceiling
 

@@ -47,6 +47,8 @@ Many `create` commands just write a Kubernetes resource for you. If you want the
 | `stack enable` / `stack disable` | The `enabled: "true"` switch on a package entry in your stack copy | Edit the entry yourself, then `adhar upgrade`. See [Customization](/docs/operations/customization#enable-or-disable-a-package) |
 | `config set` | One `globalSettings` value in `config.yaml` | Edit `config.yaml` directly. See [Configuration](/docs/getting-started/configuration) |
 | `application deploy --repo` | An `Application` resource | An `Application` file. See [Deploy a Database-Backed Service](/docs/guides/deploy-a-database-backed-service#3-deploy-your-repository) |
+| `organisation create` | An `Organisation` resource, its first `Team` (`<org>-platform`) and its default `Project` | The same three files. See [Onboard a Team](/docs/guides/onboard-a-team#step-2--declare-the-team) |
+| `team create` | A `Team` resource | A `Team` file. See [Onboard a Team](/docs/guides/onboard-a-team#step-2--declare-the-team) |
 | `project create` | A `Project` resource | A `Project` file. See [Onboard a Team](/docs/guides/onboard-a-team#step-4--create-the-teams-project) |
 | `database create` | A `Database` resource | A `Database` file. See [Deploy a Database-Backed Service](/docs/guides/deploy-a-database-backed-service#2-request-the-database) |
 | `cache create`, `bucket create` | A `Cache` or `Bucket` resource | A `Cache` or `Bucket` file. See [Control Plane](/docs/core-concepts/control-plane#a-cache-and-a-bucket) |
@@ -462,6 +464,32 @@ adhar dev orders-api --port 8080
 ```
 
 `push` and `routes new` run the Tekton `new-service` pipeline. It creates a Deployment and Service that run the image `app-ci` built; it does not build the image. `--wait` waits for the pipeline run, not for the pod. See [Your First Service](/docs/getting-started/first-service#what-adhar-push-does-today). `routes` has the aliases `service`, `svc` and `route`.
+
+### `adhar organisation` and `adhar team`
+
+The top two levels of the ownership hierarchy. Each command writes the same resources the Console writes, in `adhar-system`. You need the right to create `organisations` and `teams` there, which platform admins have.
+
+| Command | What it does | Key flags |
+|---|---|---|
+| `organisation create <name>` | Create an organisation, its first team "Platform Team" (`platform`) and its default project `<name>` (environments `<name>-dev`, `-test`, `-prod`). This is what the Console's onboarding creates | `--display-name`, `--description`, `--cpu`/`--memory`/`--pods` (the home namespace's quota; defaults `8`, `16Gi`, `50`), `--no-default-project`, `--wait`, `--timeout` (default `10m`) |
+| `organisation list` / `status <name>` | List organisations, or show what the control plane has set up for one: namespace, Gitea organisation, Keycloak groups, delivery store, teams and each condition | `-o table\|json\|yaml` |
+| `team create <name>` | Create a team in an organisation. The organisation must exist | `--org` (required), `--display-name`, `--description`, `--gitea-permission read\|write\|admin` (default `write`), `--wait`, `--timeout` |
+| `team list` / `status <name>` | List teams (one organisation's with `--org`), or show one team: its Keycloak group, Gitea team, batch queues and conditions | `--org` (required for `status`), `-o` |
+
+```bash
+adhar organisation create acme --display-name "Acme Corp" --wait
+adhar team create payments --org acme --display-name Payments
+adhar auth group add-member ws-team-acme.payments alice@example.com
+```
+
+What happens after `create`:
+
+- **The control plane sets it up.** `--wait` follows the conditions the Console follows: `CredentialsReady` for an organisation (its Gitea organisation, Harbor project, storage, messaging and delivery credentials), `GiteaTeamReady` for a team, `TenancyReady` for the project. A name the control plane refuses ends the wait at once with its reason.
+- **The Console creates the Keycloak groups** (`org-<name>`, `org-<name>-admin`, `ws-team-<org>.<team>`) and lists the organisation within a minute of the control plane accepting it. Nobody is put in them: platform admins administer every organisation, and you add anyone else in the Console (**Settings → Members**, **Settings → Teams**) or with `adhar auth group add-member` once the group exists.
+- **A re-run changes nothing that exists.** If the platform or the Console already declares the same organisation or team, the command says so and writes nothing. If a team's usual object name `<org>-<team>` belongs to a different team (`acme` + `x-y` and `acme-x` + `y` both make `acme-x-y`), it uses the same alternative name the Console would.
+- **Names are checked first.** A name the control plane would refuse is refused before anything is written: `dev`, `test`, `prod`, `default`, `kube-*` and other system namespaces, a name ending in `-admin`, and the team names `owners`, `members` and `delivery`.
+
+There is no `delete`. Deleting an organisation or team also removes its Keycloak groups and the Console's record, and the Console refuses while other people are still members. Do it in the Console (**Settings → Danger zone** for an organisation, **Settings → Teams** for a team). A deleted organisation's name stays reserved until a platform admin purges what it left behind.
 
 ### `adhar project` and `adhar pipeline`
 
