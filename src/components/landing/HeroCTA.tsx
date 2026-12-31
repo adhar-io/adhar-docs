@@ -1,8 +1,8 @@
 
 import React from 'react';
 import { Link } from "@tanstack/react-router";
-import { BookOpen, BookMarked, ArrowRight } from 'lucide-react';
-import { btnPrimary, btnSecondary, delay, rise, textLink } from './styles';
+import { BookOpen, ArrowRight } from 'lucide-react';
+import { btnPrimary, btnSecondary, delay, rise } from './styles';
 
 interface HeroCTAProps {
   isVisible: boolean;
@@ -28,13 +28,6 @@ const HeroCTA = ({ isVisible }: HeroCTAProps) => {
           <span>Read the docs</span>
         </Link>
       </div>
-
-      {/* Scrolls to the ebook section further down the landing page */}
-      <a href="/#ebook" className={`${textLink} mt-5`}>
-        <BookMarked className="w-4 h-4" aria-hidden />
-        <span>Free ebook: Practical Platform Engineering with ADHAR</span>
-        <ArrowRight className="w-3.5 h-3.5 transition-transform duration-300 group-hover:translate-x-0.5" aria-hidden />
-      </a>
     </div>
   );
 };

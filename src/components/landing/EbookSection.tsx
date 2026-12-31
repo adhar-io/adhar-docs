@@ -62,13 +62,13 @@ const EbookSection = () => (
 
             <h2 id="ebook-heading" className="mt-5 text-3xl md:text-4xl font-semibold tracking-tight text-foreground text-balance">
               Practical Platform Engineering
-              <span className="text-muted-foreground"> with ADHAR</span>
+              <span className="block text-muted-foreground">with ADHAR</span>
             </h2>
 
             <p className="mt-5 text-base sm:text-lg leading-relaxed text-muted-foreground text-pretty">
-              The ideas that make a platform worth using, and the same ideas working in Adhar, with commands you can
-              run on your own machine. Written for engineers who build platforms for other engineers, and for the
-              people who lead them.
+              Stop assembling a platform. Start building on one. This book takes you from an empty machine to a
+              running Adhar platform, then through golden paths, GitOps, self-service infrastructure and governed AI,
+              with every command ready to run. For platform engineers, and the leaders who back them.
             </p>
 
             <ul className="mt-6 flex flex-wrap justify-center gap-x-5 gap-y-2 text-sm text-muted-foreground lg:justify-start">
@@ -100,8 +100,6 @@ const EbookSection = () => (
                 <span>Read in the browser</span>
               </a>
             </div>
-
-            <p className="mt-4 text-xs text-muted-foreground">PDF, 12 MB. No sign-up, no email.</p>
           </div>
         </div>
       </div>

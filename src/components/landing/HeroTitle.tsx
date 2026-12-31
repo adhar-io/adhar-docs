@@ -1,6 +1,6 @@
 import React from 'react';
-import { Link } from "@tanstack/react-router";
-import { ArrowRight } from "lucide-react";
+import { Download } from "lucide-react";
+import { EBOOK_URL } from "./EbookSection";
 import { delay, focusRing, rise } from "./styles";
 
 interface HeroTitleProps {
@@ -9,20 +9,20 @@ interface HeroTitleProps {
 
 const HeroTitle = ({ isVisible }: HeroTitleProps) => (
   <div className="mx-auto max-w-4xl">
-    {/* Announcement pill — links to the launch post */}
+    {/* Announcement pill — downloads the ebook */}
     <div className={rise(isVisible)}>
-      <Link
-        to="/blog/$slug"
-        params={{ slug: "adhar-platform" }}
+      <a
+        href={EBOOK_URL}
+        download
         className={`group inline-flex items-center gap-2 rounded-full border border-border/70 bg-background/70 backdrop-blur py-1 pl-1 pr-3 text-xs font-medium text-muted-foreground shadow-[var(--shadow-xs)] transition-colors hover:border-border hover:text-foreground ${focusRing}`}
       >
         <span className="rounded-full bg-primary px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-primary-foreground">
           New
         </span>
-        <span className="sm:hidden">Introducing Adhar, the open-source IDP</span>
-        <span className="hidden sm:inline">Introducing Adhar — the open-source Internal Developer Platform</span>
-        <ArrowRight className="h-3 w-3 transition-transform group-hover:translate-x-0.5" aria-hidden />
-      </Link>
+        <span className="sm:hidden">Free ebook: Platform Engineering with ADHAR</span>
+        <span className="hidden sm:inline">Free ebook: Practical Platform Engineering with ADHAR</span>
+        <Download className="h-3 w-3 transition-transform group-hover:translate-y-0.5" aria-hidden />
+      </a>
     </div>
 
     {/* Value proposition */}
