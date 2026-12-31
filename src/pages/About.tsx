@@ -89,7 +89,7 @@ const About = () => {
       role: "Security & Compliance Engineering",
       avatar: "/avatars/ravishanker-kusuma.jpeg",
       bio: "Drives security and compliance engineering across identity, secrets, and software supply chain controls to make safe-by-default platform operations real.",
-      location: "Singapore",
+      location: "India",
       social: {
         github: "https://github.com/adhar-io/"
       }
@@ -175,7 +175,7 @@ const About = () => {
       role: "Marketing & Customer Success",
       avatar: "/avatars/ajith-raj.jpeg",
       bio: "Drives marketing and customer success programs, from onboarding and enablement to the customer stories that show what teams build on Adhar.",
-      location: "Singapore",
+      location: "Texas, USA",
       social: {
         github: "https://github.com/adhar-io/"
       }
