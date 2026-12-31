@@ -82,7 +82,7 @@ export DIGITALOCEAN_ACCESS_TOKEN="dop_v1_…"   # DIGITALOCEAN_TOKEN also works,
 
 ### DNS zone
 
-`globalSettings.defaultHost` is the name every URL ends in (`<app>.<defaultHost>`). The wildcard certificate covers `*.<defaultHost>`. It must be a zone **hosted in DigitalOcean DNS**. Adhar never creates the zone.
+`globalSettings.defaultHost` is the name every URL ends in (`<app>.<defaultHost>`). The wildcard certificate covers `*.<defaultHost>`. This name must be a zone **hosted in DigitalOcean DNS**. Adhar never creates the zone.
 
 1. Create a zone for exactly your `defaultHost`:
 
@@ -175,9 +175,9 @@ environments:                           # dev, test and prod: namespaces on ONE 
 | `vpc_cidr` | The private address range of the VPC Adhar creates for the cluster (`adhar-<cluster>-vpc`). If it overlaps another network in your account, Adhar tries `10.20.0.0/16` to `10.27.0.0/16` instead. |
 | `vpc_uuid` | Put the cluster in an existing VPC instead of creating one. This is how you place two clusters you will mesh in the same VPC. `adhar down` only deletes a VPC named `adhar-<cluster>-vpc`, so it leaves yours alone. |
 | `reuse_existing_vpc` | Adhar reads it and does nothing with it. To share a VPC, set `vpc_uuid`. |
-| `controlPlaneMachineType`, `workerMachineType` | The droplet size of each role, set once under the provider's `config:`. The defaults are `m-4vcpu-32gb` and `g-8vcpu-32gb`. An environment's `nodeSize` overrides the worker size. `droplet_size` is the older single size: it sizes any droplet nothing more specific sizes. |
+| `controlPlaneMachineType`, `workerMachineType` | The droplet size of each role, set once under the provider's `config:`. The defaults are `m-4vcpu-32gb` and `g-8vcpu-32gb`. An environment's `nodeSize` overrides the worker size. `droplet_size` is the older single size: it sizes any droplet that nothing more specific sizes. |
 | `isolation` | `namespace` (default) puts the environment in a namespace on one shared cluster; `cluster` gives it its own cluster and platform. |
-| `nodeCount` | Workers at **creation**. With autoscaling on, only the starting point. With `--env dev` the cluster starts at 2 workers; without `--env` it is sized from `prod` and starts at 3. |
+| `nodeCount` | Workers at **creation**. With autoscaling on, it is only the starting point. With `--env dev` the cluster starts at 2 workers; without `--env` it is sized from `prod` and starts at 3. |
 | `kubeVersion` (in `clusterConfig`) | Pins Kubernetes for this environment. `--kube-version` wins over it; the built-in default is v1.37.0. |
 | `autoscaling.maxWorkers` | The spend ceiling. Three or four `g-8vcpu-32gb` workers carry the production set; lower it to keep a smaller platform cheap. |
 
@@ -185,9 +185,9 @@ An environment whose `clusterConfig` is still empty once its template's entries 
 
 ### Highly available control plane
 
-`status:in-progress`
+`status:complete`
 
-The shipped example sets `enableHAMode: true`. In compute mode that also asks for **three** control-plane droplets with stacked etcd, behind a DigitalOcean load balancer named `adhar-<cluster>-api` that forwards port 6443. This path is built but has not yet run end to end.
+The shipped example sets `enableHAMode: true`. In compute mode that also asks for **three** control-plane droplets with stacked etcd, behind a DigitalOcean load balancer named `adhar-<cluster>-api` that forwards port 6443.
 
 - The extra droplets and the load balancer are billed, and count against your droplet limit.
 - To keep **one** control plane, add `- { key: controlPlaneReplicas, value: "1" }` to the environment's `clusterConfig`.
@@ -303,7 +303,7 @@ adhar get status                                        # platform + per-package
 
 ## Sign in
 
-A cloud platform has **no test users**. The `user1@noreply.com` and `user2@noreply.com` accounts exist only on a local Kind platform, because a known admin name with a stored password is too risky on a public cluster. So first make yourself a real account:
+A cloud platform has **no test users**. The `user1@noreply.com` and `user2@noreply.com` accounts exist only on a local Kind platform, because a known admin name with a stored password is too risky on a public cluster. So first create a real account for yourself:
 
 1. Get the Keycloak admin password, from the **Keycloak (admin)** row:
 
@@ -339,7 +339,7 @@ adhar cluster list --file config.yaml
 
 ### Scale
 
-With `autoscaling.enabled: true` in `config.yaml`, workers come and go by themselves between `minWorkers` and `maxWorkers`. To set a count by hand:
+With `autoscaling.enabled: true` in `config.yaml`, the worker count moves between `minWorkers` and `maxWorkers` by itself. To set a count by hand:
 
 ```bash
 adhar cluster scale adhar --workers 8 --env prod -f config.yaml    # join or drain workers
@@ -378,7 +378,7 @@ adhar upgrade --name dev --yes                                          # update
 adhar cluster upgrade adhar --version 1.37.2 -p digitalocean -f config.yaml   # Kubernetes itself
 ```
 
-On a cloud the `AdharPlatform` resource is named after the environment you built (`dev` here; `prod` for a shared cluster built without `--env`). `adhar upgrade` looks for one named `adhar` unless you pass `--name`. Find the name with `kubectl -n adhar-system get adharplatform`.
+On a cloud, the `AdharPlatform` resource is named after the environment you built (`dev` here; `prod` for a shared cluster built without `--env`). `adhar upgrade` looks for one named `adhar` unless you pass `--name`. Find the name with `kubectl -n adhar-system get adharplatform`.
 
 To replace the cluster with a fresh one, run `adhar up -f config.yaml --env dev --recreate --force`.
 
@@ -423,7 +423,7 @@ If all five are empty, or list only things that are not Adhar's, nothing is bill
 
 ### Cost
 
-While the cluster runs you pay for the control-plane droplet (three, plus a load balancer, with a highly available control plane), each worker droplet, one load balancer for the Gateway, and any block volumes beyond the node-local default. Each droplet's disk comes with its size; it holds the image cache and every node-local volume. DNS records and the VPC are free.
+While the cluster runs, you pay for the control-plane droplet (three, plus a load balancer, with a highly available control plane), each worker droplet, one load balancer for the Gateway, and any block volumes beyond the node-local default. A droplet's disk is included in its size; it holds the image cache and every node-local volume. DNS records and the VPC are free.
 
 What changes the bill most, in order:
 
@@ -439,7 +439,7 @@ What changes the bill most, in order:
 | `doctl` seems to ignore `-t` / `DIGITALOCEAN_ACCESS_TOKEN` | `doctl`'s config has a `context:` | `doctl --context default -t "$TOKEN" …` |
 | `useManagedK8s has been removed` / `clusterMode "doks" names a cloud service` | An old config spelling | `clusterMode: managed` (or `compute`) |
 | `cluster "adhar-dev" not found in any configured provider` | `clusterConfig.name` is not the cluster's name; the cluster is `adhar` unless `--name` was given | Use `adhar` (or your `--name`), and always pass `--file` |
-| Certificate never issues; every app reachable | `example.com` is delegated to nameservers holding no zone → `SERVFAIL looking up CAA` | Delegate the subdomain only, or host `example.com` too |
+| The certificate is never issued; every app is reachable | `example.com` is delegated to nameservers holding no zone → `SERVFAIL looking up CAA` | Delegate the subdomain only, or host `example.com` too |
 | StatefulSets `Pending` on `exceed max volume count` | Something asked for `adhar-block`; 7 volumes per droplet | Raise `maxWorkers`, or leave those PVCs on `adhar-local` |
 | `422` on droplet create | Account droplet limit, or a size that does not exist in the region | Ask DigitalOcean to raise the limit; check the size |
 | `--workers <current>` does nothing and billing continues | A droplet was created but never joined, so the provider's count and `kubectl get nodes` disagree | Compare `adhar cluster status` with `kubectl get nodes`; delete the stray |
@@ -449,7 +449,7 @@ What changes the bill most, in order:
 
 ## Next steps
 
-- [Accessing the Platform](/docs/operations/accessing-the-platform): SSO, kubeconfig, and platform identity
+- [Accessing the Platform](/docs/operations/accessing-the-platform): SSO, kubeconfig and platform identity
 - [Production](/docs/operations/production): HA, backups, hardening
 - [Providers Overview](/docs/providers/overview): the provider model and the comparison table
 - [Troubleshooting](/docs/reference/troubleshooting): symptom-to-section lookup

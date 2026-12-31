@@ -7,7 +7,7 @@ path: "/adhar-kit/modules/core"
 
 # Core
 
-`adhar-kit-core` is a box of small, everyday tools: types that return an error as a value instead of throwing (`Result`, `Either`, `Try`), reusable rules (`Specification`), retry with growing waits, async work that keeps your log context, memoization, lazy setup, type conversion and unique, time-ordered IDs (Snowflake). Use it so every service does these things the same way instead of writing its own. On Spring Boot it also gives you a bounded async thread pool, a `CoreFacade` bean and the `@Retry`, `@Memoize` and `@Async` annotations.
+`adhar-kit-core` is a box of small, everyday tools: types that return an error as a value instead of throwing (`Result`, `Either`, `Try`), reusable rules (`Specification`), retry with growing waits, async work that keeps your log context, memoization, lazy setup, type conversion and unique, time-ordered IDs (Snowflake). Use it so that every service does these things the same way, instead of each one writing its own. On Spring Boot it also gives you a bounded async thread pool, a `CoreFacade` bean and the `@Retry`, `@Memoize` and `@Async` annotations.
 
 ## At a glance
 
@@ -111,7 +111,7 @@ payments.pay(account, request)
 
 > **Check:** make the gateway fail once. The log shows one WARN for the failed attempt, then the call succeeds. After the last failed attempt it logs at ERROR.
 
-`retryOn` defaults to `Exception.class`. Narrow it so a validation error is not retried. An exception that does not match is thrown again at once. After the last attempt the original exception is thrown.
+`retryOn` defaults to `Exception.class`. Narrow it so a validation error is not retried. An exception that does not match is thrown again at once. After the last attempt, the original exception is thrown.
 
 ## How it works
 
@@ -204,11 +204,11 @@ public final class TenantContextSnapshot implements ContextSnapshot {
 }
 ```
 
-Register it through `META-INF/services`. A `ContextPropagatingExecutor` copies the registry's snapshots when it is created. So `ContextSnapshotRegistry.getDefault().register(...)` at runtime does not reach `adharCoreAsyncExecutor` once that bean exists; it only affects pools created later.
+Register it through `META-INF/services`. A `ContextPropagatingExecutor` copies the registry's snapshots when it is created. So `ContextSnapshotRegistry.getDefault().register(...)` at runtime does not reach `adharCoreAsyncExecutor` once that bean exists; it affects only pools created later.
 
 ### Snowflake IDs
 
-A Snowflake ID is a positive 64-bit `long` that sorts by creation time. The epoch is `2024-01-01T00:00:00Z`. The bits are 41 for time, 10 for the node and 12 for a sequence, so one generator makes up to 4096 IDs per millisecond. `nextId()` is `synchronized`. Past 4096 in one millisecond it waits for the next one. If the clock moves backwards, it logs a warning and waits for the clock to catch up while holding the lock, so every caller stalls for that long. The node id is chosen in this order:
+A Snowflake ID is a positive 64-bit `long` that sorts by creation time. The epoch is `2024-01-01T00:00:00Z`. The bits are 41 for time, 10 for the node and 12 for a sequence, so one generator makes up to 4096 IDs per millisecond. `nextId()` is `synchronized`. Past 4096 in one millisecond, it waits for the next millisecond. If the clock moves backwards, it logs a warning and waits for the clock to catch up while holding the lock, so every caller stalls for that long. The node id is chosen in this order:
 
 1. A non-negative constructor argument (the Spring bean passes `adhar.core.snowflake.node-id`). Above 1023 throws `IllegalArgumentException`.
 2. The `adhar.core.snowflake.node-id` JVM system property.
@@ -216,7 +216,7 @@ A Snowflake ID is a positive 64-bit `long` that sorts by creation time. The epoc
 4. `Math.floorMod(hostname.hashCode(), 1024)`.
 5. A `SecureRandom` value, if the host name cannot be found.
 
-A value in steps 2–3 that is not a number, or out of range, logs a warning and falls through to the host name hash.
+In steps 2–3, a value that is not a number or is out of range logs a warning and falls through to the host name hash.
 
 **Retry logging.** Each failed attempt logs at WARN; giving up logs at ERROR. The wait between attempts sleeps the calling thread.
 
@@ -243,7 +243,7 @@ Replace any bean by defining one with the same name or type: `adharCoreAsyncExec
 
 - **Calling from the same class skips every annotation.** `@Retry`, `@Memoize` and `@Async` work through Spring proxies. `this.method()` runs the raw method, with no warning. Without `aspectjweaver`, or with `adhar.core.aspects.enabled=false`, they do nothing.
 - **Generators with the same node id make the same IDs.** Two `SnowflakeIdGenerator`s with the same node id keep separate counters and can produce identical IDs. The Spring bean and `CoreFacade.getInstance()` (which `adhar.getUtils()` returns) each own one, and both pick the same host name hash. Use only one of them, and set `ADHAR_SNOWFLAKE_NODE_ID` per replica (a StatefulSet ordinal works).
-- **A task run on the caller's thread clears its MDC.** The MDC snapshot resets with `MDC.clear()`. When `CallerRunsPolicy` runs a task on the submitting thread, that thread's MDC is cleared when the task ends. The request then loses its `correlationId` for the rest of the request.
+- **A task run on the caller's thread clears its MDC.** The MDC snapshot resets with `MDC.clear()`. When `CallerRunsPolicy` runs a task on the submitting thread, that thread's MDC is cleared when the task ends. The request then loses its `correlationId` until it ends.
 - **Thread-local values other than the MDC stay behind** unless you register a `ContextSnapshot`. Tracing context is separate; see [Tracing](/adhar-kit/modules/tracing).
 - **`Memoizer` has no size limit.** Values and per-key locks are never cleaned up. An expired entry is replaced only when its key is read again. Memoize a small, fixed set of keys (currency codes, feature names), never user or order ids; use [Cache](/adhar-kit/modules/cache) for those. `@Memoize` keys on class, method, parameter types and `Arrays.deepToString(args)`, so good `toString()` methods on arguments make good keys.
 - **`AsyncUtil` has its own pool** (`availableProcessors()` threads, no context carried) unless you call `setExecutor`.

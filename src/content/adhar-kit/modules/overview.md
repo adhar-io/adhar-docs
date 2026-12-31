@@ -7,7 +7,7 @@ path: "/adhar-kit/modules/overview"
 
 # Modules Overview
 
-Adhar Kit is split into modules, so you only take what you need. Each module is its own Maven artifact under `com.adhar.kit`, with one `*Facade` class as its public API. Modules depend on each other as little as possible. Use this page to find a module, its switch, and what it pulls in.
+Adhar Kit is split into modules, so you take only what you need. Each module is its own Maven artifact under `com.adhar.kit`, with one `*Facade` class as its public API. Modules depend on each other as little as possible. Use this page to find a module, its switch, and what it pulls in.
 
 ## At a glance
 
@@ -16,8 +16,8 @@ Adhar Kit is split into modules, so you only take what you need. Each module is 
 | Artifacts | 30: 28 library modules, plus `adhar-kit-bom` and `adhar-kit-parent` |
 | Coordinates | `com.adhar.kit:<artifactId>:0.1.0` |
 | Versions | Import `adhar-kit-bom`, then add modules without versions |
-| Facade gate | `adhar.kit.modules.<id>`: 22 ids, Spring Boot only |
-| Module switch | `adhar.<module>.enabled`: the module's own auto-configuration, on when missing |
+| Module toggle | `adhar.kit.modules.<id>`: 22 ids |
+| Module switch | `adhar.<module>.enabled`: the module's own auto-configuration, on when the property is not set |
 | Public API | One `*Facade` per module |
 | One API for all | `AdharFacade` in `adhar-kit-starter` |
 
@@ -101,7 +101,7 @@ Maven does not pass optional dependencies on to you. That has three effects:
 
 1. **Adding a module adds only what it needs.** `adhar-kit-resilience` brings `adhar-kit-commons`, not `adhar-kit-metrics`.
 2. **To use an integration, add both ends.** Add `adhar-kit-metrics` yourself to get resilience meters. The module sees it and wires them up.
-3. **Some modules may need commons added.** If you use `tracing`, `kubernetes`, `security` or `docs` alone and get `NoClassDefFoundError` for `com.adhar.kit.commons.*`, add `adhar-kit-commons`. Any module that needs commons brings it for you.
+3. **Some modules may need you to add commons.** If you use `tracing`, `kubernetes`, `security` or `docs` alone and get `NoClassDefFoundError` for `com.adhar.kit.commons.*`, add `adhar-kit-commons`. Any module that needs commons brings it for you.
 
 Modules also bring third-party libraries. `adhar-kit-core` brings Spring MVC and validation; `persistence` brings Spring Data JPA and Flyway; `security` brings Spring Security. So `adhar-kit-starter` pulls in Spring Boot, Spring AI, the Dapr SDK, the Fabric8 client, Resilience4j, OpenRewrite and more.
 
@@ -147,7 +147,7 @@ For example, metrics plus resilience:
 </dependencies>
 ```
 
-**Check:** `mvn dependency:tree -Dincludes=com.adhar.kit` lists the kit artifacts you got. Optional links only show up if you added both ends.
+**Check:** `mvn dependency:tree -Dincludes=com.adhar.kit` lists the kit artifacts you got. Optional links show up only if you added both ends.
 
 Without the starter, you call each module's facade directly, such as `MetricsFacade.getInstance()` or `CacheFacade.getCache("users")`. You get no `AdharFacade`, no shortcuts and no `/actuator/adhar`. The module auto-configurations still run on Spring Boot.
 

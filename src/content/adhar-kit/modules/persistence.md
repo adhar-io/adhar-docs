@@ -16,7 +16,8 @@ Use it when a service owns a relational database and you want these as base clas
 | | |
 | --- | --- |
 | Artifact | `com.adhar.kit:adhar-kit-persistence` |
-| Turn on/off | `adhar.persistence.enabled` (default `true`). `adhar.kit.modules.persistence` (default `true`) controls `adhar.getPersistence()`; when `false`, that call throws `IllegalStateException` |
+| Module toggle | `adhar.kit.modules.persistence` (default `true`) controls `adhar.getPersistence()`; when `false`, that call throws `IllegalStateException` |
+| Module switch | `adhar.persistence.enabled` (default `true`) gates `PersistenceAutoConfiguration` |
 | Facade | `adhar.getPersistence()` → `PersistenceFacade` (connected to `SpringPersistenceAdapter` for you). Main beans: `PersistenceService`, `OutboxPublisher`, `RevisionHistoryReader`, `DaprStateRepository` |
 | Dependencies | Required: `adhar-kit-commons`, Spring Data JPA, Flyway, HikariCP, Bean Validation. Optional: `spring-kafka` (Kafka relay), `hibernate-envers`, `micrometer-core`, `spring-security-core` (auditor), `jakarta.servlet-api` (tenant filter), QueryDSL (OpenFeign fork, see below), `adhar-kit-dapr`, PostgreSQL/MySQL drivers |
 | Frameworks | Spring Boot. On other runtimes, call `PersistenceFacade.getInstance().setDelegate(...)` with your own `PersistenceService` |
@@ -61,7 +62,7 @@ adhar:
 
 ### 3. Turn on repositories
 
-The module does not add `@EnableJpaRepositories` for you. Declare it, with `SoftDeleteRepositoryImpl` as the base class so `SoftDeleteRepository` methods work. Add the outbox package if you use the outbox.
+The module does not add `@EnableJpaRepositories` for you. Declare it yourself, with `SoftDeleteRepositoryImpl` as the base class, so that `SoftDeleteRepository` methods work. Add the outbox package if you use the outbox.
 
 ```java
 package com.example.orders;
@@ -120,13 +121,13 @@ kit-persistence-layers
 - **Entities** extend `BaseEntity` → `AuditableEntity` → `SoftDeletableEntity`. Spring Data's auditing listener fills the audit columns. Hibernate's `@SQLRestriction("deleted = false")` hides soft-deleted rows.
 - **`PersistenceFacade`** is a `PersistenceService` that does not depend on Spring. On Spring Boot, once all beans exist, it is connected to `SpringPersistenceAdapter` (an `EntityManager` plus the transaction manager).
 - **The outbox** writes an `adhar_outbox_event` row inside your transaction. Later, a scheduled `OutboxPublisher` hands due rows to an `OutboxRelay` (Spring application event or Kafka).
-- **No database, no JPA.** If `spring.datasource.url` and `spring.datasource.jndi-name` are unset and no embedded database (H2, HSQLDB, Derby) is on the classpath, the module switches off the DataSource, JPA, Spring Data JPA, Flyway and persistence auto-configurations and logs one line. So a gateway or event consumer built on the starter can start without a database.
+- **No database, no JPA.** If `spring.datasource.url` and `spring.datasource.jndi-name` are unset and no embedded database (H2, HSQLDB, Derby) is on the classpath, the module switches off the DataSource, JPA, Spring Data JPA, Flyway and persistence auto-configurations and logs one line. This lets a gateway or event consumer built on the starter start without a database.
 
 ## More things you can do
 
 ### Save and publish together (outbox)
 
-An **outbox** is a table where an event is saved in the same transaction as your data. A background job sends it later. So the event goes out only if your data was saved.
+An **outbox** is a table where an event is saved in the same transaction as your data. A background job sends it later, so the event goes out only if your data was saved.
 
 ```yaml
 adhar:
@@ -182,7 +183,7 @@ Create the `adhar_outbox_event` table yourself (no migration is included). Its c
 nkc-persistence-outbox-states
 ```
 
-An event can be sent **more than once** (at-least-once). The relay runs before the row is marked `PROCESSED`, and the status change commits with the whole batch, so a crash or shutdown mid-batch sends again. Make consumers ignore repeats of the same `OutboxEvent.id`. `KafkaOutboxRelay` sends it as the `outbox-event-id` header, with `outbox-aggregate-type`, `outbox-aggregate-id` and `outbox-event-type`, keyed by aggregate id. To send somewhere else, define your own `OutboxRelay` bean.
+An event can be sent **more than once** (at-least-once). The relay runs before the row is marked `PROCESSED`, and the status change commits with the whole batch, so a crash or shutdown mid-batch sends again. Make consumers ignore repeats of the same `OutboxEvent.id`. `KafkaOutboxRelay` sends that id as the `outbox-event-id` header, with `outbox-aggregate-type`, `outbox-aggregate-id` and `outbox-event-type`, keyed by aggregate id. To send somewhere else, define your own `OutboxRelay` bean.
 
 ### The facade
 
@@ -216,12 +217,12 @@ int n = db.executeInTransaction(() ->
 | `merge`, `refresh`, `detach`, `isManaged`, `flush` | Direct `EntityManager` calls |
 | `getQueryStats()` / `resetQueryStats()` | In-process `QueryStats` (`totalQueries`, `avgLatencyMs`, `maxLatencyMs`, `slowQueryCount`, `errorCount`) |
 
-Before it is connected, every call except `getQueryStats` throws `IllegalStateException` ("No PersistenceService configured - refusing to fake persistence operations"). It is connected after all beans are created, so do not call the facade from another bean's constructor or `@PostConstruct`.
+Before the facade is connected, every call except `getQueryStats` throws `IllegalStateException` ("No PersistenceService configured - refusing to fake persistence operations"). It is connected after all beans are created, so do not call the facade from another bean's constructor or `@PostConstruct`.
 
 ### Tenants, lock retries, history, Dapr
 
 - **One schema per tenant.** A **tenant** is one customer whose data is kept apart from others'. Set `adhar.persistence.multitenancy.enabled: true`. Hibernate gets `SchemaMultiTenantConnectionProvider` and a resolver that reads `TenantContext`. `TenantWebFilter` copies the `X-Tenant-ID` header into `TenantContext` and clears it after the request. Outside HTTP, call `TenantContext.setTenant(id)` and `TenantContext.clear()` yourself.
-- **Retry on lock conflicts.** `OptimisticLockRetryTemplate.withDefaults()` (3 tries, 50 ms first wait, ×2.0) or `new OptimisticLockRetryTemplate(maxAttempts, Duration, multiplier)`, then `execute(supplier)`. It retries only `ObjectOptimisticLockingFailureException` and `jakarta.persistence.OptimisticLockException`. The supplier must have no side effects.
+- **Retry on lock conflicts.** Use `OptimisticLockRetryTemplate.withDefaults()` (3 tries, 50 ms first wait, ×2.0) or `new OptimisticLockRetryTemplate(maxAttempts, Duration, multiplier)`, then call `execute(supplier)`. It retries only `ObjectOptimisticLockingFailureException` and `jakarta.persistence.OptimisticLockException`. The supplier must have no side effects.
 - **Envers history.** With `hibernate-envers` on the classpath, annotate entities with `org.hibernate.envers.Audited` and inject `RevisionHistoryReader`: `getRevisions(class, id)`, `findAtRevision(class, id, rev)`, `findLatest(class, id)`.
 - **Dapr state store.** With `adhar-kit-dapr`, `adhar.dapr.enabled=true` and a `DaprFacade` bean, `DaprStateRepository` offers `save(entity, id)`, `findById(type, id)`, `saveWithVersion` / `findWithVersion` (ETag), `existsById`, `deleteById`. Keys are `<SimpleClassName>:<id>`.
 
@@ -229,15 +230,15 @@ Before it is connected, every call except `getQueryStats` throws `IllegalStateEx
 
 | Property | Type | Default | What it does |
 | --- | --- | --- | --- |
-| `adhar.persistence.enabled` | boolean | `true` | Turns the module on |
-| `adhar.persistence.disable-without-database` | boolean | `true` | Switch off JDBC/JPA setup when no database is configured; `false` keeps Spring Boot's fail-at-startup |
+| `adhar.persistence.enabled` | boolean | `true` | Turns `PersistenceAutoConfiguration` on or off. Spring Boot's own DataSource and JPA setup is not affected |
+| `adhar.persistence.disable-without-database` | boolean | `true` | Switches off JDBC/JPA setup when no database is configured; `false` keeps Spring Boot's fail-at-startup |
 | `adhar.persistence.enable-auditing` | boolean | `true` | `@EnableJpaAuditing` with the `auditorAware` bean |
 | `adhar.persistence.default-batch-size` | int | `50` | How often `saveAll` flushes and clears |
 | `adhar.persistence.metrics.slow-query-threshold-ms` | long | `500` | Queries slower than this log a WARN and count as slow |
 | `adhar.persistence.multitenancy.enabled` | boolean | `false` | Hibernate schema-per-tenant and `TenantWebFilter` |
 | `adhar.persistence.multitenancy.strategy` | enum | `SCHEMA` | Only `SCHEMA` works; `DATABASE` and `DISCRIMINATOR` set up nothing |
 | `adhar.persistence.outbox.enabled` | boolean | `false` | Outbox publisher and relay |
-| `adhar.persistence.outbox.bridge-enabled` | boolean | `false` | Save published `OutboxedEvent`s as outbox rows |
+| `adhar.persistence.outbox.bridge-enabled` | boolean | `false` | Saves published `OutboxedEvent`s as outbox rows |
 | `adhar.persistence.outbox.relay` | string | `application-event` | `application-event` or `kafka` (needs a `KafkaTemplate<String, String>` bean) |
 | `adhar.persistence.outbox.kafka.topic` | string | `adhar.outbox.events` | Topic for `KafkaOutboxRelay` |
 | `adhar.persistence.outbox.poll-interval-ms` | long | `5000` | Wait between publisher runs |
@@ -246,10 +247,10 @@ Before it is connected, every call except `getQueryStats` throws `IllegalStateEx
 | `adhar.persistence.outbox.initial-backoff-ms` | long | `1000` | First retry wait |
 | `adhar.persistence.outbox.backoff-multiplier` | double | `2.0` | How much the wait grows each try |
 | `adhar.persistence.outbox.max-backoff-ms` | long | `60000` | Longest wait |
-| `adhar.persistence.envers.enabled` | boolean | `true` | Create `RevisionHistoryReader` when Envers is present |
-| `adhar.persistence.diagnostics.n-plus-one.enabled` | boolean | `false` | Turn on the N+1 detector (a `StatementInspector`) |
+| `adhar.persistence.envers.enabled` | boolean | `true` | Creates `RevisionHistoryReader` when Envers is present |
+| `adhar.persistence.diagnostics.n-plus-one.enabled` | boolean | `false` | Turns on the N+1 detector (a `StatementInspector`) |
 | `adhar.persistence.diagnostics.n-plus-one.threshold` | int | `10` | Times one statement repeats on a thread before a WARN |
-| `adhar.persistence.dapr.enabled` | boolean | `true` | Create `DaprStateRepository` (when Dapr is on) |
+| `adhar.persistence.dapr.enabled` | boolean | `true` | Creates `DaprStateRepository` (when Dapr is on) |
 | `adhar.persistence.dapr.state-store` | string | `statestore` | Dapr state store component name |
 
 > **Note:** these keys are accepted but **nothing reads them**: `enable-soft-delete`, `metrics.enabled`, `migration.*`, `connection-pool.*`, and the old flat `multi-tenancy-strategy`. The old `enable-multi-tenancy` creates a `TenantIdentifierResolver` bean that Hibernate never uses. Configure Flyway and HikariCP with `spring.flyway.*` and `spring.datasource.hikari.*`.
@@ -258,7 +259,7 @@ Before it is connected, every call except `getQueryStats` throws `IllegalStateEx
 
 - **Metrics.** With a `MeterRegistry`, `PersistenceMetricsCollector` adds untagged meters: timers `adhar.persistence.query.duration` and `adhar.persistence.transaction.duration` (p50/p95/p99), counters `adhar.persistence.errors` and `adhar.persistence.slow.queries`. Only calls through `PersistenceFacade`/`SpringPersistenceAdapter` are measured, not your Spring Data repositories.
 - **Outbox thread.** `pollAndPublish` is a `@Scheduled` method on Spring's shared scheduler. Runs happen one at a time and share the thread with your other `@Scheduled` tasks. `KafkaOutboxRelay` waits on the send with no timeout; set producer delivery timeouts, or give the app a larger `TaskScheduler`.
-- **Several instances.** The publisher reads rows with `PESSIMISTIC_WRITE` and `SKIP LOCKED`, so instances do not grab the same rows. If the database rejects that once, it logs a warning and reads without locks until restart. Then two publishers can send the same event twice.
+- **Several instances.** The publisher reads rows with `PESSIMISTIC_WRITE` and `SKIP LOCKED`, so instances do not grab the same rows. If the database rejects that once, the publisher logs a warning and reads without locks until restart. After that, two publishers can send the same event twice.
 - **Shutdown.** The publisher has no shutdown hook. An interrupted run rolls back its status changes, and those events are sent again on the next start.
 - **Re-sending dead rows.** `DEAD` rows stay where they are. Fix the cause, then set `status = 'PENDING'` and `next_attempt_at` to now.
 

@@ -7,7 +7,7 @@ path: "/docs/operations/accessing-the-platform"
 
 # Accessing the Platform
 
-This page shows how to reach every Adhar service: the Console, Argo CD, Gitea, Keycloak, Harbor and the rest. Each service gets its own web address, built from one base domain you choose. Here you find the addresses, the logins, your first sign-in, and how to find the problem when a page does not load.
+This page shows how to reach every Adhar service: the Console, Argo CD, Gitea, Keycloak, Harbor and the rest. Each service gets its own web address, built from one base domain you choose. It lists the addresses and the logins, walks you through your first sign-in, and shows how to find the problem when a page does not load.
 
 ## At a glance
 
@@ -64,7 +64,7 @@ ngb-access-domain
 | Harbor | `https://harbor.<defaultHost>` |
 | Nexus | `https://nexus.<defaultHost>` |
 
-The table shows the main ones. OpenBao is on in the production profile only. The local profile also serves Grafana, Tekton, Kargo and RustFS at `grafana.`, `tekton.`, `kargo.` and `rustfs.`. To list every URL your platform serves, run `kubectl get httproute -A`.
+The table shows the main services. OpenBao is on in the production profile only. The local profile also serves Grafana, Tekton, Kargo and RustFS at `grafana.`, `tekton.`, `kargo.` and `rustfs.`. To list every URL your platform serves, run `kubectl get httproute -A`.
 
 On a cloud the port is the standard 443. So sign-in addresses such as `https://keycloak.<defaultHost>/realms/adhar` have no port number to keep in step.
 
@@ -117,7 +117,7 @@ The **Console** uses Keycloak single sign-on (SSO): one login for every platform
 Where does a Keycloak user come from?
 
 - **On the local profile**, two test users exist: `user1@noreply.com` (a platform admin) and `user2@noreply.com` (a developer). `adhar get secrets -p keycloak` prints their passwords.
-- **On every other profile** there are no test users, and `adhar get secrets` does not print them. Anyone can sign up on the Keycloak page; a new account belongs to `base-user` and can do nothing until someone adds it to a group. The Keycloak admin (`adhar get secrets -p keycloak`) can also create users and add them to `platform-admin` or another group. See [Security Best Practices](/docs/security/security-best-practices#sign-up).
+- **On every other profile** there are no test users, so `adhar get secrets` prints none. Anyone can sign up on the Keycloak page; a new account belongs to `base-user` and can do nothing until someone adds it to a group. The Keycloak admin (`adhar get secrets -p keycloak`) can also create users and add them to `platform-admin` or another group. See [Security Best Practices](/docs/security/security-best-practices#sign-up).
 
 ### The secrets backend
 
@@ -288,7 +288,7 @@ ngb-access-debug-ladder
    curl -sk -o /dev/null -w 'HTTP %{http_code}\n' https://<svc>.<host>
    ```
 
-   `000` means the connection opened but nothing answered: the Gateway is not Programmed. A TLS error means the Gateway is fine and the certificate is not.
+   `000` means `curl` got no HTTP response at all: the name did not resolve, the connection was refused or timed out, or it opened and nothing answered. With DNS and the load balancer in place, the usual cause is a Gateway that is not Programmed. A TLS error means the Gateway is fine and the certificate is not.
 
 2. **Skip DNS.** This sends the request straight to the load balancer address, with the right hostname. If it works, only DNS is wrong.
 

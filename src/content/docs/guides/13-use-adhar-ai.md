@@ -52,7 +52,7 @@ globalSettings:
 
 ### An external provider
 
-**Say which provider in `config.yaml`.** This is the reviewed, declared choice. It never holds the key:
+**Name the provider in `config.yaml`.** This is the reviewed, declared choice. It never holds the key:
 
 ```yaml
 # config.yaml
@@ -120,7 +120,7 @@ adhar ai status
 | `Autonomy ceiling` | The most freedom an agent gets on this platform (Step 5) | — |
 | `Platform session` | You are signed in | `adhar auth login <your-username>` |
 
-The last line of the output is the one next step that matters, in order: install, then key, then sign in.
+The last line of the output names the one next step that matters. The order is: install, then key, then sign in.
 
 **Check:** every line is `ready`, except perhaps `Platform models` on a local platform.
 
@@ -325,7 +325,7 @@ More in [Troubleshooting → Adhar AI](/docs/reference/troubleshooting#adhar-ai)
 
 ## What you learned
 
-- Adhar AI answers from your own models, an external provider, or both, and the key never leaves the cluster.
+- Adhar AI answers from your own models, an external provider, or both. A provider key is kept in OpenBao, never in a file or in Git.
 - `ask` and `chat` answer; `diagnose`, `explain` and `agent` look things up with tools first.
 - An agent's change is always a pull request a person merges, and its freedom has a ceiling that lives in Git.
 - The gateway enforces budgets per kind of caller, and every call can be read back as a trace.

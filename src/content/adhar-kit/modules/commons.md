@@ -31,7 +31,7 @@ path: "/adhar-kit/modules/commons"
 </dependency>
 ```
 
-**2. Leave the defaults on.** Everything below is already `true`; this file only shows what each switch controls.
+**2. Leave the defaults on.** Everything below is already `true`; this file shows only what each switch controls.
 
 ```yaml
 adhar:
@@ -108,7 +108,7 @@ nkb-commons-request
 
 | Order | Component | What it does |
 |---|---|---|
-| `HIGHEST_PRECEDENCE + 10` | `CorrelationIdFilter` | Reads `X-Correlation-ID` and `X-Request-ID` (makes a UUID for each one missing). Stores them in `CorrelationContext` and the MDC (`correlationId`, `requestId`), and sends both back on the response |
+| `HIGHEST_PRECEDENCE + 10` | `CorrelationIdFilter` | Reads `X-Correlation-ID` and `X-Request-ID` (makes a UUID for each one that is missing). Stores them in `CorrelationContext` and the MDC (`correlationId`, `requestId`), and sends both back on the response |
 | `HIGHEST_PRECEDENCE + 20` | `TenantContextFilter` | Reads `X-Tenant-ID` into `TenantContext` and the MDC (`tenantId`) |
 | `HIGHEST_PRECEDENCE + 30` | `ApiVersionHeaderFilter` | On `/api/v<major>` paths, sets `API-Version` to the full version. Rejects a request whose `API-Version` header names another major |
 | — | `IdempotencyAspect` | Runs around `@Idempotent` methods |
@@ -136,7 +136,7 @@ Throw a kit exception, and the handler picks the status from `getHttpStatus()`:
 | Spring MVC exceptions (404 no handler, 405, 415, unreadable body, invalid API version, …) | the status Spring gives | ERROR if 5xx |
 | Anything else | 500, fixed message | ERROR |
 
-The body is `ErrorResponse` (`code`, `message`, `details`, `fieldErrors`, `validationErrors`, `requestId`, `path`, `timestamp`). The handler adds the request path, and the request id from `CorrelationContext` (or else the `X-Request-ID` header). Messages are translated through `ErrorCatalog`, which reads the bundled `adhar-errors` bundle (English and French; code `XYZ` reads key `adhar.error.XYZ`). If your app has its own `MessageSource`, it becomes the bundle's parent, so you can add codes without replacing the catalog.
+The body is `ErrorResponse` (`code`, `message`, `details`, `fieldErrors`, `validationErrors`, `requestId`, `path`, `timestamp`). The handler adds the request path and the request id from `CorrelationContext` (or else the `X-Request-ID` header). Messages are translated through `ErrorCatalog`, which reads the built-in `adhar-errors` bundle (English and French; code `XYZ` reads key `adhar.error.XYZ`). If your app has its own `MessageSource`, it becomes the bundle's parent, so you can add codes without replacing the catalog.
 
 **Problem details always name the request.** A *problem detail* is the RFC 9457 error body (`title`, `status`, `detail`, `instance`). Every one that leaves through Spring MVC carries the request path as `instance`. That includes a `ProblemDetail` your controller returns, and the ones Spring Boot's own handler writes when `spring.mvc.problemdetails.enabled` is `true`. Spring Framework 7.1 no longer fills `instance` in by itself, so the kit does, whatever `adhar.commons.exception-handler.problem-details` is set to. An `instance` you set yourself is kept.
 
@@ -210,7 +210,7 @@ All keys bind to `AdharCommonsProperties` (`adhar.commons`).
 | `adhar.commons.correlation.enabled` | boolean | `true` | Registers `CorrelationIdFilter` |
 | `adhar.commons.tenant.enabled` | boolean | `true` | Registers `TenantContextFilter` |
 | `adhar.commons.api-versioning.enabled` | boolean | `true` | Sets up path-based versioning, its headers and endpoints |
-| `adhar.commons.api-versioning.reject-mismatched-major` | boolean | `true` | Rejects with a 400 problem a request whose `API-Version` names a different major than its path |
+| `adhar.commons.api-versioning.reject-mismatched-major` | boolean | `true` | Rejects a request whose `API-Version` names a different major than its path, with a 400 problem |
 | `adhar.commons.api-versioning.spec-locations` | list | `classpath*:api/v*/openapi.yaml` | Where the shipped OpenAPI specs are found |
 | `adhar.commons.api-versioning.endpoints.enabled` | boolean | `true` | Serves `GET /api` and `GET /api/v<major>/openapi.yaml` |
 | `adhar.commons.api-versioning.versions.v<N>.version` | string | spec `info.version` | Full version reported for major N |
@@ -236,7 +236,7 @@ When each part turns on:
 - **Thread-local values stay on their thread.** [Core](/adhar-kit/modules/core)'s `ContextPropagatingExecutor` carries the MDC, not `TenantContext`. Register a `ContextSnapshot` for the tenant if you need the value itself.
 - **The event annotations are only labels.** Nothing in the kit handles `@PublishEvent`, `@EventHandler` or `@EventPublisher`.
 - **Servlet only.** There is no WebFlux version of the filters, handler or versioning.
-- Reading `info.version` from a shipped spec needs SnakeYAML on the classpath (Spring Boot has it). Without it the version falls back to `<major>.0.0`.
+- Reading `info.version` from a shipped spec needs SnakeYAML on the classpath (Spring Boot has it). Without it, the version falls back to `<major>.0.0`.
 
 ## Next steps
 

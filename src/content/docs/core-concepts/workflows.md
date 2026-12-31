@@ -54,10 +54,10 @@ You save a workflow as a `WorkflowTemplate` in your namespace. Each run is a `Wo
 ### Where it runs
 
 - **Production profile:** on. **Local profile:** off; turn it on in the Console's Marketplace, or with `adhar stack enable argo-workflows` and `adhar upgrade`.
-- **Your identity in a run.** When the engine is installed, every environment namespace and every project's home namespace gets a ServiceAccount called `adhar-workflow`. Steps run as it. It can read the namespace and start Workflows and Jobs there, and nothing in other namespaces. A workflow may not run as the platform's own accounts `adhar-resilience-gate`, `adhar-release` or `adhar-gameday`.
-- **Who started it.** The platform records who submitted each run when it is created, and nobody can change it afterwards.
+- **Your identity in a run.** When the engine is installed, every environment namespace and every project's home namespace gets a ServiceAccount called `adhar-workflow`. Steps run as this account. It can read the namespace and start Workflows and Jobs there, and can do nothing in other namespaces. A workflow may not run as the platform's own accounts `adhar-resilience-gate`, `adhar-release` or `adhar-gameday`.
+- **Who started it.** When a run is created, the platform records who submitted it, and nobody can change that record afterwards.
 - **How many at once.** Each environment runs at most `workflowParallelism` workflows at a time: 3 in dev and test and 5 in prod by default. Set it on the Environment. The whole cluster runs at most 25.
-- **How long.** A run stops after 6 hours unless its template sets another limit, of at most 24 hours.
+- **How long.** A run stops after 6 hours unless its template sets another limit, which can be at most 24 hours.
 
 ### Where templates live
 
@@ -80,15 +80,15 @@ adhar workflow template history release-check --home app:acme/shop
 adhar workflow template diff release-check --home app:acme/shop -n shop-dev   # Git against the cluster
 ```
 
-Publishing removes everything the cluster added, adds the file to the home's `kustomization.yaml`, and does nothing when the template has not changed.
+Publishing removes everything the cluster added and adds the file to the home's `kustomization.yaml`. It does nothing when the template has not changed.
 
 > **Example:** The `springboot-web-service` and `python-web-service` templates can ship an app workflow with your service. Tick **Database check workflow** (`withWorkflows`) and the repository gets `deploy/base/workflows/db-migration-check.yaml`: a read-only check that the service's PostgreSQL is reachable, has the tables you name and has no failed migration. Run it in any environment with `adhar workflow submit --from template/<app>-db-migration-check`.
 
-A **draft** is a template the designer saves for a test run. It is named `<name>-draft-<you>`, lives only in dev namespaces and project homes, and is deleted seven days after its last save. What you want to keep, you publish.
+A **draft** is a template the designer saves for a test run. It is named `<name>-draft-<you>`, lives only in dev namespaces and project homes, and is deleted seven days after its last save. Publish what you want to keep.
 
 ### The step catalogue
 
-The platform ships ready-made steps as `ClusterWorkflowTemplate`s. You call one with `templateRef` from any namespace:
+The platform ships ready-made steps as `ClusterWorkflowTemplate`s. You can call one with `templateRef` from any namespace:
 
 | Template | Step | What it does |
 |---|---|---|
@@ -100,7 +100,7 @@ The platform ships ready-made steps as `ClusterWorkflowTemplate`s. You call one 
 | `adhar-batch-steps` | `run` | Starts a [BatchJob](/docs/core-concepts/batch#running-from-a-workflow) run and waits for it, exactly like `adhar batch run --wait` |
 | `adhar-gameday-steps` | `run-gameday` | Starts a [game-day](#game-days) plan and waits for its verdict, so a release can depend on it |
 
-Here is a release check. The `ship` step runs only when the approval says `approve`:
+Here is a release check. The `import` step runs only when the approval says `approve`:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -157,7 +157,7 @@ adhar workflow cron suspend nightly-release-check          # and: resume
 A **trigger** starts a template when something happens. It is an Argo `WorkflowEventBinding`. There are two kinds:
 
 - **A webhook.** Anything that can send JSON with a bearer token starts the template. `adhar workflow trigger create-webhook` makes the trigger and a ServiceAccount for its sender, and `adhar workflow trigger token` prints the URL and the token.
-- **A platform event.** `adhar workflow trigger subscribe` starts a template when the platform publishes an event about your project, such as a finished deployment. You only ever receive events about your own project. Events arrive at least once, so a template that must not run twice should check the event's id. This needs the event bus, which is on in the production profile.
+- **A platform event.** `adhar workflow trigger subscribe` starts a template when the platform publishes an event about your project, such as a finished deployment. You receive events only about your own project. Events arrive at least once, so a template that must not run twice should check the event's id. This needs the event bus, which is on in the production profile.
 
 ```bash
 adhar workflow trigger create-webhook on-push -n shop-dev --template integration-suite \
@@ -166,17 +166,17 @@ adhar workflow trigger subscribe smoke-on-prod -n shop \
   --event io.adhar.delivery.package.synced --subject shop/checkout-prod --template smoke-test
 ```
 
-In prod namespaces triggers come from Git: add `--dry-run -o yaml` to print the objects to commit.
+In prod namespaces, triggers come from Git: add `--dry-run -o yaml` to print the objects to commit.
 
 ### Reusing results, locks and artifacts
 
-- **Reuse a result.** A step with `memoize` reuses the output of an earlier run with the same key. Every environment and project home namespace has the cache it must name: the ConfigMap `adhar-workflow-memo`. `adhar workflow resubmit <run> --memoized` runs a failed workflow again and reuses every step that already succeeded.
+- **Reuse a result.** A step with `memoize` reuses the output of an earlier run with the same key. The step must name the cache that every environment and project home namespace has: the ConfigMap `adhar-workflow-memo`. `adhar workflow resubmit <run> --memoized` runs a failed workflow again and reuses every step that already succeeded.
 - **Locks.** A `synchronization` semaphore or mutex keeps runs or steps from overlapping, and holds across engine restarts. A lock belongs to its own namespace: naming another namespace is refused.
 - **Artifacts.** Every environment namespace has a default artifact store: a bucket in the platform's object store, private to your organisation. A step that declares `outputs.artifacts` uploads there with no set-up. Files are kept for 30 days.
 
 ### Game days
 
-A **game day** is a planned chaos experiment with a hypothesis, such as "if one checkout pod dies, checkout keeps answering". The platform breaks something on purpose in one of your environments, watches while it runs, stops the moment it hurts more than planned, and writes a report.
+A **game day** is a planned chaos experiment with a hypothesis, such as "if one checkout pod dies, checkout keeps answering". The platform breaks something on purpose in one of your environments, watches while the experiment runs, stops the moment it hurts more than planned, and writes a report.
 
 You write a **plan**: a `GameDay` object (`platform.adhar.io/v1alpha1`) in your project's home namespace. It names the environment, what "healthy" means (`steadyState`), when to stop (`abortWhen`), and the `stages` of faults to inject. The platform checks the plan and compiles it into a `WorkflowTemplate` called `gameday-<plan>`. Each run is an Argo workflow made from it.
 
@@ -188,11 +188,11 @@ adhar gameday plan show checkout-basics -n shop           # validation, estimate
 adhar gameday run checkout-basics -n shop --wait          # start it and wait for the verdict
 ```
 
-While it runs, `adhar gameday status <run>` shows the stages, `adhar gameday approve <run>` answers a checkpoint, and `adhar gameday abort <run> --reason "…"` stops it. The Console shows the same under **Deliver → Chaos Engineering**.
+While it runs, `adhar gameday status <run>` shows the stages, `adhar gameday approve <run>` answers a checkpoint, and `adhar gameday abort <run> --reason "…"` stops it. The Console shows the same information under **Deliver → Chaos Engineering**.
 
 - **A blocked plan cannot run.** A plan with an unknown scenario, a fault longer than 10 minutes, or an environment that is not your project's gets no template at all. `plan show` says why.
 - **Before anything breaks**, the run checks that the environment is healthy, that no critical alert is firing, and that no other game day is using it. Two game days never overlap on one environment.
-- **Checkpoints.** An `attended` plan (the default) pauses between stages and asks a person. No answer in time aborts the run.
+- **Checkpoints.** An `attended` plan (the default) pauses between stages and asks a person. If no answer comes in time, the run aborts.
 - **To abort, stop; never terminate.** Stopping still runs the exit handler that removes the faults. `adhar workflow get` reminds you of this on a game-day run.
 - **The safety lever** stops every game day everywhere: `adhar gameday safety engage --reason "…"`. Release it with `adhar gameday safety release`.
 - **Production is off by default.** A prod plan runs only when the platform team allows production game days, an approver has approved that exact version of the plan, and the plan is attended with abort conditions.
@@ -208,7 +208,7 @@ Game days need the `litmus` and `argo-workflows` packages. Both are on in the pr
 | Page | What it shows |
 |---|---|
 | **Overview** | What is running, what needs you, and what just finished |
-| **Catalog** | The templates you can run, with how they have been doing. Start a run from here |
+| **Catalog** | The templates you can run, and how their recent runs went. Start a run from here |
 | **Designer** | Build a workflow on a canvas, test-run it in a dev namespace and publish it to Git |
 | **Runs** | Every run in your namespaces, live, as a graph of steps. Stop, retry, resubmit, approve and read logs here |
 | **History** | Finished runs from the archive, for 60 days |
@@ -229,7 +229,7 @@ On a platform that runs both engines, an **engine** filter switches the run page
 
 **Test run** saves the canvas as your draft in a dev namespace and starts it, as you. **Check only** runs the same checks without saving anything. **Publish** opens a pull request in the template's home in Git, as you.
 
-The Argo Workflows UI itself is at `https://argo-workflows.<host>`, signed in through Keycloak. There it acts as your team in your own environment namespaces. The Console pages remain the main way in.
+The Argo Workflows UI itself is at `https://argo-workflows.<host>`, signed in through Keycloak. There, it acts as your team in your own environment namespaces. The Console pages remain the main way in.
 
 ### From the command line
 
@@ -250,7 +250,7 @@ The full list of verbs is in the [reference](/docs/reference/workflow-api#comman
 
 ## Durable workflows on Temporal
 
-**Temporal** is an open-source engine that records every step of a run in a **history**. If the engine or a worker restarts, the run picks up exactly where it was. That is what makes a run durable.
+**Temporal** is an open-source engine that records every step of a run in a **history**. If the engine or a worker restarts, the run picks up exactly where it stopped. That is what makes a run durable.
 
 You do not write Temporal code to use it. You write a **`DurableWorkflow`**: a document that uses Argo's DAG words (`dag`, `tasks`, `depends`, `template`, `retryStrategy`). A platform program called the **interpreter** reads the document and runs it on Temporal. A run of such a document is called a **canvas** run, because the Console's designer can draw it. A run of workflow code in one of [your services](#workflow-code-in-your-services) is a **code** run.
 
@@ -265,7 +265,7 @@ ncc-wf-durable-path
 1. **You create a `DurableRun`** in your namespace. It names the workflow and who you are.
 2. **Kyverno checks it.** Kyverno is the platform's admission checker. A policy refuses the object unless `spec.actor` is exactly you, as the API server signed you in. If Kyverno is down, no request is admitted.
 3. **The interpreter starts the run.** Each namespace has its own interpreter, which runs in `adhar-system` so your team cannot change it.
-4. **The start step freezes the workflow.** It reads the `DurableWorkflow`, checks it has not changed since you looked, validates it, and stores a frozen copy in the run's history. Editing the workflow later never changes a run that already started.
+4. **The start step freezes the workflow.** It reads the `DurableWorkflow`, checks that it has not changed since you looked, validates it, and stores a frozen copy in the run's history. Editing the workflow later never changes a run that already started.
 5. **Steps run as Jobs in your namespace.** Each container, script or HTTP step is a Kubernetes `Job`. Approvals, timers and signals are waits inside Temporal, with no pod.
 6. **The interpreter writes back.** The `DurableRun`'s `status` says `Accepted` when the run starts and `Done` when it ends, with the reason.
 
@@ -405,10 +405,10 @@ Every container, script and HTTP step is a Kubernetes `Job` in your namespace:
 ncc-wf-step-pod
 ```
 
-- **A fixed identity.** Steps run as the ServiceAccount `adhar-durable-step`, with no API token. A workflow cannot pick another one.
+- **A fixed identity.** Steps run as the ServiceAccount `adhar-durable-step`, with no API token. A workflow cannot pick another account.
 - **Locked down.** Pods run as a non-root user (65532), cannot gain privileges and drop every Linux capability.
 - **One Job per attempt.** If the interpreter restarts in the middle of a step, it finds the same Job instead of starting a second one.
-- **What comes back.** A small helper, `adhar-step`, runs your command. When it ends, the helper reports the last 3 KiB of standard output as `result` and the declared output files as parameters. That report is all of a step that reaches the history.
+- **What comes back.** A small helper, `adhar-step`, runs your command. When it ends, the helper reports the last 3 KiB of standard output as `result` and the declared output files as parameters. That report is the only part of a step that reaches the history.
 - **Secrets stay out.** Pass a secret with `valueFrom.secretKeyRef`. Its value is hidden from every output. A literal value on a variable whose name looks like a secret, such as `API_TOKEN`, is refused.
 - **Time limit.** A step stops after `activeDeadlineSeconds`, one hour by default.
 
@@ -425,9 +425,9 @@ ncc-wf-tenancy
 
 Your Project creates a `TemporalNamespace` for its home namespace and each environment, once the `temporal` package is installed. You never write one: the platform refuses any other creator. People hold **read** access in Temporal only, and only on their own project's namespaces. Runs are kept for 72 hours in dev, 7 days in test and 30 days in prod after they end.
 
-The interpreter of a namespace appears the first time the namespace holds a `DurableWorkflow` or a `DurableWorker`, and stays from then on.
+A namespace's interpreter appears the first time the namespace holds a `DurableWorkflow` or a `DurableWorker`, and stays from then on.
 
-**Upgrades do not disturb a run.** Every run stays on the interpreter version it started on. After a platform upgrade, the old version keeps serving its own runs until the last one ends, and new runs start on the new one.
+**Upgrades do not disturb a run.** Every run stays on the interpreter version it started on. After a platform upgrade, the old version keeps serving its own runs until the last one ends, and new runs start on the new version.
 
 ### Schedules
 
@@ -443,7 +443,7 @@ spec:
       parameters: { order: nightly }     # the workflow parameters of every run
 ```
 
-The namespace's interpreter keeps one Temporal schedule for each entry. It creates the schedule, updates it when the workflow changes, and deletes it when you remove the entry. `paused: true` pauses one.
+The namespace's interpreter keeps one Temporal schedule for each entry. It creates the schedule, updates it when the workflow changes, and deletes it when you remove the entry. `paused: true` pauses an entry's schedule.
 
 ```bash
 adhar workflow cron list --engine temporal -n dev                  # schedules, with their next run
@@ -454,7 +454,7 @@ adhar workflow cron trigger adhar-order-review-nightly -n dev      # one run now
 
 In a **dev** namespace you may `kubectl apply` a `DurableWorkflow` yourself. In **test** and **prod**, a `DurableWorkflow` may come only from Git: commit it under your application's `deploy/base/workflows/` folder, and Argo CD applies it as it is promoted. `adhar workflow template publish -f order-review.yaml --home app:<org>/<repo>` opens that pull request for you, with the file named `order-review.durable.yaml`. See [Where templates live](#where-templates-live).
 
-`adhar workflow durable convert -f FILE --to temporal` turns an Argo `WorkflowTemplate` into a `DurableWorkflow`, and `--to argo` goes back. Anything the other engine cannot run is reported, never dropped.
+`adhar workflow durable convert -f FILE --to temporal` turns an Argo `WorkflowTemplate` into a `DurableWorkflow`, and `--to argo` converts it back. Anything the other engine cannot run is reported, never dropped.
 
 ### Workflow code in your services
 
@@ -483,7 +483,7 @@ spec:
 - **Watching and reach.** It adds a metrics scrape (a `PodMonitor`), alerts for a worker that is down or failing its tasks, and a network policy that lets the pods reach Temporal and Keycloak.
 - **A catalogue.** `workflowTypes` is the list of what the service runs. A `DurableRun` with `spec.workflow.type` may start only a declared type, its `input` must fit the declared schema, and a `DurableWorkflow` can call one with a `workflow` task.
 
-**`mode: client`** is for a service that runs no workflows itself. It only starts, signals and queries the workflows another service runs. It gets the same credential and settings.
+**`mode: client`** is for a service that runs no workflows itself. It only starts, signals and queries the workflows that another service runs. It gets the same credential and settings.
 
 You rarely write any of this by hand:
 
@@ -495,7 +495,7 @@ A worker service deploys as an `Application` with the label `adhar.io/workload: 
 
 ### The Console and the CLI
 
-`adhar workflow` works on durable runs with the same verbs as Argo runs. A durable run is named `temporal:<namespace>/<canvas|code>/<workflow id>`. A command given such a name, `--from durable/NAME` or `--engine temporal` talks to the durable engine.
+`adhar workflow` works on durable runs with the same verbs as Argo runs. A durable run is named `temporal:<namespace>/<canvas|code>/<workflow id>`. A command that is given such a name, `--from durable/NAME` or `--engine temporal` talks to the durable engine.
 
 ```bash
 adhar workflow durable list -n dev                                   # the DurableWorkflows, with their spec hash
@@ -532,7 +532,7 @@ adhar workflow requests list -n dev                                  # the reque
 | `application/temporal` | On in production, off locally | The Temporal server, its database, the four `workflows.adhar.io` APIs, the admission policies and the roles |
 | `application/litmus` | On in production, off locally | The chaos faults that game days inject, and the game-day catalogue |
 
-Turn one on locally in the Console's Marketplace, or with `adhar stack enable <package>` and `adhar upgrade`. `temporal` needs `cnpg`, `crossplane`, `external-secrets`, `keycloak`, `cert-manager` and `kyverno`. In the production profile each Temporal server service runs two copies.
+To turn one on locally, use the Console's Marketplace, or run `adhar stack enable <package>` and `adhar upgrade`. `temporal` needs `cnpg`, `crossplane`, `external-secrets`, `keycloak`, `cert-manager` and `kyverno`. In the production profile, each Temporal server service runs two copies.
 
 ## Status of each part
 

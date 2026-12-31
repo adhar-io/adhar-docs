@@ -83,7 +83,7 @@ public class ProductService {
 
 ## How it works
 
-The module has two separate paths. Keep them apart, because they are set up differently.
+The module has two separate paths. Do not mix them up, because they are set up differently.
 
 ```diagram
 nkb-cache-paths
@@ -135,7 +135,7 @@ Through the facade, "read the cache, else load and store" is one call: `adhar.ca
 - A miss is not stored as `null`.
 - `putIfAbsent` is atomic.
 - `size` works for Caffeine caches.
-- `quarkus-redis-cache` is optional. The adapter only touches Redis types when that extension is present.
+- `quarkus-redis-cache` is optional. The adapter touches Redis types only when that extension is present.
 
 A per-entry TTL (`put(cache, key, value, ttl)`) on a Caffeine cache needs one opt-in per cache. Without it, the cache-level expiry applies:
 
@@ -231,7 +231,7 @@ Stats exist only on caches built with `recordStats(true)`. The builders default 
 | `adhar.cache.redis.key-prefix` | String | `adhar-cache:` | Prefix for Redis cache names |
 | `adhar.cache.kafka.enabled` | boolean | `false` | Kafka-synced local caches (opt-in) |
 | `adhar.cache.kafka.bootstrap-servers` | String | `spring.kafka.bootstrap-servers` | Brokers for the module's own Kafka clients |
-| `adhar.cache.kafka.group-id` | String | `adhar-cache-group` | Group id base. A random suffix per instance makes every instance get every message |
+| `adhar.cache.kafka.group-id` | String | `adhar-cache-group` | Group id base. A random suffix per instance means every instance gets every message |
 | `adhar.cache.kafka.topic-prefix` | String | `adhar-cache` | Topics `<prefix>-put`, `-evict`, `-clear` |
 | `adhar.cache.kafka.partitions` / `replication-factor` / `auto-create-topics` | int / short / boolean | `3` / `1` / `true` | Topic creation |
 | `adhar.cache.kafka.properties` | Map | — | Extra Kafka client properties |
@@ -239,7 +239,7 @@ Stats exist only on caches built with `recordStats(true)`. The builders default 
 | `adhar.cache.dapr.state-store` | String | the Dapr module's state store | State store that holds the caches |
 | `adhar.cache.dapr.key-prefix` | String | `cache:` | Prefix of every cache key in the store |
 | `adhar.cache.dapr.time-to-live.<cache>` | Map of Duration | — | Lifetime per cache, overriding `adhar.cache.time-to-live` |
-| `adhar.cache.dapr.generation-ttl` | Duration | `2s` | How long a pod trusts its last-read *generation* (a counter that `clear()` bumps). So a `clear()` reaches other pods within this time |
+| `adhar.cache.dapr.generation-ttl` | Duration | `2s` | How long a pod trusts its last-read *generation* (a counter that `clear()` increases). A `clear()` therefore reaches other pods within this time |
 
 These keys are accepted but **nothing reads them**: `adhar.cache.max-size`, `redis.connect-timeout`, `redis.use-key-expiration-events` and `redis.properties`. The old key `adhar.kit.cache.dapr.state-store` still works and logs a deprecation warning.
 
@@ -258,7 +258,7 @@ Which Spring `CacheManager` is used:
 - `InMemorySecondLevelCache` is per pod. `@MultiLevelCache` is shared between pods only with Dapr, Redis or your own `SecondLevelCache`.
 - `SpringCacheSecondLevelCache` ignores `l2Ttl`; the Redis manager's `adhar.cache.time-to-live` decides expiry. If the named Spring cache does not exist, every L2 call does nothing.
 - Kafka mode keeps local `ConcurrentHashMap`s with no size limit and no expiry. An instance skips its own messages (by `sourceInstanceId`).
-- With Lettuce on the classpath and no Redis connection set up, `RedisConfig` connects to `localhost:6379`. Set `adhar.cache.redis.enabled=false` if you only want Caffeine.
+- With Lettuce on the classpath and no Redis connection set up, `RedisConfig` connects to `localhost:6379`. Set `adhar.cache.redis.enabled=false` if you want only Caffeine.
 - Nothing removes a Caffeine (L1) entry on other pods. Kafka sync covers only Spring's `@Cacheable`. Keep `l1Ttl` short for data that changes.
 - `@CacheLock` and `@CacheCircuitBreaker` state is per JVM.
 - Both builders default `maximumSize` to 1000. `adhar.cached(...)` creates a missing cache with that limit, no expiry and no stats. Build the cache yourself first when you need a TTL.

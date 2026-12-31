@@ -85,14 +85,23 @@ const About = () => {
       }
     },
     {
-      name: "Arun Subbaram Chelakara",
+      name: "Ravishanker Kusuma",
       role: "Security & Compliance Engineering",
-      avatar: "",
+      avatar: "/avatars/ravishanker-kusuma.jpeg",
       bio: "Drives security and compliance engineering across identity, secrets, and software supply chain controls to make safe-by-default platform operations real.",
       location: "Singapore",
       social: {
-        github: "https://github.com/adhar-io/",
-        linkedin: "https://www.linkedin.com/in/arun-subbaram-chelakara/"
+        github: "https://github.com/adhar-io/"
+      }
+    },
+    {
+      name: "Nagaraju Pappala",
+      role: "Security & Compliance Engineering",
+      avatar: "/avatars/nagaraju-pappala.jpeg",
+      bio: "Works on policy enforcement, runtime security and audit evidence, so teams can meet compliance requirements without slowing delivery.",
+      location: "Singapore",
+      social: {
+        github: "https://github.com/adhar-io/"
       }
     },
     {
@@ -162,6 +171,16 @@ const About = () => {
       }
     },
     {
+      name: "Ajith Raj",
+      role: "Marketing & Customer Success",
+      avatar: "/avatars/ajith-raj.jpeg",
+      bio: "Drives marketing and customer success programs, from onboarding and enablement to the customer stories that show what teams build on Adhar.",
+      location: "Singapore",
+      social: {
+        github: "https://github.com/adhar-io/"
+      }
+    },
+    {
       name: "Srikanth Varipalli",
       role: "Developer Relations & Community",
       avatar: "/avatars/srikanth-varipalli.jpeg",
@@ -170,6 +189,16 @@ const About = () => {
       social: {
         github: "https://github.com/adhar-io/",
         linkedin: "https://www.linkedin.com/in/varipallisrikanth/"
+      }
+    },
+    {
+      name: "Anupam Sinha",
+      role: "Developer Relations & Community",
+      avatar: "/avatars/anupam-sinha.jpeg",
+      bio: "Connects developers with the platform through meetups, hands-on workshops and contributor support, and brings what they say back to the team.",
+      location: "Singapore",
+      social: {
+        github: "https://github.com/adhar-io/"
       }
     }
   ];

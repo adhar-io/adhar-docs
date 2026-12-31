@@ -7,7 +7,7 @@ path: "/docs/platform-engineering/measuring-success"
 
 # Measuring Platform Success
 
-Most of a platform's value is in things that did not happen: **the outage that never came, the wiring nobody had to do, the mistake that never reached production.** None of those produces a number by itself. So platform teams are tempted to measure whatever is easiest to count.
+Most of a platform's value is in things that did not happen: **the outage that never came, the wiring nobody had to do, the mistake that never reached production.** None of those produces a number by itself, so platform teams are tempted to measure whatever is easiest to count.
 
 Think of a doctor checking a child's health. One number, like height, says very little. The doctor looks at several signs together, over time, and also asks how the child feels.
 
@@ -31,7 +31,7 @@ Two rules apply to all four:
 - **Record a starting point before you ship.** You cannot rebuild it afterwards.
 - **Watch the trend over time.** Do not try to credit one win to one feature.
 
-You always measure the system, the team or the service. Never the individual person.
+Always measure the system, the team or the service, never the individual person.
 
 ## The four DORA delivery metrics
 
@@ -101,7 +101,7 @@ Numbers tell you that something changed. They rarely tell you why.
 | Source | How to use it |
 |---|---|
 | **Surveys** | Short, regular, comparable over time. One open question is worth asking: "What is the most frustrating part of shipping a change here?" Group the answers into themes; do not score them |
-| **Office hours** | People say things in conversation they never write down. Their questions show where your tools confuse |
+| **Office hours** | People say things in conversation they never write down. Their questions show where your tools confuse people |
 | **Support requests** | Each one shows exactly where the platform let someone down. Tag them by cause, review the tags regularly, and treat a repeating theme as a platform bug |
 
 The question is never "why did they not read the docs?" It is "why did the system make this the natural mistake?"

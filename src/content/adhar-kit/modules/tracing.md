@@ -16,7 +16,8 @@ On top of that you get span annotations, a code API, two kinds of sampling, trac
 | | |
 |---|---|
 | Artifact | `com.adhar.kit:adhar-kit-tracing` |
-| Turn on/off | `adhar.tracing.enabled` (default `true`). `adhar.kit.modules.tracing` (default `true`) controls `adhar.getTracing()`; when `false`, that call throws `IllegalStateException` |
+| Module toggle | `adhar.kit.modules.tracing` (default `true`) controls `adhar.getTracing()`; when `false`, that call throws `IllegalStateException` |
+| Module switch | `adhar.tracing.enabled` (default `true`) gates `AdharTracingAutoConfiguration` |
 | Facade | `adhar.getTracing()` → `TracingFacade`. On Spring Boot the starter backs it with `SpringTracingAdapter` when a Micrometer `Tracer` bean exists; otherwise it records nothing but still runs your code. Beans you can inject: `AdharTracing`, `Tracer`, `OpenTelemetry`, `TraceContextTaskDecorator` |
 | Dependencies | Required: OpenTelemetry API/SDK + OTLP exporter, Micrometer Tracing + OTel bridge, `spring-boot-micrometer-tracing`, `datasource-micrometer` (JDBC spans). Optional: `spring-boot-starter-aspectj` (annotations), `opentelemetry-exporter-zipkin` (Zipkin), Micrometer `MeterRegistry` (span metrics), servlet stack (web filters) |
 | Frameworks | Spring Boot. `TracingService` adapters for Quarkus (4.0+, CDI bean), Micronaut (bean), Helidon and Vert.x (create with an OpenTelemetry `Tracer`) |
@@ -65,7 +66,7 @@ OTEL_SERVICE_NAME=orders
 | Variable | Becomes |
 |---|---|
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, else `OTEL_EXPORTER_OTLP_ENDPOINT` (+ `/v1/traces` for HTTP) | `adhar.tracing.open-telemetry.endpoint` |
-| `OTEL_EXPORTER_OTLP_[TRACES_]PROTOCOL` (default `http/protobuf`) | `adhar.tracing.open-telemetry.use-grpc` |
+| `OTEL_EXPORTER_OTLP_[TRACES_]PROTOCOL` (default `http/protobuf` when an endpoint variable is set) | `adhar.tracing.open-telemetry.use-grpc` |
 | `OTEL_TRACES_EXPORTER=none` | `adhar.tracing.open-telemetry.enabled=false` |
 | `OTEL_SERVICE_NAME` | `adhar.tracing.resource.service-name` |
 | `OTEL_RESOURCE_ATTRIBUTES` | `adhar.tracing.resource.attributes[...]` |
@@ -111,9 +112,9 @@ public class OrderService {
 nkc-tracing-pipeline
 ```
 
-- `AdharTracingAutoConfiguration` runs before Spring Boot's tracer setup, so Boot uses the kit's `Tracer` and `Propagator` instead of its no-op one. These become spans and carry `traceparent`: outgoing `RestClient`/`WebClient`/`RestTemplate` calls built from Boot's builders, Kafka and RabbitMQ templates and listeners, Lettuce (Redis) commands, JDBC connections and queries, and incoming HTTP requests.
+- `AdharTracingAutoConfiguration` runs before Spring Boot's tracer setup, so Boot uses the kit's `Tracer` and `Propagator` instead of its no-op one. The following become spans and carry `traceparent`: outgoing `RestClient`/`WebClient`/`RestTemplate` calls built from Boot's builders, Kafka and RabbitMQ templates and listeners, Lettuce (Redis) commands, JDBC connections and queries, and incoming HTTP requests.
 - `OtelEnvironmentPostProcessor` copies `OTEL_*` variables onto `adhar.tracing.*` at the lowest priority. It also turns on the Kafka/RabbitMQ observations that Boot leaves off. Anything you set in application config wins.
-- The SDK **sampler** decides which spans to keep. In `tail` mode a buffer decides per trace, after the trace ends, before export. Each exporter gets a `BatchSpanProcessor` (batches of 512, every 5 s). `SpanMetricsProcessor` sees every recorded span, whatever the sampling decision.
+- The SDK **sampler** decides which spans to keep. In `tail` mode a buffer decides per trace, after the trace ends and before export. Each exporter gets a `BatchSpanProcessor` (batches of 512, every 5 s). `SpanMetricsProcessor` sees every recorded span, whatever the sampling decision.
 - `TracingServerSpanFilter` creates a `SERVER` span only when none is already running (a backup for when Boot's `ServerHttpObservationFilter` is missing). `TraceContextMdcFilter` copies `traceId` and `spanId` into the SLF4J MDC, so log lines carry them.
 
 ## Annotations
@@ -128,7 +129,7 @@ nkc-tracing-pipeline
 | `@AsyncSpan(value, propagateContext)` | Span that ends when a returned `CompletableFuture` completes |
 | `@SpanTag(value, expression)` | On a parameter: a tag from its value, or from a SpEL `expression` run against it |
 
-`tags` takes key/value pairs: `tags = {"tier", "gold"}`. JDBC, HTTP and messaging calls through Boot-managed clients are already traced. Use `@DatabaseSpan`/`@HttpClientSpan`/`@MessagingSpan` only for code those do not cover.
+`tags` takes key/value pairs: `tags = {"tier", "gold"}`. JDBC, HTTP and messaging calls through Boot-managed clients are already traced. Use `@DatabaseSpan`/`@HttpClientSpan`/`@MessagingSpan` only for code that those clients do not cover.
 
 ## More things you can do
 
@@ -199,13 +200,13 @@ All keys are under `adhar.tracing`.
 | `sampling.mode` | string | `ratio` | `ratio` (decide when the trace starts) or `tail` (decide after it ends) |
 | `sampling.probability` | double | `1.0` | Share of traces kept in `ratio` mode: `<= 0` none, `>= 1` all |
 | `sampling.tail.hold-window-ms` | long | `2000` | Wait after the root span ends before deciding; `0` decides at once |
-| `sampling.tail.latency-threshold-ms` | long | `1000` | Keep traces whose root span is slower than this |
+| `sampling.tail.latency-threshold-ms` | long | `1000` | Keeps traces whose root span is slower than this |
 | `sampling.tail.keep-rate` | double | `0.1` | Share kept when the trace is neither an error nor slow |
 | `sampling.tail.max-buffered-traces` | int | `1000` | Waiting traces before the oldest is decided early |
-| `sampling.tail.trace-timeout-ms` | long | `30000` | Decide a trace whose root never ends after this long |
+| `sampling.tail.trace-timeout-ms` | long | `30000` | Decides a trace after this long when its root never ends |
 | `open-telemetry.enabled` | boolean | `true` | OTLP exporter |
 | `open-telemetry.endpoint` | string | `http://localhost:4317` | Collector address; HTTP gets `/v1/traces` added when the URL has no path |
-| `open-telemetry.use-grpc` | boolean | `true` | gRPC (`true`) or HTTP/protobuf (`false`) |
+| `open-telemetry.use-grpc` | boolean | `true` | gRPC (`true`) or HTTP/protobuf (`false`). With an `OTEL_EXPORTER_OTLP_*ENDPOINT` variable set, the protocol variable decides instead, and its default is HTTP/protobuf |
 | `open-telemetry.timeout` | ISO-8601 duration | `PT30S` | Export timeout |
 | `open-telemetry.headers` | map | empty | Headers sent with each export |
 | `open-telemetry.compression` | string | `gzip` | `gzip` or `none` |
@@ -223,30 +224,30 @@ All keys are under `adhar.tracing`.
 | `baggage.remote-fields` | string[] | empty | Keys `injectBaggageIntoHeaders` sends (all when empty) |
 | `baggage.correlation-fields` | string[] | empty | Keys also tagged on the current span |
 | `baggage.max-entries` / `baggage.max-value-length` | int | `100` / `1000` | Limits used by `extractBaggageFromHeaders` |
-| `web.mdc-enabled` | boolean | `true` | Create `TraceContextMdcFilter` |
-| `web.server-spans-enabled` | boolean | `true` | Create `TracingServerSpanFilter` |
+| `web.mdc-enabled` | boolean | `true` | Creates `TraceContextMdcFilter` |
+| `web.server-spans-enabled` | boolean | `true` | Creates `TracingServerSpanFilter` |
 | `web.skip-patterns` | string[] | `/actuator/**`, `/health/**`, `/info/**` | Paths both filters skip |
-| `web.detect-existing-instrumentation` | boolean | `true` | Turn off the server-span filter when a class in `web.instrumentation-detection-classes` (OpenTelemetry Java agent, OTel Spring WebMVC) is present |
+| `web.detect-existing-instrumentation` | boolean | `true` | Turns off the server-span filter when a class in `web.instrumentation-detection-classes` (OpenTelemetry Java agent, OTel Spring WebMVC) is present |
 | `resource.service-name` | string | `${spring.application.name:unknown-service}` | `service.name` |
 | `resource.service-version` / `service-namespace` | string | `unknown` / `default` | `service.version`, `service.namespace` |
 | `resource.service-instance-id` | string | `${random.uuid}` | `service.instance.id` |
 | `resource.attributes` | map | empty | Extra resource attributes; empty values are skipped |
-| `metrics.enabled` | boolean | `true` | Create `SpanMetricsProcessor` (needs a `MeterRegistry` bean) |
+| `metrics.enabled` | boolean | `true` | Creates `SpanMetricsProcessor` (needs a `MeterRegistry` bean) |
 | `metrics.meter-prefix` | string | `span` | Meter names `<prefix>.duration`, `<prefix>.errors` |
-| `metrics.include-span-kind` / `metrics.record-errors` | boolean | `true` / `true` | Add the `span.kind` tag; record the `error` tag and error counter |
+| `metrics.include-span-kind` / `metrics.record-errors` | boolean | `true` / `true` | Adds the `span.kind` tag; records the `error` tag and error counter |
 
 > **Note:** these keys are accepted but **nothing reads them**, so setting them has no effect: `sampling.rate-limit`, `sampling.per-service`, `sampling.per-operation`, `open-telemetry.interval`, `zipkin.connect-timeout`, `zipkin.sender-type`, `zipkin.kafka-*`, `web.enabled`, `web.trace-http-clients`, `web.trace-http-servers`, `web.include-*`, `web.max-url-tags`, `resource.auto-detect`, and everything under `database.*` and `messaging.*`. JDBC capture is set by datasource-micrometer instead; the kit defaults it to `jdbc.includes=connection,query` and `jdbc.datasource-proxy.include-parameter-values=false`.
 
 ## Operations
 
 - **Metrics.** With a `MeterRegistry`, every recorded span makes a timer `span.duration` (tags `span.name`, `span.kind`, `error`). Spans with status `ERROR` also count in `span.errors`.
-- **Export errors never fail a request.** `BatchSpanProcessor` queues spans and drops them when the collector cannot be reached. A broken exporter setting logs an error at startup and that exporter is skipped. With no exporter left, the module logs `No tracing exporters configured`.
+- **Export errors never fail a request.** `BatchSpanProcessor` queues spans and drops them when the collector cannot be reached. A broken exporter setting logs an error at startup, and that exporter is skipped. With no exporter left, the module logs `No tracing exporters configured`.
 - **Shutdown.** A JVM shutdown hook closes the tracer provider, which sends waiting batches. In tail mode, traces still in the buffer are decided normally first.
 - **Tail sampling cost.** Tail mode records and buffers every span, so it saves only on export and storage. Peak memory is roughly `max-buffered-traces × spans per trace`. When the buffer is full, the oldest trace is decided before its root ends, so the slowness rule cannot keep it. Decisions run on one background thread, `adhar-tail-sampling`, behind a single lock.
 
 ## Limits
 
-- **Errors are tags, not span status.** The aspect and `AdharTracing` record exceptions as tags (`success=false`, `error.class`, `error.message`), not as span status `ERROR`. Tail sampling's error rule and `span.errors` look only at `ERROR` status. Boot's observations and `TracingServerSpanFilter` (5xx or exception) set it. To mark a span yourself, call `tracer.currentSpan().error(e)` on the Micrometer `Tracer`.
+- **Errors are tags, not span status.** The aspect and `AdharTracing` record exceptions as tags (`success=false`, `error.class`, `error.message`), not as span status `ERROR`. Tail sampling's error rule and `span.errors` look only at `ERROR` status. Boot's observations and `TracingServerSpanFilter` (5xx or exception) set that status. To mark a span yourself, call `tracer.currentSpan().error(e)` on the Micrometer `Tracer`.
 - **`AdharTracing.withinSpan*` does not make the span current.** Tags added with `addTag` and child spans started inside the block attach to the outer span. Use `TracingFacade.executeInSpan` or `@NewSpan` when nesting matters.
 - **Calls inside the same class skip the annotations.** Calling an annotated method through `this` creates no span. Call it through another bean, or use `executeInSpan`.
 - **Tail sampling is per process.** A span whose parent is in another service counts as a root, so each service decides on its own part of the trace. Backends can then get partial traces. To decide on whole traces, sample in an OpenTelemetry Collector and keep `sampling.mode=ratio`.

@@ -182,7 +182,7 @@ env:
 
 > **Note:** The stock Alloy chart opens only its own port `12345`. Adhar adds `4317` and `4318` to the container and the Service through `alloy.extraPorts`. If you run a stock Alloy chart elsewhere and OTLP does nothing, check the Service ports first.
 
-To skip code changes entirely, turn on `observability/beyla`. It is eBPF auto-instrumentation that creates basic spans. It is off by default because it runs an agent on every node.
+To skip code changes entirely, turn on `observability/beyla`. It is eBPF auto-instrumentation that creates basic spans, and it is off by default because it runs an agent on every node.
 
 ### Check a service end to end
 
@@ -225,7 +225,7 @@ Check from the reading side, with a query that must return data. A config that l
 
 ## Use it
 
-Every UI sits behind Keycloak single sign-on on the platform host:
+Every UI sits behind Keycloak single sign-on, on the platform host:
 
 ```text
 https://grafana.<host>      dashboards, Explore, alerting
@@ -341,7 +341,7 @@ Loki and Mimir write to the platform's S3-compatible object store (RustFS). So g
 | Tempo | `block_retention: 24h` | `local` backend inside the pod, no PVC: traces are lost when the pod restarts. Point `storage.trace` at the object store to keep more |
 | Alertmanager | `120h` | Inside the pod (no PVC by default). Notification state, not telemetry |
 
-> **Warning:** Keep Loki's PVC and its intake limits in step, and raise them together. Loki accepts `ingestion_rate_mb: 32` with 30 days of retention, and its index cache lives on the PVC. A PVC that is too small does not slow Loki down, it stops it. The cache write hits `ENOSPC`, the store fails to start (`err="short write"`), and `loki-0` enters `CrashLoopBackOff`. Grafana then says "no Loki datasource configured" and "Log volume has not been configured". Those sound like config problems, but Loki is down.
+> **Warning:** Keep Loki's PVC and its intake limits in step, and raise them together. Loki accepts `ingestion_rate_mb: 32` with 30 days of retention, and its index cache lives on the PVC. A PVC that is too small does not slow Loki down; it stops it. The cache write hits `ENOSPC`, the store fails to start (`err="short write"`), and `loki-0` enters `CrashLoopBackOff`. Grafana then says "no Loki datasource configured" and "Log volume has not been configured". Those sound like config problems, but Loki is down.
 
 ## Alerts that predict outages
 

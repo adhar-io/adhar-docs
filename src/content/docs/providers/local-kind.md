@@ -7,9 +7,9 @@ path: "/docs/providers/local-kind"
 
 # Local (Kind)
 
-Run the whole platform on your laptop. **Kind** ("Kubernetes in Docker") runs each Kubernetes node as a container on your machine. It needs no cloud account, no credentials, no DNS setup and no bill, and it is what a plain `adhar up` uses. Use it to learn Adhar, develop against it, demo it, or run it in CI.
+Run the whole platform on your laptop. **Kind** ("Kubernetes in Docker") runs each Kubernetes node as a container on your machine. It needs no cloud account, credentials or DNS setup, and it costs nothing. It is what a plain `adhar up` uses. Use it to learn Adhar, develop against it, demo it, or run it in CI.
 
-Everything above the cluster is the same code that runs on a cloud: Argo CD, Gitea, Crossplane, the Gateway and SSO. Only the size of the box differs.
+Everything above the cluster is the same code that runs on a cloud: Argo CD, Gitea, Crossplane, the Gateway and SSO. Only the size of the machine differs.
 
 ## At a glance
 
@@ -52,7 +52,7 @@ npa-kind-image-cache
 Cached registries: `docker.io`, `quay.io`, `ghcr.io`, `registry.k8s.io`, `xpkg.upbound.io`, `xpkg.crossplane.io`, `reg.kyverno.io`, `docker.gitea.com`, `public.ecr.aws`.
 
 - **First run on a machine:** images come from the internet through the caches, which keep them.
-- **Later runs:** images come from local disk. When the internet is reachable, tags are checked again there, so `:latest` stays current. Offline, the cached copy is used.
+- **Later runs:** images come from local disk. When the internet is reachable, the caches check each tag against its registry again, so `:latest` stays current. Offline, the cached copy is used.
 - **Teardown:** `adhar down` stops the caches and keeps the volume. The next `adhar up` restarts them.
 
 ### How a local run differs from a cloud run
@@ -190,10 +190,10 @@ Kind is the only place with ready-made **test users**: `user1@noreply.com` (in `
 
 ### The local certificate
 
-You cannot prove you own `localtest.me`, so Let's Encrypt cannot issue a certificate for it. Instead `adhar up` signs the platform certificate with a local **certificate authority (CA)** and makes your machine trust that CA. Every platform URL then opens without a browser warning.
+You cannot prove you own `localtest.me`, so Let's Encrypt cannot issue a certificate for it. Instead, `adhar up` signs the platform certificate with a local **certificate authority (CA)** and makes your machine trust that CA. Every platform URL then opens without a browser warning.
 
 - **Where the CA comes from.** If you use [mkcert](https://github.com/FiloSottile/mkcert), its CA is reused. Otherwise Adhar creates one in `~/.adhar/ca` on the first run. Adhar's own CA can only sign for `localtest.me`, `localhost` and your configured host, so it cannot be used for any other site.
-- **How it is trusted.** Once per machine, for your user only, with no `sudo`. macOS shows one confirmation dialog and adds it to the login keychain. Linux adds it to the Chrome and Firefox certificate stores, which needs `certutil` (package `libnss3-tools` or `nss-tools`). Windows uses the current user's Root store. A non-interactive run, such as CI, skips this step.
+- **How it is trusted.** The CA is trusted once per machine, for your user only, with no `sudo`. macOS shows one confirmation dialog and adds it to the login keychain. Linux adds it to the Chrome and Firefox certificate stores, which needs `certutil` (package `libnss3-tools` or `nss-tools`). Windows uses the current user's Root store. A non-interactive run, such as CI, skips this step.
 - **An older cluster.** The certificate is chosen when the cluster is created. A cluster made before this change keeps its self-signed certificate until you run `adhar up --recreate`.
 - **Opting out.** `ADHAR_LOCAL_TLS=self-signed adhar up` keeps the old self-signed certificate.
 
@@ -205,7 +205,7 @@ The CA's private key never leaves your machine.
 
 A Kind cluster is one node. There are no workers to add and no autoscaler. Capacity is whatever your container engine allows.
 
-The local package set exists because the full catalogue does not fit on one Kind node: it wants far more volumes and memory than a laptop has. The local set still covers what a new service needs end to end: CI (Tekton, buildpacks, Harbor), Nexus and the kit libraries for Java and Node builds, and promotion (Kargo, Argo Rollouts, cert-manager). Heavier services stay wired but off: Kafka, Dapr, Knative, the Loki/Tempo/Mimir pipelines and preview environments.
+The local package set exists because the full catalogue does not fit on one Kind node: it needs far more volumes and memory than a laptop has. The local set still covers what a new service needs end to end: CI (Tekton, buildpacks, Harbor), Nexus and the kit libraries for Java and Node builds, and promotion (Kargo, Argo Rollouts, cert-manager). Heavier services stay wired but off: Kafka, Dapr, Knative, the Loki/Tempo/Mimir pipelines and preview environments.
 
 You can turn on extra packages locally, but that is the usual reason a Kind cluster never settles. Check `kubectl top nodes` before and after, and see [Customization](/docs/operations/customization).
 

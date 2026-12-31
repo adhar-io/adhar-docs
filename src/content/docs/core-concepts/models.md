@@ -18,9 +18,9 @@ A few words this page uses:
 - **Quantisation** makes weights smaller by storing each number with fewer bits, for example 4 bits instead of 16. A quantised model needs less memory and runs on CPUs, with a small loss of quality. **GGUF** is the file format for quantised weights.
 - **Tokens** are the pieces of words a model reads and writes. The **context length** is how many tokens one request may hold, question and answer together.
 
-To serve one step by step, follow [Host a Model](/docs/guides/host-a-model). Every field, key, command and alert is in the [Model API reference](/docs/reference/model-api).
+To serve a model step by step, follow [Host a Model](/docs/guides/host-a-model). Every field, key, command and alert is in the [Model API reference](/docs/reference/model-api).
 
-> **Status:** `status:complete` — the `Model` API, the catalogue, serving on CPUs with llama.cpp, the models node pool on every cloud, routing through the AI gateway, the Hugging Face token, the dashboard, the alerts and `adhar ai models` and serving on a GPU with vLLM. [Limits](#limits) lists what a team cannot do itself.
+> **Status:** `status:complete` — the `Model` API, the catalogue, serving on CPUs with llama.cpp, the models node pool on every cloud, routing through the AI gateway, the Hugging Face token, the dashboard, the alerts, `adhar ai models` and serving on a GPU with vLLM. [Limits](#limits) lists what a team cannot do itself.
 
 ## What a Model is
 
@@ -118,7 +118,7 @@ globalSettings:
 
 The fields of a catalogue entry are exactly the fields of a `Model`, with `name` beside them. `adhar ai models list --available` prints the whole catalogue.
 
-> **Important:** `adhar up` checks every entry against Hugging Face **before it builds anything**: the repository and the revision exist, the licence, whether it is gated, and how much memory the weights need. A gated model with no token, a missing revision, or a model no models node can hold stops `adhar up` with a clear message. Only public information is read; no weights are downloaded. With no network, the checks become warnings.
+> **Important:** `adhar up` checks every entry against Hugging Face **before it builds anything**: that the repository and the revision exist, what the licence is, whether the model is gated, and how much memory the weights need. A gated model with no token, a missing revision, or a model no models node can hold stops `adhar up` with a clear message. Only public information is read; no weights are downloaded. With no network, the checks become warnings.
 
 To change the catalogue of a running platform, edit `config.yaml` and run `adhar up -f config.yaml` again. `adhar upgrade` does not read the file.
 
@@ -203,7 +203,7 @@ Adding a model therefore needs no change to the gateway. Names the gateway does 
 
 ### The external provider
 
-A hosted provider can work **beside** your own models. Turn it on with `globalSettings.ai.external` in `config.yaml`. Its API key never goes in that file: give it with `ADHAR_AI_LLM_API_KEY` before `adhar up`, or `adhar ai key set` later. When self-hosted models are off, the external provider is the primary model, as before.
+A hosted provider can work **beside** your own models. Turn it on with `globalSettings.ai.external` in `config.yaml`. Its API key never goes in that file: give it with `ADHAR_AI_LLM_API_KEY` before `adhar up`, or with `adhar ai key set` later. When self-hosted models are off, the external provider is the primary model, as before.
 
 ### Which model answers what
 
@@ -251,13 +251,13 @@ ncc-model-pool-choice
 | `placement` | What `adhar up` builds |
 |---|---|
 | `auto` (default) | A GPU machine when the account has GPU quota for one big enough for the largest model. Otherwise the high-memory CPU machine, but only if the whole catalogue fits on it. If neither fits the account, **no pool** is built, self-hosted models are off for this bring-up, and a warning says what was short |
-| `gpu` | The smallest GPU machine that holds the largest model. No quota for it fails the preflight and names the quota to raise |
+| `gpu` | The smallest GPU machine that holds the largest model. With no quota for it, the preflight fails and names the quota to raise |
 | `cpu` | The high-memory CPU machine. A catalogue that does not fit it fails the preflight |
 
 - **The CPU machine** has about 8 vCPU and 64 GiB on every cloud. The built-in catalogue asks for 7 CPU and 49 GiB of it in all, so the three built-in models share one machine. On a CPU node, each model runs as many threads as its CPU request, so the three do not fight over the cores.
 - **The GPU machines** each have at least 80 GiB of GPU memory on one node (an A100 or H100 class GPU), except Civo's L40S.
 - **The disk** is SSD-class on every cloud that lets Adhar choose, and sized for the node: smaller on a CPU machine, larger on a GPU machine. When the catalogue needs more than that disk, `adhar up` warns and tells you to put the largest models' caches on a block volume. On DigitalOcean and Civo the machine's own disk is used.
-- **A GPU node in compute mode** gets the NVIDIA driver and container toolkit installed before it joins. It is recognised as a GPU node from its hardware, and labelled `nvidia.com/gpu.present=true`. `adhar up` installs the NVIDIA **device plugin**, which tells Kubernetes the GPU exists, everywhere except on GKE, which runs its own.
+- **A GPU node in compute mode** gets the NVIDIA driver and container toolkit installed before it joins. It is recognised as a GPU node from its hardware, and labelled `nvidia.com/gpu.present=true`. `adhar up` installs the NVIDIA **device plugin**, which tells Kubernetes the GPU exists. The exception is GKE, which runs its own.
 - **The "Models node" stage** is the last line of `adhar up`'s checklist. It says CPU or GPU, which machine, and why.
 
 The machine names, quotas and per-cloud rules are in [Providers Overview → Models node pool](/docs/providers/overview#models-node-pool). Size the pool with `machineType`, `gpuMachineType` and `nodes` in [`globalSettings.ai.models`](/docs/getting-started/configuration#globalsettingsai).
@@ -291,7 +291,7 @@ Gated models need a **Hugging Face token**, a password-like key from your Huggin
 
 - **Platform models** live in `adhar-system`: the catalogue, and Models a platform admin adds. Each served name is registered on the AI gateway, so **anyone who can sign in to the gateway** may call it, within the gateway's guards and budgets. Admins, agents and pipelines each get their own request and token budget there.
 - **A team's Model** in its own namespace serves on its own Service only. It is **never** registered on the gateway, so a team cannot answer a platform name such as `local/default`. Its labels (`adhar.io/organisation`, `team`, `project`, `environment`) come from its fields, and the organisation from its namespace when the namespace has one.
-- **Creating a Model** needs Kubernetes permission to create `models.platform.adhar.io` in that namespace. The platform's team roles do not grant it yet, so today a platform admin creates them.
+- **Creating a Model** needs Kubernetes permission to create `models.platform.adhar.io` in that namespace. The platform's team roles do not grant it yet, so today a platform admin creates each Model.
 - **The Service has no key.** Anything that can reach `model-<name>:8000` on the network can call it. Network rules, such as a team namespace's default-deny rule for incoming traffic, decide who can reach it.
 
 ## Monitoring
@@ -315,6 +315,8 @@ The **KV cache** is the engine's short-term memory of the tokens it is working o
 - **A model must fit one machine.** The pool is sized for the largest model, and `adhar up` refuses a catalogue no models machine can hold.
 - **`engineArgs` is an escape hatch, not a back door.** Extra engine flags may not set the address, the port, the API key, a flag a `Model` field already owns, or a shell character.
 - **`trustRemoteCode`** lets vLLM run Python code from the model's repository. It is off unless you turn it on; only the `kimi` preset needs it.
+- **GPU serving needs a GPU node pool.** vLLM serves on GPU machines with the driver and device plugin the platform installs; without a GPU pool, use llama.cpp on the CPU models node.
+- **A platform admin creates Models.** The API and composition accept a team's own Model, but no team role grants `models`, and the Hugging Face token Secret exists only in `adhar-system`.
 
 ## Local and production
 
@@ -327,11 +329,6 @@ The **KV cache** is the engine's short-term memory of the tokens it is working o
 | Primary model | The external provider, when keyed | `local/default` on GPU nodes. On a CPU node, the external model when keyed, else `local/default`. See [Which model answers what](#which-model-answers-what) |
 
 The `adhar-models` package carries the catalogue as `Model` objects. `adhar up` writes your catalogue into it and turns it on or off from `enabled`, so `config.yaml` always wins over the profile.
-
-## Limits
-
-- **GPU serving needs a GPU node pool.** vLLM serves on GPU machines with the driver and device plugin the platform installs; without a GPU pool, use llama.cpp on the CPU models node.
-- **A platform admin creates Models.** The API and composition accept a team's own Model, but no team role grants `models`, and the Hugging Face token Secret exists only in `adhar-system`.
 
 ## Next steps
 

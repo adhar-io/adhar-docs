@@ -80,7 +80,7 @@ public class ProductGraphQlController {
 
 ## How it works
 
-Every guard is a Spring for GraphQL `WebGraphQlInterceptor` or a graphql-java `Instrumentation` bean, and Spring Boot picks them up by itself. Interceptors run before the query starts. The depth and size limits run after the query is parsed, before any data fetcher (resolver). `@auth` is checked as each protected field is fetched.
+Every guard is a Spring for GraphQL `WebGraphQlInterceptor` or a graphql-java `Instrumentation` bean, and Spring Boot picks them up automatically. Interceptors run before the query starts. The depth and size limits run after the query is parsed, before any data fetcher (resolver). `@auth` is checked as each protected field is fetched.
 
 ```diagram
 nkb-graphql-request-path
@@ -98,7 +98,7 @@ nkb-graphql-request-path
 
 The module sets no order between its interceptors.
 
-> **Warning:** a rejected query still returns **HTTP 200** with an `errors` array. Clients must check `errors`, not the status code.
+> **Warning:** a rejected query still returns **HTTP 200** with an `errors` array. Clients must check `errors`, not the status code. The one exception is `GraphQlSecurityInterceptor`: its `SecurityException` fails the whole request before execution, so the client gets an HTTP error response and no `errors` array.
 
 ## More ways to use it
 
@@ -164,7 +164,7 @@ type Product {
 ```
 
 - Roles match with or without the `ROLE_` prefix on either side.
-- An empty role list only requires a logged-in caller.
+- An empty role list requires only a logged-in caller.
 - The check reads `SecurityContextHolder` on the thread that runs the fetcher. Work you hand to your own thread pool loses the login.
 
 ### Pagination and validation
@@ -195,10 +195,10 @@ Cursors are Base64-encoded offsets. They stay correct only while the list order 
 
 ## Monitoring
 
-- **Metrics:** with `tracing.enabled`, timer `graphql.resolver` tagged `parent` and `field`. The module emits nothing else.
+- **Metrics:** with `tracing.enabled`, the module records the timer `graphql.resolver`, tagged `parent` and `field`. It emits nothing else.
 - **Health:** `GraphQlFacade.health()` counts the facade's own registries, not the beans, so it does not reflect your app.
 - **Startup:** `AllowedQueryRegistry` loads the allow-list folder at startup even when the allow-list is off. Look for `Registering GraphQL field-level authorization instrumentation` in the log to confirm `@auth` is active.
-- **Who a client is, for rate limits:** the client-id header, then the logged-in user, then the remote address, then one shared `anonymous` bucket.
+- **Client identity for rate limits:** the client-id header, then the logged-in user, then the remote address, then one shared `anonymous` bucket.
 
 ## Configuration
 
@@ -231,7 +231,7 @@ Every bean is `@ConditionalOnMissingBean`, so your own bean replaces the default
 ## Limits
 
 - The size limit counts fields (one point per field, fragments expanded). It is not a cost estimate. Pair it with `rate-limit` to control load.
-- Without Spring Security on the classpath, `@auth` and the introspection gate do nothing, with no error.
+- Without Spring Security on the classpath, `@auth` and the introspection gate do nothing and raise no error.
 - The allow-list accepts any request whose operation name matches an allowed operation, whatever the query text. Clients choose the operation name, so treat the allow-list as a guard against mistakes, not as access control.
 - A rate-limit bucket that was dropped comes back full. A client that rotates `X-Client-Id` values beyond `max-clients` escapes the limit.
 - `adhar-kit-test-commons` has no GraphQL helpers; use Spring for GraphQL's `GraphQlTester`.

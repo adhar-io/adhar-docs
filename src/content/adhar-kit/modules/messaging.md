@@ -16,7 +16,8 @@ Use it when a Spring Boot service publishes or consumes events and you want that
 | | |
 | --- | --- |
 | Artifact | `com.adhar.kit:adhar-kit-messaging` |
-| Turn on/off | `adhar.messaging.enabled` (default `true`) turns the module on or off. `adhar.kit.modules.messaging` (default `true`) controls `adhar.getMessaging()`; when `false` that call throws `IllegalStateException` |
+| Module toggle | `adhar.kit.modules.messaging` (default `true`) controls `adhar.getMessaging()`; when `false`, that call throws `IllegalStateException` |
+| Module switch | `adhar.messaging.enabled` (default `true`) turns the module on or off |
 | Facade | Inject the `MessagingFacade` bean. `adhar.getMessaging()` (from `adhar-kit-starter`) returns a separate, unconnected copy unless you hand it the bean. See [Use it from `AdharFacade`](#use-it-from-adharfacade) |
 | Other beans | `MessagePublisher`, `MessageListener`, `RequestReplyClient`, `CloudEventAdapter`, `MessagingMetrics`; with the outbox on: `OutboxStore`, `OutboxRelay` |
 | Dependencies | Required: `adhar-kit-commons`, `spring-boot-starter`, CloudEvents SDK (`cloudevents-core`, `cloudevents-json-jackson`), `jackson-databind`. Optional, add the ones you use: `spring-kafka`, `spring-rabbit`, `adhar-kit-dapr`, `spring-jdbc`, `micrometer-core` |
@@ -45,7 +46,7 @@ A **topic** is a named channel that messages go to. A **consumer group** is a te
 
 ### 2. Configure it
 
-The broker address comes from Spring Boot (`spring.kafka.*`, `spring.rabbitmq.*`), not from `adhar.messaging.*`. Set JSON conversion too: the listener does not turn messages into the type you pass to `subscribe`.
+The broker address comes from Spring Boot (`spring.kafka.*`, `spring.rabbitmq.*`), not from `adhar.messaging.*`. Set up JSON conversion too: the listener does not turn messages into the type you pass to `subscribe`.
 
 ```yaml
 spring:
@@ -140,7 +141,7 @@ nkc-messaging-pipeline
 
 ### Publish on commit (outbox)
 
-An **outbox** is a table where you write the message in the same transaction as your data. A background job sends it later. So the message is sent only if your data was saved.
+An **outbox** is a table where you write the message in the same transaction as your data. A background job sends it later, so the message goes out only if your data was saved.
 
 ```yaml
 adhar:
@@ -201,45 +202,45 @@ All keys are under `adhar.messaging`. Retry, DLQ and duplicate settings apply to
 | Property | Type | Default | What it does |
 | --- | --- | --- | --- |
 | `enabled` | boolean | `true` | Turns the whole module on or off |
-| `kafka.enabled` | boolean | `true` | Create the Kafka publisher, listener and request-reply client |
+| `kafka.enabled` | boolean | `true` | Creates the Kafka publisher, listener and request-reply client |
 | `kafka.default-topic` | String | `default-topic` | Topic used when a publish names none |
 | `kafka.consumer.enable-auto-commit` | boolean | `true` | `true` → `AckMode.BATCH`; `false` → `AckMode.MANUAL`. Also sets the RabbitMQ acknowledge mode |
 | `kafka.consumer.group-id` | String | `adhar-consumer-group` | Group for direct `MessageListener` calls without a group; the facade never uses it |
-| `rabbitmq.enabled` | boolean | `true` | Create the RabbitMQ publisher, listener and request-reply client |
+| `rabbitmq.enabled` | boolean | `true` | Creates the RabbitMQ publisher, listener and request-reply client |
 | `rabbitmq.default-exchange` | String | `adhar.default` | Exchange used when none is given; also the request-reply exchange |
 | `rabbitmq.default-routing-key` | String | `adhar.default` | Routing key used when none is given, and the key every subscription queue is bound with |
 | `rabbitmq.default-queue` | String | `adhar.default` | Queue for direct listener calls without a group |
-| `rabbitmq.publisher.confirms` | boolean | `false` | Wait for the broker to confirm in `MessagePublisher.publishAsync` |
+| `rabbitmq.publisher.confirms` | boolean | `false` | Waits for the broker to confirm in `MessagePublisher.publishAsync` |
 | `rabbitmq.publisher.exchange-durable` | boolean | `true` | Whether exchanges the listener creates survive a broker restart |
-| `rabbitmq.listener.auto-declare` | boolean | `true` | Create the exchange, queue and binding on `subscribe` |
+| `rabbitmq.listener.auto-declare` | boolean | `true` | Creates the exchange, queue and binding on `subscribe` |
 | `rabbitmq.listener.queue-durable` / `queue-exclusive` / `queue-auto-delete` | boolean | `true` / `false` / `false` | Settings for queues it creates |
 | `rabbitmq.listener.prefetch-count` | int | `250` | Unacknowledged messages per consumer |
 | `rabbitmq.listener.concurrency` | int | `1` | Consumers per subscription at start |
 | `rabbitmq.listener.max-concurrency` | int | `10` | Most consumers a subscription can grow to |
-| `dapr.enabled` | boolean | `true` | Create the Dapr publisher and listener |
+| `dapr.enabled` | boolean | `true` | Creates the Dapr publisher and listener |
 | `dapr.pubsub-name` | String | — | Dapr pub/sub component; blank uses the one set in `adhar-kit-dapr` |
 | `dapr.default-topic` | String | `default-topic` | Topic used when a publish names none |
-| `cloudevents.enabled` | boolean | `true` | Create `CloudEventAdapter` |
-| `common.trace-enabled` | boolean | `true` | Add a generated `messageId` (and timestamp) to each Kafka/RabbitMQ publish |
-| `common.retry.enabled` | boolean | `true` | Retry failing handlers (`RetryingMessageHandler`) |
+| `cloudevents.enabled` | boolean | `true` | Creates `CloudEventAdapter` |
+| `common.trace-enabled` | boolean | `true` | Adds a generated `messageId` (and timestamp) to each Kafka/RabbitMQ publish |
+| `common.retry.enabled` | boolean | `true` | Retries failing handlers (`RetryingMessageHandler`) |
 | `common.retry.max-attempts` | int | `3` | Total tries, counting the first |
 | `common.retry.initial-delay-ms` | long | `200` | Wait before the second try |
 | `common.retry.backoff-multiplier` | double | `2.0` | How much the wait grows each try |
 | `common.retry.max-delay-ms` | long | `5000` | Longest wait |
-| `common.dlq.enabled` | boolean | `true` | Send messages that ran out of retries to a dead-letter destination |
+| `common.dlq.enabled` | boolean | `true` | Sends messages that ran out of retries to a dead-letter destination |
 | `common.dlq.topic-suffix` | String | `.dlq` | Dead-letter destination = topic + suffix |
-| `common.dedup.enabled` | boolean | `false` | Skip messages already seen (`DeduplicatingMessageHandler`) |
+| `common.dedup.enabled` | boolean | `false` | Skips messages already seen (`DeduplicatingMessageHandler`) |
 | `common.dedup.ttl-ms` | long | `600000` | How long a message id is remembered |
 | `common.reply.timeout-ms` | long | `30000` | How long `sendAndReceive` waits |
 | `common.reply.topic-suffix` | String | `.reply` | Kafka reply topic = topic + suffix |
-| `outbox.enabled` | boolean | `false` | Create the outbox store and relay |
+| `outbox.enabled` | boolean | `false` | Creates the outbox store and relay |
 | `outbox.table-name` | String | `adhar_outbox` | JDBC table (letters, digits, underscores) |
-| `outbox.initialize-schema` | boolean | `true` | Run `CREATE TABLE IF NOT EXISTS` at startup |
+| `outbox.initialize-schema` | boolean | `true` | Runs `CREATE TABLE IF NOT EXISTS` at startup |
 | `outbox.relay-interval-ms` | long | `1000` | Wait between relay runs |
 | `outbox.batch-size` | int | `50` | Rows sent per run |
 | `outbox.max-attempts` | int | `5` | Tries before a row is marked `DEAD` |
 
-> **Note:** these keys are accepted but **the module does not read them**. Set the Spring Boot equivalents instead: `kafka.bootstrap-servers`, `kafka.producer.*`, `kafka.consumer.auto-offset-reset`, `kafka.consumer.max-poll-records`, `kafka.properties`, the RabbitMQ connection keys (`host`, `port`, `username`, `password`, `virtual-host`), `rabbitmq.publisher.returns`, `exchange-type`, `exchange-auto-delete`, and `common.default-serialization-format`, `validation-enabled`, `default-timeout-ms`, `default-retries`, `default-backoff-ms`.
+> **Note:** the following keys are accepted but **the module does not read them**, so set the Spring Boot equivalents instead: `kafka.bootstrap-servers`, `kafka.producer.*`, `kafka.consumer.auto-offset-reset`, `kafka.consumer.max-poll-records`, `kafka.properties`, the RabbitMQ connection keys (`host`, `port`, `username`, `password`, `virtual-host`), `rabbitmq.publisher.returns`, `exchange-type`, `exchange-auto-delete`, and `common.default-serialization-format`, `validation-enabled`, `default-timeout-ms`, `default-retries`, `default-backoff-ms`.
 
 ## Operations
 
@@ -264,14 +265,14 @@ Alert on `publish.failure` and `dlq`. The module has no health check.
 | --- | --- |
 | No `MessagePublisher` | `publish` throws `MessagingException` |
 | Broker send fails | Kafka/RabbitMQ publisher logs ERROR and returns `false`; the facade logs WARN and counts `publish.failure`. **`publish` does not throw** |
-| Handler throws, retry on | Retries with waits on the consumer thread. When tries run out: DLQ publish (if on and a publisher exists), then the listener sees a failure |
+| Handler throws, retry on | The handler is retried, with waits, on the consumer thread. When tries run out, the message is published to the DLQ (if on and a publisher exists), then the listener sees a failure |
 | Failure reaches the Kafka listener | Logged. The offset is committed with the batch anyway (`AckMode.BATCH`) |
 | Failure reaches the RabbitMQ listener | `basicReject(requeue=true)`, so the message comes back with no limit, even after it was dead-lettered |
 | Failure reaches the Dapr listener | Dapr is asked to redeliver (`RETRY`); unreadable payloads are dropped |
 | Retry off | No DLQ step: the exception goes straight to the listener |
 | Outbox publish fails | Row marked `FAILED` and retried every run; `DEAD` after `outbox.max-attempts` |
 
-**Shutdown.** Listeners created by `subscribe` are not Spring beans, so Spring does not stop them. Call `unsubscribe` in `@PreDestroy`. `OutboxRelay` stops with the app (`shutdownNow`, so a run in progress is interrupted; progress is saved in the store).
+**Shutdown.** Listeners created by `subscribe` are not Spring beans, so Spring does not stop them. Call `unsubscribe` in `@PreDestroy`. `OutboxRelay` stops with the app. It uses `shutdownNow`, so a run in progress is interrupted; progress is saved in the store.
 
 ## Limits
 

@@ -7,7 +7,7 @@ path: "/docs/reference/troubleshooting"
 
 # Troubleshooting
 
-Something on the platform is not working, and you need to find out what and fix it. First find which layer is broken, then look up what you see in the tables below. Each table lists the symptom, the usual cause and the fix, followed by commands that confirm the cause.
+Use this page when something on the platform is not working and you need to find and fix the cause. First find which layer is broken, then look up what you see in the tables below. Each table lists the symptom, the usual cause and the fix, followed by commands that confirm the cause.
 
 Examples assume the namespace `adhar-system` and local Kind (`*.adhar.localtest.me`). On a cloud, use your `globalSettings.defaultHost` instead.
 
@@ -19,7 +19,7 @@ The platform is built in layers, like floors of a building. If a lower floor is 
 do-triage
 ```
 
-The same checks as commands. The first one whose output does not match its comment shows you the broken layer:
+Here are the same checks as commands. The first one whose output does not match its comment shows you the broken layer:
 
 ```bash
 kubectl config current-context                      # 1. the cluster you think you are on
@@ -72,7 +72,7 @@ Setup has two phases. If an early step fails, every later step waits, so the ord
 do-bootstrap-failures
 ```
 
-Locally, the controller runs inside the `adhar up` process. It exits when phase 2 is done, the Gateway is available and the GitOps sync has settled, or when `--apps-timeout` (default 30m locally) runs out. **After that, nothing retries by itself.** Running `adhar up` again without `--recreate` is safe: each step records when it is done, and finished steps are skipped.
+Locally, the controller runs inside the `adhar up` process. It exits when phase 2 is done, the Gateway is available and the Adhar Console is Synced, Healthy and serving, or when `--apps-timeout` (default 30m locally) runs out. **After that, nothing retries by itself.** Running `adhar up` again without `--recreate` is safe: each step records when it is done, and finished steps are skipped.
 
 ```bash
 adhar up               # safe: picks up where it stopped
@@ -159,7 +159,7 @@ kubectl -n adhar-system annotate application adhar-platform-applicationset \
 
 `adhar upgrade` also pushes the whole stack to Gitea, so preview it with `adhar upgrade --diff-only` first.
 
-**Restore the access policy.** Check it is empty, copy the full `policy.csv` back, and restart the server:
+**Restore the access policy.** Check that it is empty, copy the full `policy.csv` back, and restart the server:
 
 ```bash
 kubectl -n adhar-system get cm argocd-rbac-cm -o jsonpath='{.data.policy\.csv}'   # prints nothing
@@ -185,7 +185,7 @@ kubectl get svc -n adhar-system cilium-gateway-adhar-gateway   # NodePort locall
 kubectl get ciliumgatewayclassconfig                           # empty = this is the cause
 ```
 
-Civo and the `custom` provider have no such Service. There the Gateway listens on ports 80 and 443 of every node directly.
+Civo and the `custom` provider have no such Service. There, the Gateway listens directly on ports 80 and 443 of every node.
 
 **Check TLS and routes:**
 
@@ -255,7 +255,7 @@ kubectl get adharplatform -n adhar-system \
 
 Pods stuck on taints, node affinity or a disk affinity conflict do not trigger a scale-up. A new worker is a copy of the existing ones, so it would not help them either.
 
-**A worker left cordoned.** The autoscaler marks its own cordons with the annotation `adhar.io/autoscaler-cordoned-at`. It lifts one when removing the node fails, and clears any of its cordons that are left over. A cordon without that annotation is yours, and the autoscaler never touches it: run `kubectl uncordon <node>` yourself.
+**A worker left cordoned.** The autoscaler marks its own cordons with the annotation `adhar.io/autoscaler-cordoned-at`. It lifts its cordon when removing the node fails, and clears any of its cordons that are left over. A cordon without that annotation is yours, and the autoscaler never touches it: run `kubectl uncordon <node>` yourself.
 
 ### Storage saturation
 
@@ -319,7 +319,7 @@ The unseal key and root token are in `Secret/openbao-keys`. In production, prefe
 
 *Mostly production profile.* Locally, only `verify-supply-chain-images` (unsigned Harbor `library/*` images) blocks anything; the audit and enforce policy packs are off.
 
-Kyverno policies are written in its CEL form (`policies.kyverno.io/v1`): `ValidatingPolicy`, `ImageValidatingPolicy`, `MutatingPolicy` and so on. A policy *blocks* when its `validationActions` is `[Deny]`, and only *reports* when it is `[Audit]`.
+Kyverno policies are written in Kyverno's CEL form (`policies.kyverno.io/v1`): `ValidatingPolicy`, `ImageValidatingPolicy`, `MutatingPolicy` and so on. A policy *blocks* when its `validationActions` is `[Deny]`, and only *reports* when it is `[Audit]`.
 
 | Symptom | Cause | Fix |
 |---|---|---|
@@ -330,7 +330,7 @@ Kyverno policies are written in its CEL form (`policies.kyverno.io/v1`): `Valida
 | The `kyverno` Application keeps failing to sync after an upgrade | A pre-upgrade check found old `kyverno.io` policies still on the cluster, and holds the engine back until they are gone | Migrate or delete them. Do not set `acknowledgeLegacyPoliciesNotEnforced`: that only accepts the loss of enforcement |
 | A policy reports failures but blocks nothing | It is an Audit policy. Every policy in `adhar-kyverno-policies` is Audit except `adhar-tenant-route-hostnames` | This is expected. Fix the finding in the resource |
 
-The supply-chain pack ships twice, with the same rules: `adhar-supply-chain-policies` (Audit) reports, and `adhar-supply-chain-policies-enforce` (Deny) blocks. So the audit findings tell you what enforce will reject. The enforce policies skip platform namespaces, by name and by the `adhar.io/plane: control` label. Moving a rule from enforce to audit, or skipping a namespace, is a policy decision: make it in the stack, not with `kubectl`.
+The supply-chain pack ships twice, with the same rules: `adhar-supply-chain-policies` (Audit) reports, and `adhar-supply-chain-policies-enforce` (Deny) blocks. So the audit findings tell you what the enforce pack will reject. The enforce policies skip platform namespaces, by name and by the `adhar.io/plane: control` label. Moving a rule from enforce to audit, or skipping a namespace, is a policy decision: make it in the stack, not with `kubectl`.
 
 **Check:**
 
@@ -344,7 +344,7 @@ kubectl get clusterpolicies.kyverno.io,policies.kyverno.io -A   # old policies: 
 
 ## Adhar AI
 
-Start with `adhar ai status`. It checks each part of the AI layer on its own and ends with the next step to take. See [Adhar AI](/docs/core-concepts/adhar-ai) for how the parts fit.
+Start with `adhar ai status`. It checks each part of the AI layer on its own and ends with the next step to take. See [Adhar AI](/docs/core-concepts/adhar-ai) for how the parts fit together.
 
 | Symptom | Cause | Fix |
 |---|---|---|

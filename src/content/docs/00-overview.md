@@ -11,7 +11,7 @@ path: "/docs"
 
 The name comes from the Sanskrit **अधार (Adhāra)**, "foundation".
 
-> **Note:** Adhar is in active development and changes quickly. Try it somewhere non-critical first, and check the [Roadmap](/docs/reference/roadmap) for what is planned.
+> **Note:** Adhar releases often. The [Roadmap](/docs/reference/roadmap) lists every capability with its status, and what is planned next.
 
 ## Why teams choose Adhar
 
@@ -31,7 +31,7 @@ nst-sprawl-vs-platform
 ### Who gets the most out of it
 
 - **Startups** that want production-grade engineering from the first commit, without spending money or months on infrastructure.
-- **Small and mid-sized companies** paying for a growing pile of SaaS tools, and tired of the bills, the separate logins and the gaps between them.
+- **Small and mid-sized companies** that pay for a growing pile of SaaS tools and are tired of the bills, the separate logins and the gaps between them.
 - **Larger organisations** that want one standard way to build and run software across many teams.
 
 ## Replace the tool sprawl
@@ -92,11 +92,11 @@ Each row is a job most teams pay a separate service for. Adhar ships an open-sou
 
 The [Integrations](/integrations) page lists all 100+ packages, searchable.
 
-> **Note:** Open source means no licence fees, not no cost at all. The tools run on your own cloud machines, so you pay for the compute and storage they use. Turn off what you do not need with one line in Git.
+> **Note:** Open source means no licence fees. It does not mean no cost. The tools run on your own cloud machines, so you pay for the compute and storage they use. Turn off what you do not need with one line in Git.
 
 ## How Adhar is different
 
-Container platforms such as **Red Hat OpenShift** and **Cloud Foundry** (Pivotal Cloud Foundry, now VMware Tanzu) are mainly about *running* apps: they give you a reliable place to deploy containers. Portal-style developer platforms, such as a self-built **Backstage** or a hosted portal, are mainly a *front page* over tools you still have to choose, buy and connect.
+Container platforms such as **Red Hat OpenShift** and **Cloud Foundry** (Pivotal Cloud Foundry, now VMware Tanzu) are mainly about *running* apps: they give you a reliable place to deploy containers. Portal-style developer platforms, such as a self-built **Backstage** or a hosted portal, are mainly a *front page* over tools that you still have to choose, buy and connect.
 
 Adhar starts earlier, at how software is **designed and built**. It gives your team the whole path from an idea to production, and the building blocks your architecture is made of.
 
@@ -145,7 +145,7 @@ You do not need to know Kubernetes to start. These are the words you will see mo
 | **Built on** | Kubernetes, Cilium, Argo CD, Gitea, Crossplane, Keycloak |
 | **What it ships** | More than 100 packages. A small set is on locally; most are on in production |
 | **Where it runs** | Kind (local), AWS, Azure, GCP, DigitalOcean, Civo, your own hosts |
-| **How you change it** | Commit to Git, then run `adhar upgrade` |
+| **How you change it** | Through Git. For the platform, edit the stack and run `adhar upgrade`, which pushes it. For your apps, push to their repository |
 | **Licence** | Apache 2.0 throughout. No paid tier, no managed-only features |
 
 ## Self-service, without tickets
@@ -186,7 +186,7 @@ nst-bootstrap-handoff
 1. **Bootstrap.** The CLI installs a small foundation, in order: **Cilium** (networking and the Gateway, the front door for web traffic), **Argo CD** (the tool that keeps the cluster in line with Git) and **Gitea** (a Git server inside the cluster). It then fills Gitea with the platform's definitions, called the *stack*. The stack is built into the `adhar` binary.
 2. **GitOps.** Argo CD reads that repository and installs every package that is turned on. **Crossplane** lets developers ask for databases, caches and buckets as small Kubernetes files, like the one above.
 
-From then on, the platform looks after itself. A push to Gitea starts a sync straight away. Argo CD also compares the cluster with Git every two minutes.
+From then on, the platform looks after itself. A push to Gitea starts a sync straight away, whether it comes from you pushing an app's repository or from `adhar upgrade` pushing a change to the stack. Argo CD also compares the cluster with Git every two minutes.
 
 ### The write path
 
@@ -204,7 +204,7 @@ layer-stack
 
 ### Three rules that always hold
 
-1. **Git is the only way to change things.** If you edit a managed object by hand with `kubectl edit`, Argo CD puts it back. So the cluster always matches the repository.
+1. **Git is the only way to change things.** If you edit a managed object by hand with `kubectl edit`, Argo CD puts it back, so the cluster always matches the repository.
 2. **Each layer depends only on the one below it.** You can change the cloud (L0) without touching packages (L2). You can turn on a package without touching the foundation (L1).
 3. **Local and production are the same platform, in different sizes.** Your laptop runs the same controllers and the same GitOps flow as a cloud cluster. The *local profile* just turns on fewer packages.
 
@@ -225,7 +225,7 @@ Everything below is on in the *production profile*, which cloud installs use. Th
 | **Promotion** | Kargo moves each signed image from `dev` to `test` to `prod`; Argo Rollouts rolls it out | Yes |
 | **Secure supply chain** | Tekton and buildpacks build, Cosign signs, Harbor stores, Kyverno blocks unsigned Harbor `library/*` images | Yes. The wider policy packs are production-only |
 | **Workflows** | Argo Workflows for step-by-step jobs, approvals and game days. Temporal for durable workflows that can wait for days or months. See [Workflows](/docs/core-concepts/workflows) | No |
-| **Adhar AI** | An assistant in the Console and the `adhar ai` command that read the real cluster, find why something is broken and propose the fix as a pull request a person merges. One AI gateway signs in every call, hides secrets, keeps budgets and records a trace. Answers come from the platform's own models, or a provider key you add. See [Adhar AI](/docs/core-concepts/adhar-ai) | No |
+| **Adhar AI** | An assistant in the Console and the `adhar ai` command. Both read the real cluster, find why something is broken and propose the fix as a pull request that a person merges. One AI gateway signs in every call, hides secrets, keeps budgets and records a trace. Answers come from the platform's own models, or a provider key you add. See [Adhar AI](/docs/core-concepts/adhar-ai) | No |
 | **Developer portal** | Adhar Console: catalogue, templates, cloud shell, production-readiness scorecards | Yes, without scorecards |
 | **Backup and rotation** | Daily and weekly Velero backups, and rotation of the first-day passwords | No |
 
@@ -235,7 +235,7 @@ Each package comes already connected to sign-on, the Gateway, policy and monitor
 
 | If you are | What changes for you |
 |---|---|
-| **A startup or small company** | You get the engineering platform big companies build over years, on day one, with no licence fees and no platform team to hire first |
+| **A startup or small company** | On day one you get the engineering platform that big companies build over years, with no licence fees and no platform team to hire first |
 | **An application developer** | You start from a *golden path* (a ready-made template for a new service), run `adhar dev` against the real platform, and open a pull request. The platform builds it and takes it to production |
 | **A platform engineer** | The package list, its policies and its self-service APIs are files you review in Git. There is no custom internal tool to maintain |
 | **An SRE or operator** | One monitoring stack, one sign-on, one promotion path. Production adds backups and password rotation |

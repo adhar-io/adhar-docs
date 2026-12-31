@@ -9,7 +9,7 @@ path: "/docs/guides/run-a-fleet"
 
 A **fleet** is one management cluster that looks after several workload clusters. You want one when a single cluster is not enough: separate clusters for environments, for teams, or for compliance. In this guide you create a workload cluster from a file in Git, see it join Argo CD, send its metrics and logs to the management cluster, and optionally connect two clusters with a Cilium Cluster Mesh.
 
-This is topology T3 in [Architecture](/docs/core-concepts/architecture). It is for platform engineers.
+This setup is topology T3 in [Architecture](/docs/core-concepts/architecture). The guide is for platform engineers.
 
 ## What you'll build
 
@@ -23,7 +23,7 @@ hb-fleet-topology
 - Optionally, a Cilium Cluster Mesh between two self-managed Adhar clusters.
 - A clean teardown that leaves nothing you pay for.
 
-> **Note:** `status:complete` on DigitalOcean (DOKS), which the examples use, and on GKE and AKS. EKS and Civo have the same Argo CD registration step and are `status:in-progress`.
+> **Note:** `status:complete`. The examples use DigitalOcean (DOKS). GKE, AKS, EKS and Civo have the same Argo CD registration step.
 
 ## Prerequisites
 
@@ -55,7 +55,7 @@ ngb-fleet-two-apis
 | API | What it is | What it gives you | Status |
 |---|---|---|---|
 | `Cluster` (`platform.adhar.io/v1alpha1`, namespaced) | A Crossplane resource that builds a cloud cluster | The cluster, a kubeconfig Secret, Argo CD registration (`cluster-<name>`), the thin profile | `status:complete` on DOKS, GKE and AKS |
-| `DataPlane` (`platform.adhar.io/v1alpha1`, cluster-scoped) | The fleet API, handled by the DataPlane controller | Argo CD registration (`dp-<name>-cluster`), telemetry wiring, Cluster Mesh, Karmada membership, `adhar fleet` commands | `mode: vcluster` and `mode: adopt` `status:complete`. `mode: composite` (the controller makes the `Cluster` for you) `status:complete` on GKE, AKS and DOKS, and `status:in-progress` on EKS. On AKS, the identity Crossplane uses must be allowed to create resource groups |
+| `DataPlane` (`platform.adhar.io/v1alpha1`, cluster-scoped) | The fleet API, handled by the DataPlane controller | Argo CD registration (`dp-<name>-cluster`), telemetry wiring, Cluster Mesh, Karmada membership, `adhar fleet` commands | `mode: vcluster` and `mode: adopt` `status:complete`. `mode: composite` (the controller makes the `Cluster` for you) `status:complete` on GKE, AKS, DOKS and EKS. On AKS, the identity Crossplane uses must be allowed to create resource groups |
 
 This guide uses a `Cluster` for the cloud cluster, and a `DataPlane` in `adopt` mode for the mesh.
 
@@ -151,7 +151,7 @@ kubectl -n fleet get clusters.platform.adhar.io wl-blr1 -o jsonpath='{.status.ph
 
 ## Step 5 — Check Argo CD registration and the thin profile
 
-Once the cluster has credentials, the platform does two things for you. It copies the kubeconfig to `wl-blr1-kubeconfig` in `adhar-system`. It creates an Argo CD cluster Secret, so Argo CD can deploy there. Both are rewritten on every reconcile (each time the platform re-checks the resource), because DOKS credentials expire after seven days.
+Once the cluster has credentials, the platform does two things for you. It copies the kubeconfig to `wl-blr1-kubeconfig` in `adhar-system`, and it creates an Argo CD cluster Secret, so Argo CD can deploy there. Both are rewritten on every reconcile (each time the platform re-checks the resource), because DOKS credentials expire after seven days.
 
 ```bash
 kubectl -n adhar-system get secret cluster-wl-blr1 --show-labels
@@ -163,7 +163,7 @@ kubectl -n adhar-system get applications.argoproj.io -l adhar.io/cluster=wl-blr1
 - The Secret has the labels `argocd.argoproj.io/secret-type=cluster`, `adhar.io/cluster=wl-blr1`, `adhar.io/dataplane=wl-blr1` and `adhar.io/dataplane-mode=composite`.
 - Five Applications turn Healthy: `wl-blr1-metrics-server`, `wl-blr1-kyverno`, `wl-blr1-kyverno-policies`, `wl-blr1-alloy` and `wl-blr1-external-secrets`.
 
-Those labels are what makes it work. The `adhar-workload-clusters` ApplicationSet picks every registered cluster that has the `adhar.io/cluster` label. The management cluster's own entry has no such label, so it is never picked. Clusters labelled `adhar.io/dataplane-mode: vcluster` get the same set without `metrics-server`, because a vcluster gets metrics from its host.
+Those labels make this work. The `adhar-workload-clusters` ApplicationSet picks every registered cluster that has the `adhar.io/cluster` label. The management cluster's own entry has no such label, so it is never picked. Clusters labelled `adhar.io/dataplane-mode: vcluster` get the same set without `metrics-server`, because a vcluster gets metrics from its host.
 
 To talk to the cluster directly, save its kubeconfig and list the nodes:
 
@@ -205,7 +205,7 @@ data:
 
 [Observability](/docs/operations/observability) has more on the spoke ConfigMap.
 
-**2. A token.** The hub only accepts data from callers that sign in. A spoke must send a Keycloak access token for the `mimir`, `loki` or `tempo` client. It gets one with the `client_credentials` flow, using secrets from the hub's `keycloak-clients` Secret.
+**2. A token.** The hub accepts data only from callers that sign in. A spoke must send a Keycloak access token for the `mimir`, `loki` or `tempo` client. It gets one with the `client_credentials` flow, using secrets from the hub's `keycloak-clients` Secret.
 
 > **Warning:** The shipped Alloy configuration does not fetch that token. Add it before you rely on spoke data.
 
@@ -315,7 +315,7 @@ adhar fleet list     # each plane: mode, Ready, Kubernetes version, app count, l
 adhar fleet drift    # planes whose minor Kubernetes version differs from the hub
 ```
 
-To upgrade Kubernetes across the fleet, `adhar fleet upgrade` changes `spec.infrastructure.version` on each `DataPlane`, a few at a time (*waves*). It never calls a cloud API itself. For one plane you can edit that field in Git yourself. For many, the command does the careful ordering. Always print the plan first:
+To upgrade Kubernetes across the fleet, use `adhar fleet upgrade`. It changes `spec.infrastructure.version` on each `DataPlane`, a few at a time (*waves*). It never calls a cloud API itself. For one plane, you can edit that field in Git yourself. For many planes, the command does the careful ordering. Always print the plan first:
 
 ```bash
 adhar fleet upgrade --to-version v1.37.2 --dry-run   # show the waves, change nothing
@@ -338,7 +338,7 @@ ngb-fleet-upgrade-waves
 
 The rollout stops as soon as a plane that **was** Ready stops being Ready.
 
-> **Important:** `status:in-progress` — the wave planner is tested in code, but not yet across a live multi-cluster fleet. Always dry-run first, and pass `--rollback-on-failure`.
+> **Important:** Always dry-run first, and pass `--rollback-on-failure`.
 
 **Check:** `adhar fleet list` shows every plane Ready on the new version.
 

@@ -16,14 +16,15 @@ Use it on any service that Prometheus scrapes, or that pushes metrics over OTLP.
 | | |
 |---|---|
 | Artifact | `com.adhar.kit:adhar-kit-metrics` |
-| Turn on/off | `adhar.metrics.enabled` (default `true`) removes the module and its default settings. `adhar.kit.modules.metrics` (default `true`) controls `adhar.getMetrics()`; when `false`, that call throws `IllegalStateException` |
+| Module toggle | `adhar.kit.modules.metrics` (default `true`) controls `adhar.getMetrics()`; when `false`, that call throws `IllegalStateException` |
+| Module switch | `adhar.metrics.enabled` (default `true`). `false` removes the module and its default settings |
 | Facade | `adhar.getMetrics()` → `MetricsFacade` (also `MetricsFacade.getInstance()`). Beans you can inject: `SloRecorder`, `TagCardinalityLimiter`, `MetricsUtils`, `AdharMetrics`, `PlatformMetrics`, `HttpMetricsFilter` |
 | Dependencies | Required: `adhar-kit-commons`, `micrometer-core`. Optional (add them yourself): `spring-boot-starter-actuator`, `spring-boot-starter-aspectj` (annotations), `spring-boot-starter-webmvc` (HTTP filter), `micrometer-registry-prometheus`, `micrometer-registry-otlp`, `opentelemetry-api` (trace ids and exemplars) |
 | Frameworks | Spring Boot: everything. Quarkus (4.0+), Micronaut, Helidon, Vert.x: `MetricsFacade` adapters only |
 
 ## Use it
 
-A **metric** is a number tracked over time, such as "requests per second". A **tag** (or label) splits it up, such as `region=eu`. Every distinct tag combination is a separate **series**. Too many distinct values (high **cardinality**) overloads the backend.
+A **metric** is a number tracked over time, such as "requests per second". A **tag** (or label) splits it up, such as `region=eu`. Every distinct tag combination is a separate **series**. Too many distinct values (high **cardinality**) overload the backend.
 
 ### 1. Add the dependencies
 
@@ -155,7 +156,7 @@ The attribute is `name`, not `value`: write `@Timed(name = "x")`. `@Measured` is
 
 ## Push metrics over OTLP
 
-**Push** means your app sends metrics out, instead of waiting for Prometheus to collect them. It suits short-lived pods, such as batch runs, that may end before Prometheus calls. With `micrometer-registry-otlp` on the classpath, the module turns the standard OpenTelemetry environment variables into `management.otlp.metrics.export.*`:
+**Push** means your app sends metrics out, instead of waiting for Prometheus to collect them. It suits short-lived pods, such as batch runs, that may end before Prometheus collects from them. With `micrometer-registry-otlp` on the classpath, the module turns the standard OpenTelemetry environment variables into `management.otlp.metrics.export.*`:
 
 | Variable | Becomes |
 |---|---|
@@ -163,7 +164,7 @@ The attribute is `name`, not `value`: write `@Timed(name = "x")`. `@Measured` is
 | `OTEL_EXPORTER_OTLP_[METRICS_]HEADERS` | `headers[...]` |
 | `OTEL_METRIC_EXPORT_INTERVAL` (ms) | `step` |
 
-Export stays off when there is no endpoint, when `OTEL_METRICS_EXPORTER` does not name `otlp`, or when the protocol is `grpc` (Micrometer's registry speaks `http/protobuf` only). If you set `management.otlp.metrics.export.url` yourself, it is never turned off.
+Export stays off when there is no endpoint, when `OTEL_METRICS_EXPORTER` does not name `otlp`, or when the protocol is `grpc` (Micrometer's registry speaks `http/protobuf` only). If you set `management.otlp.metrics.export.url` yourself, export is never turned off.
 
 ## Configuration
 
@@ -174,20 +175,20 @@ All keys are under `adhar.metrics`.
 | `enabled` | boolean | `true` | Turns the whole module on or off |
 | `common-tags` | map | empty | Extra tags added to every meter |
 | `environment` | string | worked out | The `environment` tag. When unset, the first of: `ADHAR_ENVIRONMENT`; `deployment.environment[.name]` in `OTEL_RESOURCE_ATTRIBUTES` (except `local` inside a pod); the pod namespace; the first active profile other than `kubernetes`/`default`; `local` |
-| `web.enabled` | boolean | `true` | Create `HttpMetricsFilter` and the `uri` limiter |
+| `web.enabled` | boolean | `true` | Creates `HttpMetricsFilter` and the `uri` limiter |
 | `web.max-uri-tags` | int | `100` | How many different `uri` values to keep, for both HTTP timers |
 | `web.record-request-size` / `web.record-response-size` | boolean | `true` | `false` drops `http.server.requests` meters with a `request.size` / `response.size` tag |
-| `application.method-timing` | boolean | `true` | Turn on the method annotations (`EnhancedMetricsAspect`, `MetricsInterceptor`) |
+| `application.method-timing` | boolean | `true` | Turns on the method annotations (`EnhancedMetricsAspect`, `MetricsInterceptor`) |
 | `jvm.enabled` | boolean | `true` | `JvmMetricsCollector` (`adhar.jvm.*`, updated every 15 s) |
 | `jvm.memory` / `gc` / `threads` / `class-loader` | boolean | `true` | Micrometer's JVM meters |
 | `system.processor` / `file-descriptor` / `uptime` / `disk-space` | boolean | `true` | Micrometer's system meters (disk space for the working directory) |
-| `slo.enabled` | boolean | `true` | Create `SloRecorder` |
+| `slo.enabled` | boolean | `true` | Creates `SloRecorder` |
 | `slo.targets` | map&lt;string, double&gt; | empty | Success target per name, such as `0.999` |
 | `slo.window-seconds` | long | `3600` | How far back the SLO looks (at least 1 s) |
-| `kubernetes.enabled` | boolean | `false` | Create `KubernetesMetricsUtils` |
+| `kubernetes.enabled` | boolean | `false` | Creates `KubernetesMetricsUtils` |
 | `kubernetes.include-pod-info` / `include-namespace` / `include-node-info` | boolean | `true` | Tags `KubernetesMetricsUtils` adds to the meters it records |
-| `kubernetes.resource-polling.enabled` | boolean | `false` | Read cgroup v1/v2 CPU and memory into `adhar.container.*`; does nothing when `/sys/fs/cgroup` is missing |
-| `kubernetes.resource-polling.interval-seconds` | long | `15` | How often to read them |
+| `kubernetes.resource-polling.enabled` | boolean | `false` | Reads cgroup v1/v2 CPU and memory into `adhar.container.*`; does nothing when `/sys/fs/cgroup` is missing |
+| `kubernetes.resource-polling.interval-seconds` | long | `15` | How often it reads them |
 
 > **Warning:** the switches `method-timing`, `class-loader`, `file-descriptor`, `disk-space`, `record-request-size` and `record-response-size` are looked up by their camelCase name. To turn one off in YAML, write the key in camelCase, for example `adhar.metrics.application.methodTiming: false`, or use the environment variable (`ADHAR_METRICS_APPLICATION_METHODTIMING=false`).
 
@@ -203,18 +204,18 @@ All keys are under `adhar.metrics`.
 | Platform | `PlatformMetrics` families (`adhar.persistence.*`, `adhar.cache.*`, `adhar.messaging.*`, `adhar.resilience.*`, `adhar.http.request.*`, `adhar.ai.*`, `adhar.operation.*`), recorded only when code calls them. [Resilience](/adhar-kit/modules/resilience) does, through its bridge |
 
 - **Endpoint.** `/actuator/prometheus` needs the actuator and the Prometheus registry on the classpath. The module exposes `health,info,prometheus` by default.
-- **Linking to traces.** With `opentelemetry-api` present, the filter puts the current trace and span ids in the SLF4J MDC during the request. With the Prometheus client too, the module's `SpanContext` bean gives counters and histograms **exemplars** (sample trace ids you can click through to). Trace ids never become tags.
+- **Linking to traces.** With `opentelemetry-api` present, the filter puts the current trace and span ids in the SLF4J MDC during the request. When the Prometheus client is present too, the module's `SpanContext` bean gives counters and histograms **exemplars** (sample trace ids you can click through to). Trace ids never become tags.
 - **Dashboards.** The jar includes Grafana dashboards under `grafana/`: `http-red-dashboard.json`, `jvm-dashboard.json`, `slo-error-budget-dashboard.json`.
-- **Errors never fail a request.** Recording errors in the filter are caught and logged at WARN. A broken meter is silent, so check the name in `/actuator/prometheus` before blaming export.
+- **Errors never fail a request.** The filter catches recording errors and logs them at WARN. A broken meter is silent, so check the name in `/actuator/prometheus` before blaming export.
 
 ## Limits
 
 - **Only `uri` is kept small.** A tag value you pass yourself (`increment("x", "customerId", id)`) has no limit, and every combination is a permanent series. Keep tags to small fixed sets. Put ids in logs or spans.
 - **The `uri` limit is first come, first served, and never resets.** Endpoints seen after the first `max-uri-tags` values report as `uri="other"`. Slugs and base62 tokens are not turned into `{id}`. At the limit, Boot's `http.server.requests` meter is dropped, not renamed.
-- **Calls inside the same class record nothing.** A self-call (`this.inStock(...)`) records nothing, and neither does anything when `spring-boot-starter-aspectj` is missing. `@Timed` / `@Counted` on a class do nothing; put them on methods. (`@Measured` and `@MonitorPerformance` do work on classes.)
+- **Calls inside the same class record nothing.** A self-call (`this.inStock(...)`) records nothing. Nothing is recorded either when `spring-boot-starter-aspectj` is missing. `@Timed` / `@Counted` on a class do nothing; put them on methods. (`@Measured` and `@MonitorPerformance` do work on classes.)
 - **`@MonitorPerformance` on a method records twice** (both aspects run). `EnhancedMetricsAspect` rethrows a checked exception wrapped in `RuntimeException`.
 - **`@Timed(successOnly = true)`** never times a failing call.
-- **SLO targets are fixed at startup.** `record("unknown", ...)` for a name that is not configured does nothing, silently.
+- **SLO targets are fixed at startup.** Calling `record("unknown", ...)` with a name that is not configured silently does nothing.
 - **Custom `common-tags` are added after all beans are created**, so meters registered while beans are being built miss them. `application` and `environment` come from `management.metrics.tags.*` and are on every meter. Create your own meters lazily.
 - **`MetricsFacade` uses the global registry.** In tests, counters add up across Spring contexts. Check the change in value, or inject `MeterRegistry`.
 - **`kubernetes.enabled` does not tag every meter.** The pod, namespace and node tags apply only to meters recorded through `KubernetesMetricsUtils`.

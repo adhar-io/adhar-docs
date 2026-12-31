@@ -13,7 +13,7 @@ Why use it instead of plain Spring Batch? A run on the platform must never do th
 
 Use it for any Spring Batch job you deploy as a BatchJob, or for a small job that runs inside a service on the built-in scheduler. Underneath it is plain Spring Batch: your jobs, steps, readers and writers are ordinary beans.
 
-> **Status:** `status:complete` — declared parameters, restart-safe steps, readers and writers, partitioning, the Kubernetes runner, calendars, control totals, safe restarts, clean-up, ops commands and the in-service scheduler. Remote chunking and lineage reporting are `status:in-progress`: built and tested, first run on a cluster pending. See [Remote chunking and lineage](#remote-chunking-and-lineage).
+> **Status:** `status:complete` — declared parameters, restart-safe steps, readers and writers, partitioning, the Kubernetes runner, calendars, control totals, safe restarts, clean-up, ops commands, the in-service scheduler, remote chunking and lineage reporting. See [Remote chunking and lineage](#remote-chunking-and-lineage).
 
 ## At a glance
 
@@ -168,9 +168,9 @@ JdbcBatchItemWriter<Record> writer = PostgresUpsertItemWriterBuilder.<Record>int
 - the bucket (`ADHAR_S3_BUCKET`);
 - the credentials (`ADHAR_S3_ACCESS_KEY`, `ADHAR_S3_SECRET_KEY`).
 
-Set `bucket` on the BatchJob and the platform gives all five to every run; see [A job's bucket](/docs/core-concepts/batch#a-jobs-bucket). Your own `spring.cloud.aws.*` setting always wins, so an application that talks to AWS sets its own.
+Set `bucket` on the BatchJob, and the platform gives all five to every run; see [A job's bucket](/docs/core-concepts/batch#a-jobs-bucket). Your own `spring.cloud.aws.*` setting always wins, so an application that talks to AWS sets its own.
 
-An S3 reader fails the step when it finds no objects, because a missing input is much more often a wrong path than an empty day. Set `strict(false)` to allow it.
+An S3 reader fails the step when it finds no objects, because a missing input is far more often a wrong path than an empty day. Set `strict(false)` to allow it.
 
 ## Partition a job
 
@@ -197,6 +197,7 @@ Step importStep(AdharSteps steps, JdbcPagingItemReader<Record> rangeReader, Item
 - **`ObjectPrefixPartitioner`** makes one part per "folder" under an S3 prefix (or per object, with `perObject()`). Here the input decides the number of parts, not the grid size. `AdharRangePartitioner` splits a plain number range.
 - **The role** comes from `ADHAR_BATCH_ROLE` (`single`, `manager`, `worker` or `indexed`). `@ConditionalOnBatchRole` creates a bean only in that role. The platform sets the role, the grid size and the manager's timeout; you do not.
 - **Add two dependencies** for remote partitioning: `org.springframework.batch:spring-batch-integration` and `org.springframework.integration:spring-integration-jdbc`. A worker without them exits `2` with reason `unsupported`.
+- **The partition channel is always `jdbc`.** `kafka` and `amqp` are reserved: a run that names one exits `2` with reason `unsupported`.
 - **A worker that dies does not hold up the run.** The manager notices the worker's pod is gone, marks its part failed and lets the others finish. The run then exits `5`, and the retry runs only that part again, from its last commit.
 - **The plan is kept.** The first attempt records how the input was split. Every restart reuses that split, so a part is never lost or read twice.
 - **On the platform**, set `mode: partitioned` and `workers` on the BatchJob. It runs as a Volcano gang (all pods start together) in the production profile, and as an Indexed Job on plain Kubernetes. See [Volcano and partitioned jobs](/docs/core-concepts/batch#volcano-and-partitioned-jobs).
@@ -265,7 +266,7 @@ BatchJobStats stats = batch.getJobStats("nightlyReport");
 ## Restart and recovery
 
 - **A restart is Spring Batch's.** It is a new execution of the same JobInstance, and finished steps do not run again. The runner restarts on its own when the last execution of a run's identity is `FAILED` or `STOPPED`.
-- **A run whose pod died is recovered.** Each running execution holds a lease and renews it every `adhar.batch.recovery.heartbeat-interval`. A pod may find an execution still `STARTED` whose heartbeat is older than `stale-after`, and whose owner pod is gone. It then marks it `FAILED` and restarts it. If the owner pod is still shutting down, it waits up to `max-wait`.
+- **A run whose pod died is recovered.** Each running execution holds a lease and renews it every `adhar.batch.recovery.heartbeat-interval`. When a pod finds an execution that is still `STARTED`, with a heartbeat older than `stale-after` and an owner pod that is gone, it marks the execution `FAILED` and restarts it. If the owner pod is still shutting down, the pod waits up to `max-wait`.
 - **A clean stop.** SIGTERM stops the job at the next chunk boundary and records `STOPPED` within `adhar.batch.shutdown.timeout`. Keep that lower than the BatchJob's `terminationGracePeriodSeconds`.
 - **Already done.** A run whose identity already completed exits `0` as skipped. Set `adhar.batch.exit.already-complete: fail` to exit `3` instead.
 
@@ -273,7 +274,7 @@ The runner's exit codes are the platform's: see [Exit codes](/docs/reference/bat
 
 ## Safety checks
 
-Around your job, the runner makes a few checks. Each one either lets the job run as written, or stops it with an exit code that says why:
+The runner makes a few checks around your job. Each one either lets the job run as written or stops it with an exit code that says why:
 
 ```diagram
 nkc-batch-safety-checks
@@ -341,11 +342,9 @@ An **ops command** acts on one execution in the job's own JobRepository, with th
 
 ## Remote chunking and lineage
 
-`status:in-progress` — built and tested with real RabbitMQ, PostgreSQL and a lineage receiver; first run on a cluster pending.
-
 ### Remote chunking
 
-A BatchJob with `mode: chunked` runs one manager pod and worker pods. The manager reads and sends each chunk to the request queue. The workers process and write it in their own transaction, and answer on the reply queue. Use it when a job is bound by processing or writing, not reading, and cannot be split by key; otherwise partition it. Add `spring-batch-integration` and `spring-integration-amqp`, and build the step with `RemoteChunking`:
+A BatchJob with `mode: chunked` runs one manager pod and worker pods. The manager reads each chunk and sends it to the request queue. The workers process and write it in their own transaction, then answer on the reply queue. Use it when a job is bound by processing or writing, not reading, and cannot be split by key; otherwise partition it. Add `spring-batch-integration` and `spring-integration-amqp`, and build the step with `RemoteChunking`:
 
 ```java
 @Bean
@@ -357,7 +356,7 @@ Job scoreJob(JobRepository jobRepository, RemoteChunking chunking, ItemReader<Ac
 }
 ```
 
-Define the job the same way in every role. The pod's role decides what `build()` returns: the manager gets a step that reads and sends chunks, a worker serves the processor and writer, and anything else (a local run, a test, `mode: partitioned`) gets Spring Batch's local chunking on one thread per CPU.
+Define the job the same way in every role. The pod's role decides what `build()` returns. The manager gets a step that reads and sends chunks. A worker serves the processor and writer. Anything else (a local run, a test, `mode: partitioned`) gets Spring Batch's local chunking on one thread per CPU.
 
 - **Nothing is lost.** A worker acknowledges a chunk only after its transaction commits. A worker that dies mid-chunk has its chunk delivered again, so writers must be idempotent (the kit's upsert writer is).
 - **A poison chunk stops.** A chunk that fails is retried once, then sent to the request queue's dead-letter queue with the reason, and the step fails.
@@ -366,11 +365,9 @@ Define the job the same way in every role. The pod's role decides what `build()`
 
 ### Lineage
 
-With `OPENLINEAGE_URL` set (a BatchJob with `lineage.enabled`) and `io.openlineage:openlineage-java` on the class path, the kit sends START when a job execution begins and COMPLETE, FAIL or ABORT when it ends. The job is named `<ADHAR_BATCH_NAME>.<job>`, in `OPENLINEAGE_NAMESPACE`. Inputs and outputs are the tables (`postgresql://<host>:<port>/<db>.<schema>.<table>`) and S3 prefixes the kit's readers and writers touch. `OPENLINEAGE_API_KEY` is sent as a Bearer token.
+With `OPENLINEAGE_URL` set (a BatchJob with `lineage.enabled`) and `io.openlineage:openlineage-java` on the classpath, the kit sends START when a job execution begins and COMPLETE, FAIL or ABORT when it ends. The job is named `<ADHAR_BATCH_NAME>.<job>`, in `OPENLINEAGE_NAMESPACE`. Inputs and outputs are the tables (`postgresql://<host>:<port>/<db>.<schema>.<table>`) and S3 prefixes the kit's readers and writers touch. `OPENLINEAGE_API_KEY` is sent as a Bearer token.
 
-Events go out from a bounded queue on their own thread. A receiver that is down, slow or refuses the token never changes the run's exit code; the run waits at most `adhar.batch.lineage.flush-timeout` (5s) for unsent events when it stops. `adhar.batch.lineage.events{result=sent|failed|dropped|unsent}` counts what happened. On a chunked run only the manager sends events.
-
-The partition channel is always `jdbc`. `kafka` and `amqp` are reserved: a run that names one exits `2` with reason `unsupported`.
+Events go out from a bounded queue on their own thread. A receiver that is down, slow or refuses the token never changes the run's exit code. When the run stops, it waits at most `adhar.batch.lineage.flush-timeout` (5s) for unsent events. `adhar.batch.lineage.events{result=sent|failed|dropped|unsent}` counts what happened. On a chunked run, only the manager sends events.
 
 ## Observability
 
@@ -384,11 +381,11 @@ Spring Batch's own meters (`spring.batch.job`, `spring.batch.step`, `spring.batc
 
 On the platform, run pods push these over OTLP, and the `BatchNoProgress` and `BatchDeadLetterGrowing` alerts read them. Every log line of a run carries the job, instance, execution, step, partition, business date and Kubernetes Job in its MDC. That includes your own log lines and the partition workers'.
 
-**Events inside your application.** The kit publishes a Spring `BatchRunEvent` at each point of a run: `Started`, `Completed`, `Failed`, `Stopped`, `Skipped` and `Recovered`. Listen for them with `@EventListener`, for example to send a business notification when a run fails. They stay inside the JVM. The platform's `adhar.batch` events come from the batch observer instead, so they are sent even when a pod dies without a word. `BatchJobFailedEvent` is still published, for older listeners.
+**Events inside your application.** The kit publishes a Spring `BatchRunEvent` at each point of a run: `Started`, `Completed`, `Failed`, `Stopped`, `Skipped` and `Recovered`. Listen for them with `@EventListener`, for example to send a business notification when a run fails. They stay inside the JVM. The platform's `adhar.batch` events come from the batch observer instead, so they are sent even when a pod dies silently. `BatchJobFailedEvent` is still published, for older listeners.
 
 ## Configuration
 
-A typical `application.yaml` only changes a few sizes and timeouts:
+A typical `application.yaml` changes only a few sizes and timeouts:
 
 ```yaml
 adhar:
@@ -415,9 +412,9 @@ adhar:
 | `adhar.batch.recovery.max-wait` | `10m` | How long a run waits for an owner pod that is shutting down |
 | `adhar.batch.shutdown.timeout` | `90s` | Time to stop a running job cleanly on shutdown |
 | `adhar.batch.exit.already-complete` | `success` | `success` (exit 0) or `fail` (exit 3) |
-| `adhar.batch.calendar` | `ADHAR_BATCH_CALENDAR` | The calendar file. Unset, every day is a business day |
+| `adhar.batch.calendar` | `ADHAR_BATCH_CALENDAR` | The calendar file. When unset, every day is a business day |
 | `adhar.batch.restart.definition-check` | `refuse` | `refuse` (exit 2, `definition-changed`) or `warn` |
-| `adhar.batch.retention.days`, `keep-last` | `ADHAR_BATCH_RETENTION_DAYS`, `_KEEP_LAST` (`30`) | Clean-up after a completed run. Unset `days`, no clean-up |
+| `adhar.batch.retention.days`, `keep-last` | `ADHAR_BATCH_RETENTION_DAYS`, `_KEEP_LAST` (`30`) | Clean-up after a completed run. With `days` unset, there is no clean-up |
 | `adhar.batch.chunk.size` | `100` | Chunk size for `AdharSteps.chunk(name)` |
 | `adhar.batch.page.size` | `500` | Page size for the kit's paging readers |
 | `adhar.batch.retry.max-attempts` | `3` | `FaultTolerance` retry presets |
@@ -429,7 +426,7 @@ adhar:
 | `adhar.batch.partition.timeout` | `ADHAR_BATCH_PARTITION_TIMEOUT` | How long the manager waits for every part. The platform passes the deadline minus 5 minutes, or half the deadline if that is longer |
 | `adhar.batch.partition.poll-interval` | `5s` | How often the manager and idle workers check the repository |
 | `adhar.batch.distribution` | `ADHAR_BATCH_DISTRIBUTION` (`partitioned`) | `partitioned` or `chunked` ([remote chunking](#remote-chunking)) |
-| `adhar.batch.chunking.timeout` | `ADHAR_BATCH_CHUNKING_TIMEOUT` | How long the manager waits for replies. Unset: until the pod's deadline |
+| `adhar.batch.chunking.timeout` | `ADHAR_BATCH_CHUNKING_TIMEOUT` | How long the manager waits for replies. When unset, it waits until the pod's deadline |
 | `adhar.batch.chunking.throttle-limit` | `6` | Chunks in flight per manager |
 | `adhar.batch.lineage.flush-timeout` | `5s` | The longest the run waits for unsent lineage events when it stops |
 | `adhar.batch.scheduler.enabled` | `false` | The built-in scheduler |

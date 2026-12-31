@@ -7,7 +7,7 @@ path: "/docs/guides/build-a-workflow"
 
 # Build a Durable Workflow
 
-A **durable workflow** is a list of steps that can stop and wait, for a person or a timer, and still carry on correctly after the platform restarts. In this guide you build a small one, start it, approve it and watch it finish. Everything you do is a Kubernetes object written in YAML, so each action is checked, recorded and easy to review. The guide writes each object by hand, so you see what it holds, and then shows the `adhar workflow` command that creates the same object for you.
+A **durable workflow** is a list of steps that can stop and wait, for a person or a timer, and still carry on correctly after the platform restarts. In this guide you build a small one, start it, approve it and watch it finish. Everything you do is a Kubernetes object written in YAML, so each action is checked, recorded and easy to review. You write each object by hand first, so you see what it holds. The guide then shows the `adhar workflow` command that creates the same object for you.
 
 The guide uses the default project `adhar` and its `dev` namespace on a local platform. For the model behind each step, see [Workflows](/docs/core-concepts/workflows). For every field, see the [Workflow API reference](/docs/reference/workflow-api).
 
@@ -146,7 +146,7 @@ $ adhar workflow lint -f order-review.yaml
 - **`~59 history events at most`** is the most the run could record, with every retry used. The limit is 8,000.
 - **`spec-hash`** is a fingerprint of the workflow. You need it in Step 4. If you changed anything in the file, your hash is different: use yours.
 
-If something is wrong, `lint` prints one `error` line per problem, with where it is, and exits `1`.
+If something is wrong, `lint` prints one `error` line per problem, with its location, and exits `1`.
 
 ## Step 3 — Save it in dev
 
@@ -156,7 +156,7 @@ kubectl apply -f order-review.yaml
 
 In a dev namespace you may apply a `DurableWorkflow` yourself. In test and prod it must come from Git: commit it under your application's `deploy/base/workflows/` folder instead. `adhar workflow template publish -f order-review.yaml --home app:<org>/<repo>` opens that pull request for you.
 
-The first `DurableWorkflow` in a namespace also brings up that namespace's **interpreter**, the program that runs durable workflows. It runs in `adhar-system`, and stays from then on.
+The first `DurableWorkflow` in a namespace also brings up that namespace's **interpreter**, the program that runs durable workflows. It runs in `adhar-system`, and keeps running from then on.
 
 **Check:**
 
@@ -232,7 +232,7 @@ kubectl -n dev get jobs -l app.kubernetes.io/managed-by=adhar-interpreter
 kubectl -n dev logs job/<job-name>         # prints "prepared"
 ```
 
-Each Job is named `d-` and ten characters. Its annotation `adhar.io/durable-node-path` says which step it is, such as `main/prepare`.
+Each Job's name is `d-` followed by ten characters. Its annotation `adhar.io/durable-node-path` says which step it is, such as `main/prepare`.
 
 After `prepare`, the run waits at `approve`. No pod runs while it waits, so a run can wait for days at no cost.
 
@@ -371,7 +371,7 @@ adhar workflow cancel temporal:dev/canvas/order-review-5e6f7a8b --reason "Order 
 kubectl -n dev delete durableworkflow order-review
 ```
 
-Settled `DurableRun`, `DurableApproval` and `DurableRunAction` objects are deleted by the platform a week after they settle. Finished runs leave Temporal after 72 hours in dev.
+The platform deletes settled `DurableRun`, `DurableApproval` and `DurableRunAction` objects a week after they settle. Finished runs leave Temporal after 72 hours in dev.
 
 ## Next steps
 

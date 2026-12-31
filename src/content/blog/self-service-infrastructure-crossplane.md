@@ -8,9 +8,9 @@ featured: false
 tags: ["Crossplane", "Self-Service", "Kubernetes", "Platform Engineering"]
 ---
 
-Ask an engineer how long it takes to get a new database, and the answer usually says more about the organisation than the database. The database itself takes minutes. The wait is in the queue in front of it.
+Ask an engineer how long it takes to get a new database, and the answer usually says more about the organisation than about the database. The database itself takes minutes. The wait is in the queue in front of it.
 
-This post explains how Adhar replaces that queue with an API. A developer asks for a database, a cache or a bucket the same way they ask for a Deployment. The platform builds it, keeps it in line with the request, and puts the credentials in a Secret. The limits on what they may ask for are written once, by the platform team, as code.
+This post explains how Adhar replaces that queue with an API. A developer asks for a database, a cache or a bucket the same way they ask for a Deployment. The platform builds it, keeps it in line with the request, and puts the credentials in a Secret. The platform team writes the limits on what developers may ask for once, as code.
 
 ## Why ticket-driven infrastructure is slow
 
@@ -21,7 +21,7 @@ A ticket queue is slow for structural reasons, not because the people working it
 - **The rules live in people's heads.** Which engine versions are allowed? How big may a dev database be? The answers are in a wiki page, or in the memory of whoever handles the ticket.
 - **People route around it.** When the queue is slow enough, teams start running their own databases in a corner. That is shadow IT, and it is worse than the queue.
 
-The platform-engineering answer is self-service: the common case needs no human in the loop. But self-service without limits just moves the risk. The goal is to make the safe path the fast path.
+The platform-engineering answer is self-service: the common case needs no human in the loop. But self-service without limits only moves the risk. The goal is to make the safe path the fast path.
 
 ## A database is a Kubernetes object
 
@@ -89,7 +89,7 @@ The Adhar Console produces it too. A resource created one way cannot be told apa
 
 The `provider` label picks the Composition. Locally, the default is `database-local-cnpg`, which builds a CloudNativePG cluster in the team's namespace. On a cloud, the same request with `provider: aws` or `provider: gcp` builds RDS or Cloud SQL. The application's manifests do not change when the platform moves.
 
-A bare request that selects nothing gets the in-cluster CloudNativePG default. That default needs no cloud credentials, so a careless request can never reach for a cloud by accident.
+A bare request that selects nothing gets the in-cluster CloudNativePG default. That default needs no cloud credentials, so a careless request can never reach a cloud by accident.
 
 The same pattern covers the other backing services:
 
@@ -123,6 +123,7 @@ Crossplane no longer propagates connection details automatically. Each Compositi
 |---|---|---|
 | `Database`, local PostgreSQL | `<name>-app` | CNPG's standard set, including `uri`, `host`, `port`, `username`, `password` |
 | `Database`, local Valkey | `<name>-app` | `uri`, `host`, `port`, `engine` |
+| `Cache` (what `adhar cache create` makes) | `<name>-cache` | `uri`, `host`, `port`, `engine` |
 | `Database` on AWS, GCP or Azure | `<name>-db` | The provider's connection details |
 
 Binding it into an application is one command. It adds the Secret as `envFrom` on the app's first container and rolls the Deployment:
@@ -137,7 +138,7 @@ Nobody pastes a password into a ticket, a chat thread or a wiki page. The creden
 
 ## Guardrails: quotas, Project tiers and policy
 
-Self-service is only safe if the limits are enforced by the platform, not by a reviewer. Adhar layers three kinds of limit.
+Self-service is safe only if the platform enforces the limits, not a reviewer. Adhar layers three kinds of limit.
 
 ### Projects and tiers
 
@@ -214,7 +215,7 @@ In Adhar's 6 D's framework, that work belongs to the **Design** stage: how a ser
 
 A Design stage is done when every constraint a reviewer would check by hand is a Composition, a policy or a quota. After that, a developer's request is checked by the platform in seconds, the same way every time.
 
-When the platform team needs a new API, they add an XRD and one Composition per implementation. A new implementation of an existing API is just one more Composition with a distinguishing label. Consumers who select that label get it, and nobody else notices.
+When the platform team needs a new API, they add an XRD and one Composition per implementation. A new implementation of an existing API is one more Composition with a distinguishing label. Consumers who select that label get it, and nobody else notices.
 
 ## Next steps
 

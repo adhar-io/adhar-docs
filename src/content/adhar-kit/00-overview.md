@@ -51,7 +51,7 @@ public class OrderService {
 }
 ```
 
-`Order`, `OrderRequest` and `queueForLater` are your own code. The one constructor parameter replaces six: a metrics registry, a tracer, a circuit-breaker registry, a repository, a message template and a security helper. `save` and `transactional` need a configured database.
+`Order`, `OrderRequest` and `queueForLater` are your own code. That one constructor parameter replaces six: a metrics registry, a tracer, a circuit-breaker registry, a repository, a message template and a security helper. `save` and `transactional` need a configured database.
 
 ## How it works
 
@@ -60,7 +60,7 @@ kit-facade-layers
 ```
 
 - **A facade is a simple front door to a library.** Each module has one: `MetricsFacade`, `CacheFacade`, `SecurityFacade`, `CircuitBreakerFacade` and so on. You can use any module on its own, without the starter.
-- **`AdharFacade` is one front door to all of them.** It has a getter per module (`getMetrics()`, `getCache()`, `getAi()`, …). It also has shortcuts that combine modules, such as `safe(...)` (traced, timed, circuit breaker and fallback) and `cached(...)` (read from the cache, or compute and store).
+- **`AdharFacade` is one front door to all of them.** It has one getter per module (`getMetrics()`, `getCache()`, `getAi()`, …). It also has shortcuts that combine modules, such as `safe(...)` (traced, timed, circuit breaker and fallback) and `cached(...)` (read from the cache, or compute and store).
 - **Modules switch on and off.** On Spring Boot, `adhar.kit.modules.<id>` in `application.yaml` decides which getters work. A switched-on module is built the first time you use it. A switched-off one throws an error that names the setting.
 - **It works with any framework.** `AdharFacade` is a plain class with no framework annotations. A small adapter per framework hands it to your container.
 

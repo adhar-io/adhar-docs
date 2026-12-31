@@ -94,13 +94,13 @@ public class CheckoutService {
 nkb-analytics-pipeline
 ```
 
-`AnalyticsFacade.getInstance()` creates the shared instance on first use. It reads the API key from the `POSTHOG_API_KEY` environment variable, or else the `posthog.api.key` JVM system property. The host comes from `POSTHOG_HOST` or `posthog.host`, default `https://app.posthog.com`. With no key, `isAvailable()` is `false` and every call does nothing, silently.
+`AnalyticsFacade.getInstance()` creates the shared instance on first use. It reads the API key from the `POSTHOG_API_KEY` environment variable, or else the `posthog.api.key` JVM system property. The host comes from `POSTHOG_HOST` or `posthog.host`, default `https://app.posthog.com`. With no key, `isAvailable()` is `false` and every call silently does nothing.
 
 On Spring Boot, `AnalyticsAutoConfiguration` calls `configure(properties)` on that same instance. This rebuilds the client, sender, flag cache, consent list and scrubber from `adhar.analytics.*`. The bean has `destroyMethod = "shutdown"`, so the queue is flushed when the app stops.
 
 Each step:
 
-1. **Consent.** `track`, `identify`, `alias` and `group` first ask `ConsentGateway.isAllowed(distinctId)`. An opted-out user is skipped silently.
+1. **Consent.** `track`, `identify`, `alias` and `group` first ask `ConsentGateway.isAllowed(distinctId)`. An opted-out user is silently skipped.
 2. **Personal data.** `PiiScrubber.scrub` returns a cleaned copy. A property whose key equals one of `pii.redacted-keys` (any case, exact match) becomes `***REDACTED***`. With pattern detection on, a `String` value that is *entirely* an email, a `ddd-dd-dddd` SSN, 13–19 digits or a phone number is redacted too. `"alice@example.com"` is redacted; `"emailed alice@example.com"` is not.
 3. **Queue.** `BatchingEventSender` holds up to `queue-capacity` events. When it is full, `DROP_OLDEST` throws away the oldest event and counts it in `droppedEvents`. `BLOCK` makes the caller wait for room.
 4. **Flush.** A background thread named `posthog-batch-flush` empties the queue every `flush-interval` seconds. It POSTs to `/batch/` in chunks of `batch-size`. When an event brings the queue to `batch-size`, that flush runs **on the calling thread**. Only one flush runs at a time.
@@ -172,7 +172,7 @@ Things to know:
 
 **Failures.** No public method throws. Errors are logged and the call returns.
 
-- **A failed send is lost.** `OkHttpPostHogClient` logs a non-2xx response (`PostHog API call to /batch/ failed: <code>`) or a network error (`Failed to call PostHog endpoint`) and returns normally. So during a PostHog outage those batches are lost. The retry buffer and spill file are not used for them. Retry and spill only handle exceptions that escape the client.
+- **A failed send is lost.** `OkHttpPostHogClient` logs a non-2xx response (`PostHog API call to /batch/ failed: <code>`) or a network error (`Failed to call PostHog endpoint`) and returns normally. So during a PostHog outage those batches are lost. The retry buffer and spill file are not used for them. Retry and spill handle only exceptions that escape the client.
 - **Retry and spill.** A batch whose send throws is retried after `initial-backoff × multiplier^(attempt-1)`, capped at `max-backoff`. After `max-attempts`, or when the buffer holds `max-batches`, it is written to the spill file (if on) or dropped with the WARN `Dropping analytics batch`. On shutdown, waiting batches are spilled or dropped.
 - **Flags fail closed** (an error means "off"). A failed `/decide` call returns no flags, and the facade caches "off" for every asked key for the TTL. `getFeatureFlag` returns `null`.
 
@@ -188,7 +188,7 @@ All keys are under `adhar.analytics` (`AnalyticsProperties`). The PostHog block 
 | `...post-hog.api-key` | String | — | PostHog project key. Without it, `configure()` keeps the environment or system-property key, if any |
 | `...post-hog.host` | String | `https://app.posthog.com` | PostHog address. Used only when `api-key` is set too |
 | `...post-hog.batch-size` | int | `100` | Events per POST. Also the queue size that triggers a flush on the caller |
-| `...post-hog.flush-interval` | int (seconds) | `10` | How often the background thread sends (at least 50 ms) |
+| `...post-hog.flush-interval` | int (seconds) | `10` | How often the background thread sends, in whole seconds. `0` or less sends every 50 ms |
 | `...post-hog.batching-enabled` | boolean | `true` | `false` sends each event right away, on the caller's thread |
 | `...post-hog.queue-capacity` | int | `10000` | Most events the queue holds |
 | `...post-hog.overflow-policy` | enum | `DROP_OLDEST` | What happens when the queue is full: `DROP_OLDEST` or `BLOCK` |

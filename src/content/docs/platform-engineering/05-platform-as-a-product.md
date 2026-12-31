@@ -11,7 +11,7 @@ path: "/docs/platform-engineering/platform-as-a-product"
 
 Think of a lemonade stand at a school fair, with other stands nearby. If kids walk past yours, you do not force them to buy. You ask what they wanted and make better lemonade.
 
-This page lists the duties behind the phrase, and what goes wrong when you skip them. Then it shows which parts Adhar gives you and which stay with you.
+This page lists the duties behind the phrase and what goes wrong when you skip them. Then it shows which parts Adhar gives you and which stay with you.
 
 ## How it works
 
@@ -99,11 +99,11 @@ Adhar is a product you run yourself, not a service you buy. It gives you the fou
 
 | Duty | What Adhar gives you | Read more |
 |---|---|---|
-| **No lock-in** | Apache 2.0 throughout, with no paid tier. No paid edition holds back a feature you will need | [Roadmap](/docs/reference/roadmap) |
+| **No lock-in** | Apache 2.0 throughout, with no paid tier, so no paid edition holds back a feature you will need | [Roadmap](/docs/reference/roadmap) |
 | **Start small** | Packages are opt-in. The local profile turns on a small core; the production profile turns on most of the catalogue. Each package has an `enabled` switch in the platform stack. `adhar stack list` shows what your profile turns on next to each package's live state; `adhar stack enable <pkg>` turns one on | [Customization](/docs/operations/customization) |
 | **Easy to leave** | Workloads stay normal Kubernetes resources, images stay standard OCI images in [Harbor](/docs/core-concepts/platform-services), and settings stay YAML in Git that Argo CD applies | [Architecture](/docs/core-concepts/architecture) |
 | **Abstractions you can see through** | When something misbehaves, you can inspect the generated objects with `kubectl` | [Control Plane](/docs/core-concepts/control-plane) |
-| **A public roadmap** | Every capability is listed with a status: complete, in progress, blocked or planned | [Roadmap](/docs/reference/roadmap) |
+| **A public roadmap** | Every capability is listed with a status: complete, blocked or planned | [Roadmap](/docs/reference/roadmap) |
 | **Signals about use** | Scorecards grade every service from live signals; see what they measure and what they do not | [Measuring Platform Success](/docs/platform-engineering/measuring-success) |
 
 ## Next steps

@@ -32,7 +32,7 @@ A road is not a fence. It does not stop you driving across the field. It makes t
 
 ## Guardrails, not gates
 
-There are two ways to make a rule hold. You can put a person in the way of every change. Or you can build the rule into the system, so breaking it is simply not possible.
+There are two ways to make a rule hold. You can put a person in the way of every change. Or you can build the rule into the system, so breaking it is not possible.
 
 | | Gate (a person checks) | Guardrail (the system checks) |
 |---|---|---|
@@ -62,7 +62,7 @@ The test: did this add steps to a developer's day, or remove them?
 
 ## Report first, then block
 
-A policy engine can either report rule breaks or reject them. The order you use them in matters more than the rule.
+A policy engine can either report rule breaks or reject them. The order in which you use these two modes matters more than the rule.
 
 | Mode | What it does | What it is for |
 |---|---|---|
@@ -153,7 +153,7 @@ npe-audit-then-enforce
 
 Adhar's Pod Security Standards policies (`adhar-kyverno-policies`) work the same way: they ship in Audit mode for you to promote. Optional CIS- and SOC2-style packs also ship in Audit mode.
 
-Exceptions follow the rules above. Kyverno honours a `PolicyException` only in `adhar-system`, so each exception is a reviewed file in the platform stack, in one place a security engineer can read. One placed in a team namespace does nothing.
+Exceptions follow the rules above. Kyverno honours a `PolicyException` only in `adhar-system`, so each exception is a reviewed file in the platform stack, in one place a security engineer can read. An exception placed in a team namespace does nothing.
 
 Check where you stand with two read-only commands:
 
@@ -166,7 +166,7 @@ adhar compliance --failures-only # failing policy results across the cluster
 
 Argo CD keeps the platform matching the in-cluster Gitea, with self-heal on. A `kubectl edit` on a managed object is put back.
 
-The cluster does not ask people to avoid manual changes, and it does not report them later. It just restores what Git says. So changing what Argo CD runs means changing Git, and that route goes through the pipeline.
+The cluster does not ask people to avoid manual changes, and it does not report them later. It restores what Git says. So changing what Argo CD runs means changing Git, and that route goes through the pipeline.
 
 ### What Adhar does not provide
 

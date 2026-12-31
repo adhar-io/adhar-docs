@@ -41,7 +41,7 @@ path: "/adhar-kit/modules/ai"
 </dependency>
 ```
 
-**2. Configure it in `application.yaml`.** The provider is set with Spring AI's own keys. The module's `adhar.ai.open-ai.*`, `adhar.ai.azure.*` and `adhar.ai.ollama.*` keys do not configure a client.
+**2. Configure it in `application.yaml`.** Set the provider with Spring AI's own keys. The module's `adhar.ai.open-ai.*`, `adhar.ai.azure.*` and `adhar.ai.ollama.*` keys do not configure a client.
 
 ```yaml
 spring:
@@ -64,7 +64,7 @@ adhar:
       ttl: 10m                       # how long a cached answer is kept
 ```
 
-**3. Wire the service layer.** The service classes are plain `@Service` beans, so they exist only when you scan them. They also need three beans: a `ChatModel` and an `EmbeddingModel` (the provider starter gives both) and a `VectorStore` (you give it). If any is missing, startup fails.
+**3. Wire the service layer.** The service classes are plain `@Service` beans, so they exist only when you scan them. They also need three beans: a `ChatModel` and an `EmbeddingModel` (the provider starter gives both) and a `VectorStore` (you give it). If any of them is missing, startup fails.
 
 ```java
 import com.adhar.kit.ai.config.AiConfiguration;
@@ -256,7 +256,7 @@ The word match is broad: "Explain how OAuth tokens work" is rejected.
 
 **Health.** `AiFacade.health()` returns `available`, `provider` and the adapter status. `GET /api/v1/ai/health` sends a real "Hello" chat on every call. That costs tokens and uses the `"anonymous"` rate limit, so do not use it as a liveness probe.
 
-**Failures.** There is no retry, circuit breaker or fallback. A provider failure looks different per entry point:
+**Failures.** There is no retry, circuit breaker or fallback. A provider failure looks different at each entry point:
 
 | Entry point | What you get |
 |---|---|
@@ -273,7 +273,7 @@ The module has no Adhar-specific code: it talks to whatever provider the Spring 
 - **Address.** Inside the cluster the gateway is `http://adhar-ai-gateway.adhar-system.svc.cluster.local:8080`, and it speaks the OpenAI API under `/v1`. Set the Spring AI OpenAI base URL to it.
 - **Model.** Name a model the gateway routes, such as `local/default`, in the Spring AI chat options. The gateway picks the backend from that name; your service never holds a provider key. See [Adhar AI → The AI gateway](/docs/core-concepts/adhar-ai#the-ai-gateway).
 - **Token.** The gateway refuses any call without a valid token. The value Spring AI sends as its API key must be a Keycloak token, or the ServiceAccount token of an [`AgentWorkload`](/docs/reference/ai-api#agentworkload) (audience `agentgateway`). Any other ServiceAccount is refused. The module does not fetch or refresh this token for you.
-- **The module's own checks still run.** If you also set `model` on an `AiChatRequest`, add that name to `adhar.ai.security.allowed-models`, or the request is rejected before it leaves your service. Add a `adhar.ai.costs.models.<name>` row if you want cost figures for it.
+- **The module's own checks still run.** If you also set `model` on an `AiChatRequest`, add that name to `adhar.ai.security.allowed-models`, or the request is rejected before it leaves your service. Add an `adhar.ai.costs.models.<name>` row if you want cost figures for it.
 
 The gateway then applies the platform's masking, budgets and tracing on top of the module's own guardrails and rate limit.
 
@@ -314,7 +314,7 @@ The cost table is your own estimate. It does not follow any vendor's price list.
 
 ## Limits
 
-- **Request options do not reach the provider.** The prompt is built from the messages only. Temperature, `maxTokens` and stop sequences (on `AiChatRequest` or `@AiChat`) are ignored. The request `model` is only checked against the allow-list and used for the cache key and cost. The `spring.ai.*` options decide the real model and settings.
+- **Request options do not reach the provider.** The prompt is built from the messages only. Temperature, `maxTokens` and stop sequences (on `AiChatRequest` or `@AiChat`) are ignored. The request `model` is used only for the allow-list check, the cache key and the cost. The `spring.ai.*` options decide the real model and settings.
 - **The `ai-chat` cache key is message plus model.** System prompt, history and options are not part of it. Two requests that differ only there get the same answer. Set a `sessionId` to skip the cache. A cache hit also skips the checks, rate limit and guardrails.
 - **Rate limits are per JVM.** Three replicas allow three times the quota. The counter keeps one entry per user for the life of the process.
 - **Streaming is not tracked.** `chatStream` is not cached, its chunks are not cleaned of personal data, and it records zero tokens.

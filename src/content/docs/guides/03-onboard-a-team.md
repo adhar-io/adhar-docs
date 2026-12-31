@@ -21,7 +21,7 @@ Each level is a YAML object in `platform.adhar.io`. Each is a Crossplane composi
 
 Who is *in* the team is kept in Keycloak, the platform's login service. What the team is *allowed to do* comes from the objects that name its group.
 
-> **Note:** An **organisation** is a tenant: a company or department with its own Gitea organisation, Harbor project, object-store user and credentials. This guide uses the built-in organisation `adhar`. A new tenant starts with its own `Organisation` object, made by the Console's sign-up and onboarding flow or by `adhar organisation create <name>` (see the [CLI reference](/docs/reference/cli#adhar-organisation-and-adhar-team)). Then it follows the same steps with its own name in place of `adhar`.
+> **Note:** An **organisation** is a tenant: a company or department with its own Gitea organisation, Harbor project, object-store user and credentials. This guide uses the built-in organisation `adhar`. A new tenant starts with its own `Organisation` object, made by the Console's sign-up and onboarding flow or by `adhar organisation create <name>` (see the [CLI reference](/docs/reference/cli#adhar-organisation-and-adhar-team)). The new tenant then follows the same steps with its own name in place of `adhar`.
 
 ```diagram
 nga-onboard-steps
@@ -82,7 +82,7 @@ People who sign themselves up land in `base-user`, which grants nothing. Their a
 
 ## Step 1 — Create the team's Keycloak group and add people
 
-Access is given to a group, so the team needs a group with its people in it. There is no YAML for this: Keycloak holds it.
+Access is given to a group, so the team needs a group with its people in it. There is no YAML for this step: Keycloak holds the group.
 
 **In the Console** (the usual way), as an organisation admin:
 
@@ -158,27 +158,27 @@ kubectl -n adhar-system get teams.platform.adhar.io payments \
   -o jsonpath='{.status.group}{"  "}{.status.giteaTeam}{"  "}{.status.phase}{"\n"}'
 ```
 
-If the CLI made it, the object is `adhar-payments`, or run `adhar team status payments --org adhar`. The output is `ws-team-adhar.payments  adhar/payments  Provisioned`. While the Gitea team is being made, the phase is `Provisioning` and the `GiteaTeamReady` condition says why.
+If the CLI made the Team, the object is called `adhar-payments`: use that name, or run `adhar team status payments --org adhar`. The output is `ws-team-adhar.payments  adhar/payments  Provisioned`. While the Gitea team is being made, the phase is `Provisioning` and the `GiteaTeamReady` condition says why.
 
 ## Step 3 — Set the team's quota ceiling
 
-Each environment namespace has its own `ResourceQuota`, a limit on how much CPU and memory it may use. That stops *one* namespace from using up the cluster. It does not stop a team making many projects that are each small. The `adhar-tenant-quotas` package adds a limit for the whole team:
+Each environment namespace has its own `ResourceQuota`, a limit on how much CPU and memory it may use. That stops *one* namespace from using up the cluster. It does not stop a team from making many small projects. The `adhar-tenant-quotas` package adds a limit for the whole team:
 
 ```diagram
 nga-quota-ceiling
 ```
 
-It checks every `Project` when it is created or changed. It adds up what the team already has and refuses a project that would take the team over its allowance.
+The package checks every `Project` when it is created or changed. It adds up what the team already has and refuses a project that would take the team over its allowance.
 
 A team is identified by **organisation and team together**, because two organisations can each have a team called `payments`. So the team's entry is keyed `<organisation>.<team>`: here `adhar.payments`.
 
 | Behaviour | Detail |
 |---|---|
 | What it limits | `cpu`, `memory`, `pods`, and `projects` (how many) |
-| What it adds up | The `Project` parameters `cpuQuota`, `memoryQuota` and `podQuota`, across every Project of this organisation and team. A project being changed is not counted twice. |
-| A limit you leave out | Unlimited, not zero. You can cap memory without picking a CPU number. |
+| What it adds up | The `Project` parameters `cpuQuota`, `memoryQuota` and `podQuota`, across every Project of this organisation and team. A project being changed is not counted twice |
+| A limit you leave out | Unlimited, not zero. You can cap memory without picking a CPU number |
 | Which entry applies | `<organisation>.<team>` first, then `default`. With neither, nothing is limited. An old bare `<team>` key still works, but only for teams of the platform organisation `adhar` |
-| The checker is down, or an entry does not parse | Projects are let through. This is a budget control, not a security wall. |
+| The checker is down, or an entry does not parse | Projects are let through. This is a budget control, not a security wall |
 
 The allowances live in the ConfigMap `adhar-tenant-quotas` in `adhar-system`. It ships empty, so nothing is limited until you add an entry. Argo CD manages it, so edit the file in your platform stack, not the live object:
 
@@ -272,7 +272,7 @@ kubectl -n adhar-system get appprojects.argoproj.io payments
 - The status lists `dev=payments-dev`, `test=payments-test`, `prod=payments-prod`.
 - The Argo CD project (AppProject) `payments`.
 
-If the Project stays not ready, read its `TenancyReady` condition. It says `False`, and names what is missing, when the organisation or the team does not exist in `adhar-system`, or the team belongs to another organisation. Everything is still created; the Project just stays not ready until both exist.
+If the Project stays not ready, read its `TenancyReady` condition. The condition is `False`, and names what is missing, when the organisation or the team does not exist in `adhar-system`, or when the team belongs to another organisation. Everything is still created, but the Project stays not ready until both exist.
 
 **Check the team limit.** The allowance is `cpu: "32"`. Try a project that asks for more CPU than is left. `--dry-run=server` asks the cluster to check it without creating it:
 
@@ -298,7 +298,7 @@ The message lists every limit the project breaks, so one attempt tells you every
 
 ## Step 5 — Prove the boundary
 
-Test the access by pretending to be a team member, rather than by reading YAML. For group access the username does not matter; the group does.
+Test the access by pretending to be a team member, not by reading YAML. For group access the username does not matter; the group does.
 
 ```bash
 AS="--as=oidc:alice@example.com --as-group=oidc:ws-team-adhar.payments"
@@ -330,9 +330,9 @@ Most tools follow the team's Keycloak group by themselves. Only repositories nee
 **Gitea.** A job in the `keycloak` package keeps Gitea in step with Keycloak every five minutes:
 
 - It creates a Gitea account for every Keycloak user, so nobody has to sign in to Gitea first.
-- It maps groups to Gitea teams: `ws-team-adhar.payments` → team `payments`, `org-adhar-admin` → `Owners`, `org-adhar` → `members` (a team with no repositories). Gitea applies the map at the person's next Gitea sign-in. Someone who leaves the group is taken out of the team too.
+- It maps groups to Gitea teams: `ws-team-adhar.payments` → team `payments`, `org-adhar-admin` → `Owners` (Gitea's built-in owners team, which it spells with a capital), `org-adhar` → `members` (a team with no repositories). Gitea applies the map at the person's next Gitea sign-in. Someone who leaves the group is taken out of the team too.
 
-Being in the Gitea team is not access to every repository. A repository is granted to its owning team only. The repository a Project creates (`createRepository: true`) is **not** granted to the team, and it is created readable by every Gitea user. To own a repository properly, declare a `Repository` for it. It makes the repository if it is missing, keeps it private, and grants it to the team and the organisation's delivery bot:
+Membership of the Gitea team does not give access to every repository. A repository is granted to its owning team only. The repository a Project creates (`createRepository: true`) is **not** granted to the team, and it is created readable by every Gitea user. To own a repository properly, declare a `Repository` for it. This object makes the repository if it is missing, keeps it private, and grants it to the team and the organisation's delivery bot:
 
 ```yaml
 # repository-payments.yaml
@@ -366,7 +366,7 @@ Prod changes still arrive through a `Release`, not an Argo CD sync button.
 
 ## Step 7 — The new engineer's first day: kubectl through OIDC
 
-This step is for the engineer who was just added. It sets up `kubectl` to use your own Keycloak login.
+This step is for the engineer who was just added. In it, you set up `kubectl` to use your own Keycloak login.
 
 1. **Make sure Kubernetes trusts Keycloak.** If it doesn't, ask your platform team; nothing on your side can fix it. See [Security Best Practices](/docs/security/security-best-practices) for the settings.
 

@@ -25,7 +25,7 @@ On Adhar, a promotion is a **Git change**. It works like this:
 
 Nothing is rebuilt between environments. What you tested is exactly what you ship.
 
-> **Note:** The environments are called `dev`, `test` and `prod`. The `Project` schema accepts only those names for `environments[].name` and `tier`. If you say `staging` and `production`, use `test` and `prod`.
+> **Note:** The environments are called `dev`, `test` and `prod`. The `Project` schema accepts only those names for `environments[].name` and `tier`. If you usually say `staging` and `production`, use `test` and `prod` instead.
 
 ## Prerequisites
 
@@ -85,8 +85,8 @@ Each environment needs its own small folder of settings, called an **overlay** (
 
 | Task | What it does |
 |---|---|
-| `app-env-scaffold` | Writes `deploy/base` and one `deploy/envs/<env>` per environment of the project, and pushes them to `main`. It takes the namespaces and the image registry from the Project's `status`. |
-| `app-env-register` | Creates an `Application` named after the repository, in `adhar-system`, which makes the objects described above. |
+| `app-env-scaffold` | Writes `deploy/base` and one `deploy/envs/<env>` per environment of the project, and pushes them to `main`. It takes the namespaces and the image registry from the Project's `status` |
+| `app-env-register` | Creates an `Application` named after the repository, in `adhar-system`, which makes the objects described above |
 
 Start the pipeline with this file:
 
@@ -112,7 +112,7 @@ spec:
 kubectl create -f onboard-checkout.yaml
 ```
 
-Use `kubectl create`, not `apply`. `generateName` gives each run a new name, and `apply` needs a fixed name. Running it again is safe: it leaves a repository that already has `deploy/envs` alone.
+Use `kubectl create`, not `apply`. `generateName` gives each run a new name, and `apply` needs a fixed name. Running it again is safe: it does not touch a repository that already has `deploy/envs`.
 
 The `main` branch now has:
 
@@ -144,7 +144,7 @@ git ls-remote https://gitea.<host>/adhar/checkout.git 'refs/heads/stage/*'
 
 ## Step 2 — Own the per-environment configuration
 
-Anything that is different in one environment goes in that environment's overlay on `main`. The scaffold starts you with different replica counts and pauses (`10s` in dev, `30s` in test, `120s` in prod). This is the prod overlay:
+Anything that differs in one environment goes in that environment's overlay on `main`. The scaffold starts you with different replica counts and pauses (`10s` in dev, `30s` in test, `120s` in prod). This is the prod overlay:
 
 ```yaml
 # deploy/envs/prod/kustomization.yaml
@@ -183,7 +183,7 @@ kustomize build deploy/envs/prod | grep -E 'namespace:|replicas:|image:'
 
 ## Step 3 — Watch the first promotion
 
-Dev and test promote by themselves, so this step is just watching. Push a change to the app's code. Then:
+Dev and test promote by themselves, so in this step you only watch. Push a change to the app's code. Then:
 
 1. `app-ci` builds, tests, scans, signs and publishes the image.
 2. The Warehouse finds the image and makes Freight.
@@ -248,7 +248,7 @@ Behind the scenes, the Release runs a one-off Job as the ServiceAccount `adhar-r
        reason: "CHANGE-1234 — approved by the release owner"   # saved on the Promotion
    ```
 
-   A Release outside `adhar-system` may name only a project of its own namespace's organisation; any other is refused. A Release in `adhar-system` (platform staff only) may name any project.
+   A Release outside `adhar-system` may name only a project in the organisation that owns the Release's namespace; any other project is refused. A Release in `adhar-system` (platform staff only) may name any project.
 
 3. Commit it to the repository your team syncs for these objects, and Argo CD applies it. Or, if your role allows it, apply it yourself:
 
@@ -312,7 +312,7 @@ To undo a bad release, promote the **older** Freight again. Nothing is rebuilt a
        reason: "INC-88 — roll back checkout to the previous release"
    ```
 
-3. Commit or apply it, as in Step 4. `adhar release list --project payments` shows every Release in the project's namespace, with its environment, Freight and age, which helps you find the one to go back to.
+3. Commit or apply it, as in Step 4. `adhar release list --project payments` shows every Release in the project's namespace, with its environment, Freight and age. Use it to find the one to go back to.
 
 **Check:** as in Step 4. The Release reaches `Submitted`, its Promotion reaches `Succeeded`, and the prod Rollout runs the previous digest.
 

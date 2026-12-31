@@ -16,9 +16,9 @@ Use it when your tests need a real database or broker, not a mock, and you do no
 | | |
 |---|---|
 | Artifact | `com.adhar.kit:adhar-kit-test-commons` (package `com.adhar.kit.test`); add it with `<scope>test</scope>` |
-| Facade gate | None. It is not part of `adhar-kit-starter` |
+| Module toggle | None. It is not part of `adhar-kit-starter` |
 | Facade | `TestContainerFacade` (start and stop containers from code) |
-| Dependencies | **All `provided`**: Spring Boot Test, Testcontainers and its modules, WireMock, AssertJ, REST Assured, Awaitility, Spring Batch Test, `adhar-kit-commons`, `adhar-kit-batch`, `adhar-kit-temporal`, `io.temporal:temporal-testing`. Your build must add the ones you use. |
+| Dependencies | **All `provided`**: Spring Boot Test, Testcontainers and its modules, WireMock, AssertJ, REST Assured, Awaitility, Spring Batch Test, `adhar-kit-commons`, `adhar-kit-batch`, `adhar-kit-temporal`, `io.temporal:temporal-testing`. Your build must add the ones you use |
 | Needs | A Docker daemon, or a compatible endpoint, for every container helper |
 | Frameworks | Spring Boot (`@SpringBootTest`) |
 
@@ -93,7 +93,7 @@ Besides `@ContainerProperty` fields and parameters, the extension can inject a `
 nka-test-containers
 ```
 
-Each container helper (`PostgresTestContainer`, `KafkaTestContainer`, …) keeps one static instance. So all test classes in a JVM share one container of each type. `TestContainerRegistry` keeps track of them on a shared Docker network and stops them in order.
+Each container helper (`PostgresTestContainer`, `KafkaTestContainer`, …) keeps one static instance, so all test classes in a JVM share one container of each type. `TestContainerRegistry` keeps track of them on a shared Docker network and stops them in order.
 
 | `AdharContainer` | Image | Spring properties it sets |
 |---|---|---|
@@ -111,7 +111,7 @@ Each container helper (`PostgresTestContainer`, `KafkaTestContainer`, …) keeps
 
 Each container also has an abstract base class with its own `@DynamicPropertySource`: `BaseIntegrationTest` (PostgreSQL), `MongoIntegrationTest`, `RedisIntegrationTest`, `KafkaIntegrationTest`, `LocalStackIntegrationTest`, `ToxiproxyIntegrationTest`, `DaprIntegrationTest`, `WireMockIntegrationTest` and `CompositeIntegrationTest`.
 
-For tests without containers there are `BaseUnitTest` (Mockito extension) and `BaseControllerTest` (`@SpringBootTest` + MockMvc). There are also the tag annotations `@UnitTest` and `@IntegrationTest`; `@IntegrationTest` also turns on the `test` profile.
+For tests without containers there are `BaseUnitTest` (Mockito extension) and `BaseControllerTest` (`@SpringBootTest` + MockMvc). The tag annotations `@UnitTest` and `@IntegrationTest` are available too; `@IntegrationTest` also turns on the `test` profile.
 
 ### Simulate network problems
 
@@ -182,11 +182,11 @@ class ImportJobIT {
 - **`RestartScenario`**, with a `FailureInjector` bean, makes the job fail at a chosen item. It then restarts the job with the same parameters. It checks that the job continued from its last commit and wrote each row exactly once.
 - **`BatchContractAssertions.assertContract(context, DEFAULT_MANIFEST)`** compares the job's `@AdharBatchJob` parameters, memory and shutdown grace period with `deploy/base/batchjob.yaml`. It reports every difference at once.
 
-See [Batch](/adhar-kit/modules/batch) for the job model these check.
+See [Batch](/adhar-kit/modules/batch) for the job model that these helpers check.
 
 ### Test a Temporal worker
 
-For a service that uses [`adhar-kit-temporal`](/adhar-kit/modules/temporal). Add `io.temporal:temporal-testing` to the service's test scope yourself. Test Commons does not pass it on, so a service without Temporal gets none of it.
+These helpers are for a service that uses [`adhar-kit-temporal`](/adhar-kit/modules/temporal). Add `io.temporal:temporal-testing` to the service's test scope yourself. Test Commons does not pass it on, so a service without Temporal gets none of it.
 
 `@AdharTemporalTest` starts the whole application on Temporal's in-process test server. No Docker is needed. It is a `@SpringBootTest` with no web server, and it switches off what a test machine cannot have:
 
@@ -234,13 +234,13 @@ When a replay fails after a change you meant to make, guard the change with Temp
 
 ## Limits
 
-- **Provided-scope dependencies.** Nothing comes along automatically. A missing Testcontainers module shows up as `NoClassDefFoundError` when its container starts.
+- **Provided-scope dependencies.** Nothing is brought in automatically. A missing Testcontainers module shows up as `NoClassDefFoundError` when its container starts.
 - **Fixed images.** The helpers use the images in the table above. `PostgresTestContainer.PLATFORM_IMAGE` (`postgres:18.4`) is used only by `@AdharBatchTest`.
 - **Shared state.** One container per type serves the whole JVM. A test that writes data should clean up or use unique keys.
 
 ## Next steps
 
-- [Batch](/adhar-kit/modules/batch): the job model `@AdharBatchTest` and the contract checks test.
-- [Temporal](/adhar-kit/modules/temporal): the module `@AdharTemporalTest` and `HistoryReplayer` test.
+- [Batch](/adhar-kit/modules/batch): the job model that `@AdharBatchTest` and the contract checks test.
+- [Temporal](/adhar-kit/modules/temporal): the module that `@AdharTemporalTest` and `HistoryReplayer` test.
 - [Building & Contributing](/adhar-kit/build#running-tests): how the kit's own build runs unit and integration tests.
 - [Modules Overview](/adhar-kit/modules/overview): the other modules.

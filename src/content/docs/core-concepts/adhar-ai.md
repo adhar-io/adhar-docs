@@ -30,7 +30,7 @@ So Adhar gives the agent exactly what a careful new colleague gets, and no more:
 
 - **It reads, it does not apply.** Its own account can only look at the cluster. No tool anywhere can apply, patch, delete, restart or sync anything.
 - **Its changes are pull requests.** The only write is opening a pull request in the platform's Gitea. It follows the same path as yours: review, CI, merge, then Argo CD.
-- **One door for all AI traffic.** Every model call and every shared tool call passes one gateway. It checks who is calling, hides secrets, counts the cost and records a trace.
+- **One door for all AI traffic.** Every model call and every shared tool call passes through one gateway. It checks who is calling, hides secrets, counts the cost and records a trace.
 - **One key, kept on the server.** An external provider key lives in the secrets store. Your laptop never holds it.
 
 ## How the parts fit together
@@ -66,7 +66,7 @@ All of them run on the control plane. Data planes need no AI parts. Nothing else
 | Your own MCP client | Point an IDE assistant or Claude Code at `https://mcp.<host>/mcp` with your platform token. It gets the same tools, under the same rules. See [Connect your own MCP client](/docs/reference/mcp-servers#connect-your-own-mcp-client) | Yes |
 | Your own code | Send an OpenAI-style request to `https://ai.<host>/v1/chat/completions`. An agent you build runs as an [`AgentWorkload`](/docs/reference/ai-api#agentworkload) | Your choice |
 
-The runtime also has **chores**: scheduled jobs such as `certificate-expiry` or `cost-outliers`. Every chore ships turned off, and in "report only" mode once you turn it on.
+The runtime also has **chores**: scheduled jobs such as `certificate-expiry` or `cost-outliers`. Every chore ships turned off, and runs in "report only" mode once you turn it on.
 
 ## What an agent does
 
@@ -89,7 +89,7 @@ There are two loops, and they differ in where they run:
 | **A proposed change** | `propose_change` records it and prints it at the end. You commit and push it yourself | Opens a Gitea pull request |
 | **Model calls** | Through the AI gateway, with your platform token | Through the AI gateway, with your token, or the runtime's own when nobody is signed in |
 
-Every tool call is printed as it happens in the CLI, and recorded in the runtime, so you can follow how an answer was reached.
+The CLI prints every tool call as it happens, and the runtime records each one, so you can follow how an answer was reached.
 
 ## MCP tools, by area
 
@@ -108,7 +108,7 @@ The `adhar-ai` package runs one **MCP tool server** per area. The gateway joins 
 
 That is 37 tools, and four of them write. Each write tool does one thing: it makes a branch in Gitea, commits files and opens a pull request.
 
-Who may call which server is decided by your Keycloak group:
+Your Keycloak group decides which servers you may call:
 
 | Group | Model calls | `cluster`, `observability`, `cost`, `delivery` | `gitops`, `provision`, `security`, `catalog` |
 |---|---|---|---|
@@ -178,7 +178,7 @@ A change is undone the way any change is: revert the commit.
 
 ## Identity and access
 
-The gateway always knows **who** is calling. It checks every request's token: a Keycloak login for people, or a Kubernetes ServiceAccount token made for the gateway for programs. Then your group decides what you may call, as in the table above, and your calls count against your group's budget.
+The gateway always knows **who** is calling. It checks every request's token: a Keycloak login for people or, for programs, a Kubernetes ServiceAccount token made for the gateway. Then your group decides what you may call, as in the table above, and your calls count against your group's budget.
 
 What the agent **reads** depends on the loop:
 
@@ -208,7 +208,7 @@ ncc-ai-gateway
 | `https://ai.<host>/v1/chat/completions` | Model calls, OpenAI format. Also `/v1/embeddings` and `/v1/models` |
 | `https://mcp.<host>/mcp` | All eight MCP tool servers as one endpoint |
 | `http://adhar-ai-gateway.adhar-system.svc.cluster.local:8080/v1` | The same model endpoint from inside the cluster |
-| `https://agent.<host>` | The agent runtime itself (`/chat`, `/tasks`, `/findings`). It does not pass the gateway; it checks tokens itself |
+| `https://agent.<host>` | The agent runtime itself (`/chat`, `/tasks`, `/findings`). It does not pass through the gateway; it checks tokens itself |
 
 **Routing by model name.** The gateway reads `model` from the request and picks where it goes:
 
@@ -242,7 +242,7 @@ Background work (embeddings, the knowledge re-index and k8sgpt) stays on your ow
 | Secrets: AWS keys, `sk-` keys, JWTs, private keys, bearer headers, database URLs, `password=…` | **Masked**: replaced with `<masked>` before the prompt leaves the cluster | Masked |
 | Personal data: card numbers, social security numbers, emails, phone numbers | **Audited**: counted and logged, not changed | Card and social security numbers audited |
 
-Each check says in `stack/packages/ai/agentgateway/manifests/guardrails.yaml` which one field to change to make it block.
+For each check, `stack/packages/ai/agentgateway/manifests/guardrails.yaml` says which one field to change to make it block.
 
 **Budgets.** The gateway limits requests per minute and tokens per hour for each kind of caller:
 
@@ -254,7 +254,7 @@ Each check says in `stack/packages/ai/agentgateway/manifests/guardrails.yaml` wh
 | Any other ServiceAccount (dev and test agents, k8sgpt) | 60 (30) | 50,000 |
 | Everyone else let in (`platform-developer`, and the runtime's own calls) | 60 (30) | 100,000 |
 
-A caller over budget gets **429**. These limits are shared by everyone in the same row, and they count per gateway replica: exact today because the gateway runs one replica. [Use Adhar AI](/docs/guides/use-adhar-ai#step-6--set-a-budget) shows how to change them.
+A caller over budget gets **429**. These limits are shared by everyone in the same row, and they count per gateway replica. The count is exact today because the gateway runs one replica. [Use Adhar AI](/docs/guides/use-adhar-ai#step-6--set-a-budget) shows how to change them.
 
 ## API keys
 
@@ -288,7 +288,7 @@ An answer is only as good as what the agent knows. Before it answers, the runtim
 
 Where it is kept:
 
-- **Search index:** a Qdrant collection, `adhar_knowledge`, asked for as a platform `Vector`.
+- **Search index:** a Qdrant collection, `adhar_knowledge`, requested as a platform `Vector`.
 - **Knowledge graph:** how things connect, in the platform's shared Neo4j.
 - **Runtime state:** conversations, runs and tasks, in a PostgreSQL database, `adhar-ai-rag`.
 
@@ -308,7 +308,7 @@ Every AI call leaves a trail:
 | **Grafana → AI → Model Serving** | Your own models. See [Self-Hosted Models](/docs/core-concepts/models#monitoring) |
 | **Loki** | One audit line per tool call from each MCP server: the tool, its arguments (secrets hidden), the decision. Who asked is in the gateway's trace. See [MCP Servers → Audit and tracing](/docs/reference/mcp-servers#audit-and-tracing) |
 
-Traces leave the gateway once, through Alloy, which sends every span to Tempo and the spans that name a model on to Langfuse. Alerts fire when an `AgentWorkload` passes its declared budget, and when PR-Agent runs over its own.
+Traces leave the gateway once, through Alloy. Alloy sends every span to Tempo, and forwards the spans that name a model to Langfuse. Alerts fire when an `AgentWorkload` passes its declared budget, and when PR-Agent runs over its own.
 
 ## Security
 
@@ -341,7 +341,7 @@ Traces leave the gateway once, through Alloy, which sends every span to Tempo an
 - `adhar ai agent --mcp` treats some read tools as writes (`gitops_sync_status`, the `provision_*` reads) and refuses `gitops_propose_change`, because it expects a single `path` argument. Use the built-in tools, or the Console, for these
 - `adhar ai agent --mcp` treats `catalog_scaffold` as a read, so for a `platform-admin` it opens a pull request without asking, at any autonomy level
 - Tool calls through `https://mcp.<host>/mcp` have no rate limit or budget; the gateway's budgets cover model calls only. See [MCP Servers → Rate limits](/docs/reference/mcp-servers#rate-limits-and-budgets)
-- The nightly re-index Job cannot reach the gateway to embed new content in the current `adhar-ai` image. The runtime's own 30-minute refresh does that work meanwhile
+- In the current `adhar-ai` image, the nightly re-index Job cannot reach the gateway to embed new content. The runtime's own 30-minute refresh does that work meanwhile
 - When an MCP server restarts, the runtime keeps its old tool list until it restarts too: `kubectl -n adhar-system rollout restart deployment adhar-ai-runtime`
 - `docs_search` in the CLI works only when you run `adhar` inside a checkout of the Adhar repository
 - An `AgentWorkload`'s own `budget` is measured and alerted on, not enforced; its environment's gateway limits are what block

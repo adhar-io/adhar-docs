@@ -9,7 +9,7 @@ path: "/docs/platform-engineering/vs-devops"
 
 **Platform engineering keeps the ideas of DevOps working when you have many teams. It does not replace DevOps.** DevOps says the team that builds a service should also run it. It does not say what happens when fifty teams each have to run a full cloud stack on their own. Platform engineering fills that gap.
 
-Think of a town where every family must grow its own food. "Feed your own family" is a fine rule. But it works better when there is a shared market, so each family does not also have to run a farm.
+Think of a town where every family must grow its own food. "Feed your own family" is a fine rule. But it works better with a shared market, so each family does not also have to run a farm.
 
 This page covers what DevOps got right, where it struggled, where SRE fits, and how Adhar keeps ownership with the product team.
 
@@ -43,7 +43,7 @@ Platform engineering keeps all of these. A platform that breaks one of them is a
 
 ## Where it struggled
 
-"You build it, you run it" says who owns the service. It does not limit how much they have to own. On a cloud-native stack, each team quietly carries all of this:
+"You build it, you run it" says who owns the service. It does not limit how much that team has to own. On a cloud-native stack, each team quietly carries all of this:
 
 | Area | What the team carries |
 |---|---|
@@ -59,7 +59,7 @@ Three things make it worse:
 - **Each concern needs deep skill.** Few organisations can staff every team with experts in Kubernetes networking, supply-chain security and databases.
 - **It is extra load.** Almost none of it is the team's real work. See [What is Platform Engineering?](/docs/platform-engineering/what-is-platform-engineering).
 
-Teams do not refuse to own their services. They just own them slowly. Conventions drift, base images go stale, and knowledge leaves with one person.
+Teams do not refuse to own their services. They own them slowly. Conventions drift, base images go stale, and knowledge leaves with one person.
 
 ## The trap: the "DevOps team"
 
@@ -101,7 +101,7 @@ Teams still carry the pager for their own services. What changes is that the roa
 | "Platform engineering means going back to a central ops team." | A central ops team takes ownership away from product teams. A platform leaves ownership where it is and makes it cheaper. The test: is work a ticket, or something teams use without asking? |
 | "DevOps is dead." | Its ideas still stand. What aged is the idea that each team builds its own delivery stack |
 | "We'll rename the ops team." | A new name changes nothing. What changes things is a product with users, measured adoption, and no human in the common case |
-| "SRE and platform engineering are the same job." | One answers for reliability targets. The other for a product engineers choose to use |
+| "SRE and platform engineering are the same job." | One answers for reliability targets. The other answers for a product that engineers choose to use |
 
 ## How Adhar does this
 

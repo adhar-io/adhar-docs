@@ -7,7 +7,7 @@ path: "/docs/platform-engineering/golden-paths"
 
 # Golden Paths
 
-A *golden path* is **the supported, fastest way to do a task your teams do again and again**: start a new service, add a database, get a change to production. It is a recommended route, not a rule. Other routes stay allowed. This is the one the platform team built, watches and promises to keep working.
+A *golden path* is **the supported, fastest way to do a task your teams do again and again**: start a new service, add a database, get a change to production. It is a recommended route, not a rule. Other routes stay allowed, but this is the one the platform team built, watches and promises to keep working.
 
 Think of a marked trail in a park. You can walk anywhere you like. But the marked trail is cleared, signposted and looked after, so most people take it.
 
@@ -45,7 +45,7 @@ Four properties make the difference:
 1. **It is faster than building your own**, compared with a skilled engineer doing it by hand.
 2. **It stays supported and upgraded.** When base images, libraries and policies change, existing services get the change without each team copying it by hand.
 3. **It covers the whole life of a service**: the second deploy, the first incident, the dependency upgrade, the compliance question.
-4. **It has an escape hatch.** A service with a real reason to be different can leave without asking permission. It just gets less support.
+4. **It has an escape hatch.** A service with a real reason to be different can leave without asking permission. The only cost is less support.
 
 ## Golden path or golden cage
 

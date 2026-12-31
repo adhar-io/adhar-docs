@@ -193,7 +193,7 @@ The API server checks the shape and these rules when you apply a Model:
 - every pattern, range and list size in the tables above;
 - the `engineArgs` refusals above.
 
-A catalogue entry in `config.yaml`, and `adhar ai models add`, are checked by the CLI with more rules:
+The CLI checks a catalogue entry in `config.yaml`, and `adhar ai models add`, against more rules:
 
 | Rule | Message names |
 |---|---|
@@ -209,7 +209,7 @@ Then, before anything is built, each model is checked against Hugging Face. `adh
 
 - the repository or the revision does not exist, or the GGUF file is not in it;
 - the repository is **gated** and no token is configured (`ADHAR_HF_TOKEN`, the in-cluster `adhar-hf-token`, or the entry's own `tokenSecret`);
-- no models node can hold the model: its `minGPUMemory` is more than the GPU machine has, and its `minMemory` more than the CPU machine has.
+- no models node can hold the model: its `minGPUMemory` is more than the GPU machine has, and its `minMemory` is more than the CPU machine has.
 
 If Hugging Face cannot be reached, each of these becomes a warning and the catalogue's own values stand.
 
@@ -337,7 +337,7 @@ Every source is pinned to a commit. The built-in models also set `resources`: `q
 
 ## Models node pool
 
-A cloud `adhar up` with models on builds one node group, `models`, with `nodes` machines. Its machines carry the label `adhar.io/node-pool=models` and the taint `adhar.io/models=true:NoSchedule`; a GPU machine also carries `nvidia.com/gpu.present=true`. `nodeGroups` may not use the name `models`.
+On a cloud, `adhar up` with models on builds one node group, `models`, with `nodes` machines. Its machines carry the label `adhar.io/node-pool=models` and the taint `adhar.io/models=true:NoSchedule`; a GPU machine also carries `nvidia.com/gpu.present=true`. `nodeGroups` may not use the name `models`.
 
 | Cloud | CPU machine | GPU machines, smallest first | GPU quota | Disk |
 |---|---|---|---|---|
@@ -366,7 +366,7 @@ A cloud `adhar up` with models on builds one node group, `models`, with `nodes` 
 | `spec.autoscaling.modelPool.minNodes` | integer, at least `1` | `1` | The floor. `adhar up` sets it to `nodes` |
 | `spec.autoscaling.modelPool.maxNodes` | integer, at least `minNodes` | `minNodes` | The ceiling. `adhar up` sets it to `nodes` |
 
-The node autoscaler puts back a lost machine at the type `adhar up` chose (kept as `modelMachineType` in the `adhar-cluster-spec` ConfigMap), adds a machine only for a waiting model pod that accepts the pool's taint (a missing GPU counts), never removes a machine that serves a model, and never grows the general workers for a model pod. Its view is `status.autoscaling.modelPool` (`nodes`, `lastScaleUp`, `lastScaleDown`, `underutilizedSince`, `lastReason`), and its events are `ModelPoolScalingUp`, `ModelPoolScalingDown` and `ModelPool<action>Failed`.
+The node autoscaler puts back a lost machine at the type `adhar up` chose (kept as `modelMachineType` in the `adhar-cluster-spec` ConfigMap). It adds a machine only for a waiting model pod that accepts the pool's taint (a missing GPU counts). It never removes a machine that serves a model, and never grows the general workers for a model pod. Its view is `status.autoscaling.modelPool` (`nodes`, `lastScaleUp`, `lastScaleDown`, `underutilizedSince`, `lastReason`), and its events are `ModelPoolScalingUp`, `ModelPoolScalingDown` and `ModelPool<action>Failed`.
 
 `adhar cluster scale <cluster> --node-group models --workers <n>` resizes the pool by hand. When the pool's machine type was chosen by quota and the pool has no machine left, new machines take the worker size; the command warns you, so set `gpuMachineType` or `placement: cpu` first.
 
@@ -443,9 +443,9 @@ The Grafana dashboard **Model Serving** (folder **AI**, uid `adhar-ai-models`, C
 | `--dry-run` | `false` | Print the Model and create nothing |
 | `--skip-check` | `false` | Do not check the model against Hugging Face, for an offline mirror. Revisions must then be given |
 
-Before it creates anything, `add` checks the model against Hugging Face and against the models nodes the cluster already has, fills in `license`, `minMemory` and `minGPUMemory` from what it finds, and refuses a gated model while no token is configured. It labels the Model `app.kubernetes.io/managed-by: adhar-cli`.
+Before it creates anything, `add` checks the model against Hugging Face and against the models nodes the cluster already has. It fills in `license`, `minMemory` and `minGPUMemory` from what it finds, and refuses a gated model while no token is configured. It labels the Model `app.kubernetes.io/managed-by: adhar-cli`.
 
-Flags every `adhar ai` command takes that matter here:
+These flags, which every `adhar ai` command takes, matter here:
 
 | Flag | Default | What it does |
 |---|---|---|

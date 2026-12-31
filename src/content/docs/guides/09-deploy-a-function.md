@@ -9,7 +9,7 @@ path: "/docs/guides/deploy-a-function"
 
 A **function** is a small piece of code that runs only when something calls it, and scales down to zero pods when idle. You write the handler; the platform builds it, gives it an HTTPS address and scales it. In this guide you create one from a template, call it, watch it scale, add a schedule and an event trigger, and promote it to test and prod.
 
-It is for developers shipping their first function, and for platform engineers checking that Functions work end to end. [Functions](/docs/core-concepts/functions) explains the model, and the [Function API reference](/docs/reference/function-api) lists every field.
+This guide is for developers shipping their first function, and for platform engineers checking that Functions work end to end. [Functions](/docs/core-concepts/functions) explains the model, and the [Function API reference](/docs/reference/function-api) lists every field.
 
 ## What you'll build
 
@@ -37,7 +37,7 @@ On a laptop, turn on the Functions engine with `adhar stack enable knative dapr`
 
 ## Step 1 — Create the function
 
-The template makes the repository, the build and the delivery setup in one go. In the Console, open **Develop → Functions** and select **New function** (or **Create New**, filtered on **Functions (serverless)**). Pick **Function (Go)** and fill in the form:
+The template makes the repository, the build and the delivery setup in one step. In the Console, open **Develop → Functions** and select **New function** (or **Create New**, filtered on **Functions (serverless)**). Pick **Function (Go)** and fill in the form:
 
 | Page | Field | Value for this guide |
 |---|---|---|
@@ -322,7 +322,7 @@ Merge the pull request. **The change reaches prod with the next promotion into p
 kubectl -n test get functions.platform.adhar.io thumbnails
 ```
 
-**Prod needs a Release.** A `Release` is a recorded, manual approval to move one build into one environment. Prod takes only Freight that test has checked. Find the Freight name with `kargo get freight --project adhar` (use the name, the long hash, not its alias), then write:
+**Prod needs a Release.** A `Release` is a recorded, manual approval to move one build into one environment. Prod takes only Freight that test has checked. Find the Freight name with `kargo get freight --project adhar` (use the name, which is the long hash, not its alias), then write:
 
 ```yaml
 apiVersion: platform.adhar.io/v1alpha1

@@ -16,7 +16,8 @@ Use it when you need to follow one request across several services, and when a c
 | | |
 |---|---|
 | Artifact | `com.adhar.kit:adhar-kit-logging` (Java package `com.adhar.adharkit.logging`) |
-| Turn on/off | `adhar.logging.enabled` (default `true`) turns the module off. `adhar.kit.modules.logging` (default `true`) controls `adhar.getLogging()`; when `false`, that call throws `IllegalStateException` |
+| Module toggle | `adhar.kit.modules.logging` (default `true`) controls `adhar.getLogging()`; when `false`, that call throws `IllegalStateException` |
+| Module switch | `adhar.logging.enabled` (default `true`) turns the whole module on or off |
 | Facade | `adhar.getLogging()` returns a `LoggingFacade` named after `AdharFacade`. For your own logger name use `LoggingFacade.getLogger(MyClass.class)`. Beans you can inject: `AdharLogger`, `AppLogEventPublisher`, `BusinessEventLogger`, `AuditEventLogger`, `PerformanceLogger`, `BatchJobLogger`, `LogDataMasker` |
 | Dependencies | Required: `adhar-kit-commons`, Logback, `logstash-logback-encoder`, Jackson, Spring AOP, AspectJ. No Janino. Optional: Spring Boot, Spring Web MVC, Spring Security (user context), Micrometer Tracing Brave bridge (trace ids) |
 | Frameworks | Spring Boot: everything on this page (`AdharLoggingAutoConfiguration`, bundled `logback-spring.xml`). Quarkus (4.0+), Micronaut, Helidon and Vert.x: a `LoggingService` adapter for plain logging and MDC only. No aspects, events, filters or masking |
@@ -91,7 +92,7 @@ public class OrderService {
 nkc-logging-paths
 ```
 
-Log data takes one of two paths.
+Log data takes one of two paths. A request filter sets the context that both paths read.
 
 - **SLF4J path (normal log lines).** Your log statements, and the `@Loggable`, `@LogExecutionTime`, `@LogExceptions`, `@Audit` and `@LogMetrics` annotations, write to SLF4J. `MaskingJsonEncoder`, set up in the module's `logback-spring.xml`, hides secrets in the message, sensitive MDC keys and exception messages as each line is written.
 - **Event path (structured events).** `@BusinessEvent`, `@LogOperation`, `@TrackPerformance`, `@LogBatchJob`, the typed event loggers and `RestApiLoggingFilter` build an `AppLogEvent`. `AppLogEventPublisher` fills `correlationId`, `traceId`, `spanId`, `userId` and `tenantId` from the MDC. It masks the message, error message and metadata with `LogDataMasker`. Then it calls every `AppLogEventSink` bean. The default `Slf4jAppLogEventSink` logs the event as JSON on the logger `ADHAR_EVENT.<TYPE>` at the event's severity.
@@ -232,38 +233,38 @@ All keys are under `adhar.logging`. The bundled `logback-spring.xml` reads the `
 | `masking.enabled` | boolean | `true` | Turns `LogDataMasker` on or off; also creates the `MaskingJsonEncoder` bean |
 | `masking.strategy` | `FULL` \| `PARTIAL` \| `HASH` | `FULL` | How the event path hides a value. `PARTIAL` keeps the last 4 characters of values longer than 8. `HASH` writes `sha256:` + 16 hex characters |
 | `masking.additional-keys` | Set&lt;String&gt; | empty | More keys to hide (event path) |
-| `masking.mask-credit-cards` / `mask-ssn` / `mask-emails` | boolean | `true` / `true` / `false` | Hide values that look like these (event path) |
+| `masking.mask-credit-cards` / `mask-ssn` / `mask-emails` | boolean | `true` / `true` / `false` | Hides values that look like these (event path) |
 | `masking.custom-patterns` | List&lt;String&gt; | empty | Your own regexes to hide (event path) |
-| `mdc.enabled` | boolean | `true` | Create `MdcLoggingFilter` (servlet apps) |
+| `mdc.enabled` | boolean | `true` | Creates `MdcLoggingFilter` (servlet apps) |
 | `mdc.include-correlation-id` / `include-user-info` / `include-tenant-id` / `include-session-id` / `include-request-id` | boolean | `true` | Which MDC fields to set |
 | `mdc.correlation-id-field` / `user-id-field` / `tenant-id-field` / `session-id-field` / `request-id-field` | String | `correlationId` / `userId` / `tenantId` / `sessionId` / `requestId` | MDC key names. The correlation field is also the request and response header name |
-| `tracing.enabled` | boolean | `true` | Copy trace ids into the MDC |
+| `tracing.enabled` | boolean | `true` | Copies trace ids into the MDC |
 | `tracing.include-trace-id` / `include-span-id` / `include-parent-id` / `include-sampled` | boolean | `true` | Which trace fields to set |
 | `tracing.trace-id-field` / `span-id-field` / `parent-id-field` / `sampled-field` | String | `traceId` / `spanId` / `parentId` / `sampled` | MDC key names |
 | `rest-api.enabled` | boolean | `true` | `RestApiLoggingFilter`: one `API` event per request |
 | `rest-api.interceptor-enabled` | boolean | `true` | `RestApiLoggingInterceptor`: one DEBUG `API` event per controller call |
-| `rest-api.include-headers` / `include-request-payload` / `include-response-payload` | boolean | `false` | Record headers and bodies (masked) |
-| `rest-api.include-query-string` | boolean | `true` | Record the query string |
+| `rest-api.include-headers` / `include-request-payload` / `include-response-payload` | boolean | `false` | Records headers and bodies (masked) |
+| `rest-api.include-query-string` | boolean | `true` | Records the query string |
 | `rest-api.max-payload-length` | int | `2048` | How many body characters to keep |
 | `rest-api.slow-request-threshold-ms` | long | `3000` | Slower requests are logged at WARN |
 | `rest-api.exclude-paths` | List&lt;String&gt; | `/actuator/**`, `/health/**`, `/static/**`, `/webjars/**`, `/favicon.ico` | Paths (Ant patterns) to skip |
 | `rest-api.masked-headers` | Set&lt;String&gt; | `authorization`, `cookie`, `set-cookie`, `proxy-authorization`, `x-api-key` | Headers that are always hidden |
-| `performance.enabled` | boolean | `true` | Create `PerformanceLogger` |
+| `performance.enabled` | boolean | `true` | Creates `PerformanceLogger` |
 | `performance.slow-threshold-ms` | long | `1000` | Slow operations are logged at WARN |
-| `performance.log-all-operations` | boolean | `false` | Write a DEBUG event for every timed operation |
-| `batch.enabled` | boolean | `true` | Create `BatchJobLogger` |
+| `performance.log-all-operations` | boolean | `false` | Writes a DEBUG event for every timed operation |
+| `batch.enabled` | boolean | `true` | Creates `BatchJobLogger` |
 | `batch.progress-log-interval` | long | `1000` | Items between `PROGRESS` events |
 | `batch.max-item-errors-logged` | int | `10` | Most `ITEM_FAILED` events per run |
-| `audit.enabled` | boolean | `true` | Create `AuditEventLogger` |
-| `audit.include-changes` | boolean | `true` | Keep the before/after values from `change(...)` |
+| `audit.enabled` | boolean | `true` | Creates `AuditEventLogger` |
+| `audit.include-changes` | boolean | `true` | Keeps the before/after values from `change(...)` |
 | `console.enabled` / `console.json` | boolean | `true` / `true` | Console output; JSON or plain text |
 | `file.enabled` / `file.json` | boolean | `true` / `true` | Rolling file `<logging.file.path>/<spring.application.name>.json.log` (path default `logs`) |
 | `file.max-size` / `max-history` / `total-size-cap` | String / int / String | `100MB` / `7` / `1GB` | When files roll over and how many to keep |
 | `async.queue-size` / `discarding-threshold` / `max-flush-time` | int | `1024` / `0` / `1000` | Queue in front of the file output |
-| `json-encoder.include-mdc` | boolean | `true` | Write MDC fields into each JSON line |
+| `json-encoder.include-mdc` | boolean | `true` | Writes MDC fields into each JSON line |
 | `json-encoder.*-field-name` | String | `timestamp`, `level`, `logger`, `thread`, `message`, `exception` | JSON field names |
-| `logstash.enabled` / `host` / `port` / `tcp` | boolean / String / int / boolean | `false` / `localhost` / `5000` / `true` | Send to Logstash (masked) |
-| `syslog.enabled` / `host` / `port` / `facility` | boolean / String / int / String | `false` / `localhost` / `514` / `LOCAL0` | Send to syslog (**not** masked) |
+| `logstash.enabled` / `host` / `port` / `tcp` | boolean / String / int / boolean | `false` / `localhost` / `5000` / `true` | Sends to Logstash (masked) |
+| `syslog.enabled` / `host` / `port` / `facility` | boolean / String / int / String | `false` / `localhost` / `514` / `LOCAL0` | Sends to syslog (**not** masked) |
 | `levels.use-environment-specific` | boolean | `true` | Per-profile levels for `org.springframework`, `org.hibernate`, `com.adhar.adharkit` under profiles `dev,default`, `test`, `prod,staging` |
 
 > **Note:** `graylog.*`, `levels.root` and `levels.packages` are accepted but nothing reads them. Set root and package levels with Spring Boot's `logging.level.*`.
@@ -272,7 +273,7 @@ All keys are under `adhar.logging`. The bundled `logback-spring.xml` reads the `
 
 - **Output.** JSON lines on stdout and in the rolling file carry `app_name` (`spring.application.name`), `env` (`adhar.environment`, default `local`) and the MDC. Route the `ADHAR_EVENT.*`, `AUDIT.*` and `METRICS.*` loggers with normal logback configuration.
 - **Events are sent on your thread.** `publish` runs every sink in order on the calling thread, so a slow sink slows the business method. If a sink throws, the error is logged at WARN and the next sink still runs.
-- **A full file queue waits, it does not drop.** `discarding-threshold: 0` means a full queue blocks the thread that logs. A stuck disk can stall request threads. Console output is written directly, with no queue.
+- **A full file queue waits; it does not drop.** `discarding-threshold: 0` means a full queue blocks the thread that logs. A stuck disk can stall request threads. Console output is written directly, with no queue.
 - **Logging errors stay out of your code.** Sink errors are swallowed, JSON conversion falls back to `toString()`, and annotations rethrow only the method's own exception.
 - **Volume per request.** With the defaults, every HTTP request that is not excluded writes an INFO `API` event and a DEBUG handler event.
 - **No health check or metrics.** `PerformanceLogger.snapshot()` and `logSummary()` give in-memory stats per operation. `@LogMetrics` writes log lines, not Micrometer meters. Use [Metrics](/adhar-kit/modules/metrics) for counters.

@@ -57,7 +57,7 @@ While you work on one module, build only that module and what it needs:
 
 ## The reactor layout
 
-The root `pom.xml` (`com.adhar.kit:adhar-kit:0.1.0`) lists the modules but is not their parent. Every module inherits `adhar-kit-parent`. That parent inherits `spring-boot-starter-parent` and holds the Java version, plugin settings, Enforcer rules and the coverage rule. Plugins that Spring Boot already manages (compiler, Surefire, Failsafe, Enforcer, source, Javadoc, deploy) take Boot's versions; the parent only versions the rest, such as JaCoCo and the release and GPG plugins.
+The root `pom.xml` (`com.adhar.kit:adhar-kit:0.1.0`) lists the modules but is not their parent. Every module inherits `adhar-kit-parent`. That parent inherits `spring-boot-starter-parent` and holds the Java version, plugin settings, Enforcer rules and the coverage rule. Plugins that Spring Boot already manages (compiler, Surefire, Failsafe, Enforcer, source, Javadoc, deploy) take Boot's versions; the parent versions only the rest, such as JaCoCo and the release and GPG plugins.
 
 ```text
 adhar-kit/                     reactor root: <modules> list, release and coverage profiles
@@ -97,7 +97,7 @@ adhar-kit/                     reactor root: <modules> list, release and coverag
 ```
 
 - Surefire runs with `-Xmx1024m` and `junit.jupiter.execution.timeout.default = 5 m`. A test that hangs fails its module instead of blocking the build.
-- Test methods do not run at the same time, because facades, log capture and meter registries are shared by the whole process. Speed comes from building modules in parallel, and from running test classes in separate JVMs: `surefire.forkCount` is 1 per module and 4 in `adhar-kit-batch`. Override it with `-Dsurefire.forkCount=N`.
+- Test methods do not run at the same time, because facades, log capture and meter registries are shared by the whole process. Speed comes from building modules in parallel and from running test classes in separate JVMs: `surefire.forkCount` is 1 per module and 4 in `adhar-kit-batch`. Override it with `-Dsurefire.forkCount=N`.
 - **`-Pfast`** is for the loop while you work. It skips the container tests, the `*IT` classes and the coverage check. Name a TestContainers test class `*TestContainerTest` so that `-Pfast` leaves it out. The full build is still what CI runs.
 - Run one Maven build at a time in a checkout. A second build's `clean` deletes the first one's `target/` directory.
 - Integration tests use TestContainers and need a running Docker daemon.
@@ -126,7 +126,7 @@ open adhar-kit-cache/target/site/jacoco/index.html
 
 ### Adding a module
 
-Steps 7 to 11 make the module reachable. Skip one and the module builds, but nothing can use it. A module that stays out of the starter, as `adhar-kit-temporal` does, skips steps 9 to 11.
+Steps 7 to 11 make the module reachable. If you skip one, the module still builds, but nothing can use it. A module that stays out of the starter, as `adhar-kit-temporal` does, skips steps 9 to 11.
 
 1. Create `adhar-kit-<name>/`.
 2. Add a `pom.xml` whose parent is `adhar-kit-parent`.

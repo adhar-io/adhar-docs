@@ -108,10 +108,10 @@ Design turns needs into a plan you can build: the parts, the security model, whe
 Adhar turns **design rules into code**. Instead of a review that a service passes or fails, the platform enforces the decision:
 
 - A self-service infrastructure contract is a Crossplane **XRD** (an API definition). Each way of fulfilling it is a **Composition**. The control plane ships more than 40 XRDs (`kubectl get xrd` lists them on your cluster). See [Control Plane](/docs/core-concepts/control-plane).
-- An architecture rule is a **Kyverno** policy. Policies are Kyverno's CEL types, such as `ValidatingPolicy`. In the production profile, `adhar-kyverno-policies` holds the baseline (the Pod Security Standards Baseline rules, in Audit mode). `adhar-policy-packs` holds more packs you can turn on, and is off by default. When an Enforce-mode policy rejects a workload, the message names the policy.
+- An architecture rule is a **Kyverno** policy. Policies use Kyverno's CEL types, such as `ValidatingPolicy`. In the production profile, `adhar-kyverno-policies` holds the baseline (the Pod Security Standards Baseline rules, in Audit mode). `adhar-policy-packs` holds more packs you can turn on, and is off by default. When an Enforce-mode policy rejects a workload, the message names the policy.
 - A limit between teams is a quota. `adhar-tenant-quotas` (production profile) caps a team's total across its projects. Each limit is keyed `<organisation>.<team>`, such as `acme.payments`.
 
-A rule written this way is a normal manifest. The `CompliancePolicy` API offers Kyverno rules, in audit or enforce mode, the same way you request a database. Its default Composition is `compliancepolicy-local`, and `examples/compliance-policy.yaml` in the platform repo is a working request. Look at the API before you write one:
+A rule written this way is a normal manifest. The `CompliancePolicy` API lets you request Kyverno rules, in audit or enforce mode, the same way you request a database. Its default Composition is `compliancepolicy-local`, and `examples/compliance-policy.yaml` in the platform repo is a working request. Look at the API before you write one:
 
 ```bash
 kubectl explain compliancepolicies.platform.adhar.io.spec.parameters   # the fields you can set
@@ -171,7 +171,7 @@ spec:
       matchLabels:
         provider: local
   parameters:
-    project: default
+    project: default                # the Project it belongs to; default is the platform project, adhar
     source:                         # where the deploy manifests live
       repoURL: https://gitea.cloud.adhar.io/adhar/payments-api.git
       path: deploy
@@ -184,9 +184,9 @@ spec:
     # application-multienv, which wires in Kargo promotion.
 ```
 
-A promotion is also an object: a `Release` moves one piece of freight into one environment. So "what is in production, and how did it get there?" is answered by a list of commits and `Release` objects.
+A promotion is also an object: a `Release` moves one piece of freight into one environment. So a list of commits and `Release` objects answers "what is in production, and how did it get there?"
 
-> **Note:** Nothing is deployed by hand. Argo CD self-heals, so a change made directly on the cluster is put back.
+> **Note:** Nothing is deployed by hand. Argo CD self-heals, so it reverts a change made directly on the cluster.
 
 **Done when** you can rebuild production from Git alone, and a rollback is a revert.
 
@@ -217,7 +217,7 @@ Decide closes the loop. It turns what Discover found into commitments: what to i
 
 - Metabase for reports over the platform's databases
 - PostHog for product analytics
-- `adhar-cost-governance`, which turns OpenCost metrics into budgets with alerts at 80% and 100%. `adhar cost` reads these budgets, so spend reports to teams (showback) and alerts use the same number.
+- `adhar-cost-governance`, which turns OpenCost metrics into budgets with alerts at 80% and 100%. `adhar cost` reads these budgets, so the spend reports sent to teams (showback) and the alerts use the same number.
 - `adhar compliance export`, which writes your control status as Markdown or JSON evidence
 - the scorecard summary, a view of production readiness across all services
 - the lakehouse stack (Trino, MLflow, OpenMetadata), when decisions need more than dashboards
@@ -243,7 +243,7 @@ Not every package is on in every profile. See [Platform Services](/docs/core-con
 |---|---|---|
 | The same design decision is argued again in every review | The rule lives in a document, not in the platform | Write it as a Composition, a Kyverno policy or a quota |
 | Deployments nobody can trace to a change | Someone changed the cluster directly | Revert it (Argo CD already has), then make the change in Git |
-| Dashboards exist but no decision ever comes from them | Discover makes signals, but no Decide step uses them | Attach a budget, a scorecard threshold or a review to the signal |
+| Dashboards exist but no decision ever comes from them | Discover produces signals, but no Decide step uses them | Attach a budget, a scorecard threshold or a review to the signal |
 | `no matches for kind "CompositeProject"` | The `Composite*` kinds were renamed and have no aliases | Use `kind: Project` (likewise `Application`, `Database`) |
 | A service reaches production with no owner | Define was skipped: the namespace existed before the project | Create the `Project`; the namespaces, quotas and repository follow |
 

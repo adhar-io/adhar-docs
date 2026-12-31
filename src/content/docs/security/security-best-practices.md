@@ -35,10 +35,10 @@ Three boundaries matter most:
 | Boundary | What holds it | What to know |
 |---|---|---|
 | **The edge** | The Cilium Gateway is the only public way in. Every platform UI sits behind Keycloak single sign-on (an oauth2-proxy where the app has no built-in OIDC) | The Kubernetes API is not exposed through the Gateway. Limiting where it *is* reachable is your job (step 9 of the checklist) |
-| **The platform plane** | `adhar-system`, where the control plane lives, is left out of the supply-chain policies, so switching them to Enforce cannot stop the platform | So those admission policies do not protect that namespace. RBAC and network policy must |
+| **The platform plane** | `adhar-system`, where the control plane lives, is left out of the supply-chain policies, so switching them to Enforce cannot stop the platform | Those admission policies therefore do not protect that namespace. RBAC and network policy must |
 | **The team namespace** | A team's rights come from its `Project` and cover only that project's namespaces. Incoming traffic is allowed only from pods in the same namespace and from `adhar-system` | Outgoing traffic is not limited. Test the boundary by impersonation (see [Identity and access](#identity-and-access)) |
 
-Pod-to-pod identity is **not** a boundary, on purpose. There is no SPIFFE/SPIRE and no platform mutual TLS between pods. So two pods that can reach each other cannot prove who they are. Use network policy to control who can connect, and mutual TLS in the app where you need proof of identity.
+Pod-to-pod identity is **not** a boundary, on purpose. There is no SPIFFE/SPIRE and no platform mutual TLS between pods, so two pods that can reach each other cannot prove who they are. Use network policy to control who can connect, and mutual TLS in the app where you need proof of identity.
 
 ## Threat model
 
@@ -82,7 +82,7 @@ The realm setup enforces these on every profile:
 | Reserved addresses | `@local.domain` and `*.invalid` are refused | Those addresses belong to Gitea's admin and the delivery bots |
 | Email verification and password reset | On only when mail is set up | Neither works without mail. The Console's Settings → Email writes Secret `adhar-system/adhar-smtp`, and the realm follows it within five minutes |
 
-The test users `user1` and `user2` exist only on the local profile. On any other profile, the Keycloak setup job does not create them, disables any an earlier release left with its first password, and `adhar get secrets` does not print them.
+The test users `user1` and `user2` exist only on the local profile. On any other profile, the Keycloak setup job does not create them, and it disables any that an earlier release left with its first password. `adhar get secrets` does not print them either.
 
 ### Bootstrap credentials
 
@@ -148,7 +148,7 @@ Give Crossplane cloud access through IRSA, Workload Identity or Managed Identity
 
 **OpenBao is the secrets backend in the production profile** (`security/openbao`). It is off in the local profile. The `vault` package is the alternative and is off in both profiles. Only one may be on, because both create the `ClusterSecretStore` named `vault` and a `Service/vault`.
 
-Nothing that reads secrets needs to know which one runs. The store keeps the name `vault`, and a `Service/vault` in `adhar-system` points at the OpenBao pods. So anything using `vault.adhar-system.svc.cluster.local:8200` keeps working.
+Nothing that reads secrets needs to know which one runs. The store keeps the name `vault`, and a `Service/vault` in `adhar-system` points at the OpenBao pods, so anything using `vault.adhar-system.svc.cluster.local:8200` keeps working.
 
 > **Warning:** The two backends do not have the same protections. Only the OpenBao setup creates the `tenant` role, the `tenant-secrets` policy and the deny rules below. On the `vault` backend, none of them exist.
 
@@ -193,11 +193,11 @@ spec:
       remoteRef: { key: tenants/my-team/myapp/config, property: password }
 ```
 
-The `tenant` role carries a policy, `tenant-secrets`. It allows read on `secret/data/tenants/<namespace>/*` and read/list on `secret/metadata/tenants/<namespace>/*`. OpenBao fills in `<namespace>` from the ServiceAccount's own verified token. So a namespace can read only its own path. [Manage Secrets End to End](/docs/guides/manage-secrets) walks through it step by step.
+The `tenant` role carries a policy, `tenant-secrets`. It allows read on `secret/data/tenants/<namespace>/*` and read/list on `secret/metadata/tenants/<namespace>/*`. OpenBao fills in `<namespace>` from the ServiceAccount's own verified token, so a namespace can read only its own path. [Manage Secrets End to End](/docs/guides/manage-secrets) walks through it step by step.
 
 ### The platform's stores serve the platform only
 
-External Secrets adds `create` on `ExternalSecret` and `SecretStore` to the built-in `edit` and `admin` roles. So every member of a `ws-team-<org>.<team>` group can create one in their team's namespaces. A `ClusterSecretStore` with no `conditions` would serve that ExternalSecret, whatever it asked for. So the shipped stores are limited by namespace name or label:
+External Secrets adds `create` on `ExternalSecret` and `SecretStore` to the built-in `edit` and `admin` roles, so every member of a `ws-team-<org>.<team>` group can create one in their team's namespaces. A `ClusterSecretStore` with no `conditions` would serve that ExternalSecret, whatever it asked for. So the shipped stores are limited by namespace name or label:
 
 ```diagram
 nop-secret-stores
@@ -214,7 +214,7 @@ nop-secret-stores
 - **Organisation stores** (`tenant-<org>`) are created with each `Organisation`. A team `Bucket` or `Secret` of `type: external` reads through its own organisation's store, never another's.
 - **No shared store serves team namespaces.** Backups, Kargo's Git and registry logins, buckets and queues in a team namespace all read through their organisation's `tenant-<org>` store. No team namespace can reach a platform admin login such as RustFS's root or the Gitea and Harbor admins.
 
-The platform sets the `adhar.io/plane` label when it creates a namespace. A namespace-level role cannot change that label, because namespaces are cluster-level objects. But whoever controls the manifests Argo CD applies for a namespace can set it. So treat those repositories as part of the boundary.
+The platform sets the `adhar.io/plane` label when it creates a namespace. A namespace-level role cannot change that label, because namespaces are cluster-level objects. However, whoever controls the manifests that Argo CD applies for a namespace can set it, so treat those repositories as part of the boundary.
 
 A platform built before these limits existed gets them with `adhar upgrade`.
 
@@ -242,9 +242,9 @@ From a team namespace, each attempt should end as shown. Run them again after an
 | Read another team's path | Blocked | OpenBao: permission denied |
 | Read the break-glass passwords (own store or `vault`) | Blocked | The store refuses the namespace / the policy denies |
 | Read an `adhar-system` Secret through `platform` | Blocked | The store refuses the namespace |
-| Read a key that is not allowed through a narrow store | Blocked | Kubernetes RBAC `resourceNames` |
-| Use a narrow store from an unlabelled namespace | Blocked | The store's namespace selector |
-| `root-creds` / `gitea-ci-creds` through the right narrow store | Synced | Intended platform use |
+| Read any Secret other than `tenant-<org>-delivery` through the organisation's store | Blocked | Kubernetes RBAC `resourceNames` |
+| Use another organisation's `tenant-<org>` store | Blocked | The store's namespace selector |
+| Read the organisation's own delivery credentials through its `tenant-<org>` store | Synced | Intended platform use |
 
 Check what a team can do in its namespace, and that the platform store refuses it:
 
@@ -257,7 +257,6 @@ kubectl get clustersecretstore vault -o jsonpath='{.spec.conditions}{"\n"}'
 
 > **Warning:** What the boundary does not cover:
 >
-> - **Every `workload` and `preview` namespace can use the narrow stores**, PR previews included. `root-creds` is the RustFS **root** login. The suggested next step is a separate, limited object-storage user per database.
 > - **`platform-developer` and `platform-viewer` can still read every team's secrets** under `secret/`, `tenants/…` included.
 > - **Cluster-wide `edit` is outside it.** `platform-developer` holds `edit` cluster-wide, which already reads Secrets in `adhar-system` directly. External Secrets also adds `create` on `ClusterSecretStore` to `edit`, so anyone with cluster-wide `edit` can create a new, unlimited store.
 > - **The namespace is the unit of trust.** Whoever runs a namespace can read everything under `secret/tenants/<that namespace>/`.
@@ -277,7 +276,7 @@ kubectl get clustersecretstore vault -o jsonpath='{.spec.conditions}{"\n"}'
          }
    ```
 
-   The manifests are pre-rendered, so re-run `generate-manifests.sh`, then `adhar upgrade`. Re-initialise OpenBao, and check no unseal material is left in the cluster.
+   The manifests are pre-rendered, so re-run `generate-manifests.sh`, then `adhar upgrade`. Re-initialise OpenBao, and check that no unseal material is left in the cluster.
 
 2. **etcd encryption at rest.** Without it, a stolen disk or snapshot gives up every Secret in plain text. On managed offerings, check the provider's default.
 
@@ -335,13 +334,13 @@ validationFailureActionByPolicy:
 
 **Check:** before `adhar upgrade`, that policy in `manifests/install.yaml` reads `validationActions: [Deny]` instead of `[Audit]`.
 
-Falco and Tetragon (production profile) watch what running containers do. They report, they do not block, so someone needs to review what they find.
+Falco and Tetragon (production profile) watch what running containers do. They report but do not block, so someone needs to review what they find.
 
 ## AI agents
 
 [Adhar AI](/docs/core-concepts/adhar-ai) is on in the production profile. Its safety does not rest on the model behaving well. It rests on what the agent is *able* to do:
 
-- **No path to apply.** The `adhar-ai` ServiceAccount can only get, list and watch, and cannot read Secrets other than its own two. No tool can apply, patch, delete, restart or sync. The only write is a Gitea pull request opened by `adhar-ai-bot`, in the `packages` or `environments` repository.
+- **No path to apply.** The `adhar-ai` ServiceAccount can only get, list and watch, and cannot read Secrets other than its own two. No tool can apply, patch, delete, scale, restart or sync. The only write is a Gitea pull request opened by `adhar-ai-bot`, in the `packages` or `environments` repository.
 - **Writes need an admin.** The gateway lets only `platform-admin` call write tools, and the agent runtime holds everyone else at `read-only`.
 - **One door for AI traffic.** Every model call and every shared tool call passes the AI gateway, which checks a token on every request, masks credentials in prompts, and counts budgets.
 - **Keys stay server-side.** Provider keys live in OpenBao and reach only the gateway.
@@ -363,7 +362,7 @@ Work through this in order; later steps assume earlier ones. You need cluster-ad
 
 1. **Check SSO** for a non-admin user in Argo CD. If group mapping is broken, step 2 locks you out.
 2. **Rotate the day-0 passwords.** Check with `kubectl -n adhar-system get secret bootstrap-credentials-rotated`.
-3. **Turn on KMS auto-unseal.** Re-initialise the backend, and check no unseal material is left in `openbao-keys`.
+3. **Turn on KMS auto-unseal.** Re-initialise the backend, and check that no unseal material is left in `openbao-keys`.
 4. **Turn on etcd encryption at rest** (or check the managed provider's default).
 5. **Turn on API-server OIDC** as a day-2 change. Test with a kubeconfig that holds only a token. A check that passes with your normal kubeconfig proves nothing.
 6. **Replace the cluster-wide `edit` binding** if developers should not read Secrets.

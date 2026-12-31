@@ -7,7 +7,7 @@ path: "/adhar-kit/modules/temporal"
 
 # Temporal
 
-`adhar-kit-temporal` connects a Spring Boot service to the Temporal that the Adhar platform runs. [Temporal](https://temporal.io) is an engine for **durable workflows**: code that keeps its place through crashes, restarts and long waits, because every step it takes is recorded. The module reads the connection the platform hands the pod, verifies the server over TLS, sends a Keycloak token on every call, and shuts workers down cleanly.
+`adhar-kit-temporal` connects a Spring Boot service to the Temporal server that the Adhar platform runs. [Temporal](https://temporal.io) is an engine for **durable workflows**: code that keeps its place through crashes, restarts and long waits, because every step it takes is recorded. The module reads the connection the platform hands the pod, verifies the server over TLS, sends a Keycloak token on every call, and shuts workers down cleanly.
 
 A few terms first:
 
@@ -26,7 +26,7 @@ Why use the module instead of Temporal's Spring Boot starter alone? On the platf
 |---|---|
 | **Artifact** | `com.adhar.kit:adhar-kit-temporal` |
 | **Facade** | None, and no `adhar.kit.modules` gate. You inject Temporal's `WorkflowClient` and the kit's `AdharDurableWorkflows` |
-| **In the starter** | No. It brings gRPC and the Temporal SDK with it, so a service that wants it adds it |
+| **In the starter** | No. The module brings gRPC and the Temporal SDK with it, so a service that needs the module adds it explicitly |
 | **Active when** | The module is on the classpath. `adhar.temporal.enabled: false` turns all of it off |
 | **Brings** | `io.temporal:temporal-spring-boot-starter`. `adhar-kit-bom` imports `temporal-bom` 1.41.1 for the version |
 | **Configuration** | `adhar.temporal.*` for the kit, `spring.temporal.*` for Temporal's starter |
@@ -46,7 +46,7 @@ Why use the module instead of Temporal's Spring Boot starter alone? On the platf
 
 With `adhar-kit-bom` imported, leave out the version. The module does not depend on any other kit module, so it also works without `adhar-kit-starter`.
 
-Then tell the service where Temporal is when it runs on your laptop. On the platform the same keys come from the environment:
+Then tell the service where to find Temporal when it runs on your laptop. On the platform the same keys come from the environment:
 
 ```properties
 spring.temporal.connection.target=${ADHAR_TEMPORAL_ADDRESS:localhost:7233}
@@ -110,7 +110,7 @@ The service fails at start-up, with one message that names every problem, when i
 | Half an OIDC client | A token URL (or issuer) needs a whole credential: a client id with its secret file, or an assertion file. A client id without a secret file, or the reverse, is refused even beside an assertion file |
 | OIDC without TLS | The token would cross the network in clear text |
 | TLS without a CA file | The server's certificate could not be verified |
-| A negative `adhar.temporal.shutdown-timeout` | |
+| A negative `adhar.temporal.shutdown-timeout` | A wait cannot be shorter than nothing. The value must be zero or more |
 
 ## Tokens and TLS
 
@@ -120,7 +120,7 @@ The service fails at start-up, with one message that names every problem, when i
 
 - **One token is kept and reused.** A new one is fetched `refresh-before-expiry` (default `60s`) before the expiry time written in the token itself.
 - **Credentials are files, read again on every refresh.** A rotated secret is picked up without a restart.
-- **A short Keycloak outage is survived.** If a refresh fails while the current token is still valid, that token keeps being used. Once it has expired, the call fails with the token endpoint's status and error code.
+- **A short Keycloak outage is survived.** If a refresh fails while the current token is still valid, the module keeps using that token. Once it has expired, the call fails with the token endpoint's status and error code.
 - **Secrets stay out of logs.** No credential and no response body is ever logged or put in an error message.
 
 There are two ways to prove who the service is. With `client-assertion-file`, the service sends its Kubernetes ServiceAccount token, so there is no secret to store or rotate. With `client-id` and `client-secret-file`, it sends a client secret. When both are set, the ServiceAccount token is tried first on every refresh. The secret is the fallback if that file is missing or Keycloak refuses it.
@@ -134,7 +134,7 @@ A **search attribute** is a label on a workflow run that you can filter by. The 
 | `AdharApplication` | `spring.application.name` |
 | `AdharEnvironment` | `ADHAR_ENVIRONMENT`, else `POD_NAMESPACE`, else `local` |
 
-A value you set on the start yourself is kept. By default the attributes are added only when OIDC is configured, which means on the platform. The platform registers both attributes in every Temporal namespace it creates. A local development server has not, and would reject a start that names them.
+A value you set on the start yourself is kept. By default the attributes are added only when OIDC is configured, which means on the platform. The platform registers both attributes in every Temporal namespace it creates. A local development server has not registered them, and would reject a start that names them.
 
 ## Shutdown, readiness and metrics
 
@@ -209,7 +209,7 @@ adhar:
 | `adhar.temporal.task-queue` | — | The worker's task queue |
 | `adhar.temporal.mode` | `worker` | `worker` or `client` |
 | `adhar.temporal.shutdown-timeout` | `45s` | How long running tasks get after polling stops |
-| `adhar.temporal.jackson3` | `false` | Use the SDK's Jackson 3 JSON converter for payloads. See the warning below |
+| `adhar.temporal.jackson3` | `false` | Uses the SDK's Jackson 3 JSON converter for payloads. See the warning below |
 | `adhar.temporal.tls.enabled` | `false` | TLS to the Temporal server |
 | `adhar.temporal.tls.server-name` | — | The name the server's certificate must carry |
 | `adhar.temporal.tls.ca-file` | — | The CA bundle (PEM) to trust |
@@ -218,10 +218,10 @@ adhar:
 | `adhar.temporal.oidc.client-id` | — | The service's Keycloak client |
 | `adhar.temporal.oidc.client-secret-file` | — | File with the client secret. Read again on every refresh |
 | `adhar.temporal.oidc.client-assertion-file` | — | File with the projected ServiceAccount token. Tried before the secret; read again on every refresh |
-| `adhar.temporal.oidc.refresh-before-expiry` | `60s` | How long before a token expires a new one is fetched |
-| `adhar.temporal.search-attributes.enabled` | On when OIDC is configured | Add `AdharApplication` and `AdharEnvironment` to every start |
-| `adhar.temporal.search-attributes.application` | `spring.application.name` | |
-| `adhar.temporal.search-attributes.environment` | `ADHAR_ENVIRONMENT`, else `POD_NAMESPACE`, else `local` | |
+| `adhar.temporal.oidc.refresh-before-expiry` | `60s` | How long before a token's expiry a new one is fetched |
+| `adhar.temporal.search-attributes.enabled` | On when OIDC is configured | Adds `AdharApplication` and `AdharEnvironment` to every start |
+| `adhar.temporal.search-attributes.application` | `spring.application.name` | The value written to `AdharApplication` |
+| `adhar.temporal.search-attributes.environment` | `ADHAR_ENVIRONMENT`, else `POD_NAMESPACE`, else `local` | The value written to `AdharEnvironment` |
 
 > **Warning:** Leave `adhar.temporal.jackson3` off for a service that already has runs. A run's history must be read by the same converter that wrote it. Turn it on for a new service, or after a [replay test](#test-it) over recorded histories passes with it.
 
@@ -263,6 +263,6 @@ The `springboot-temporal-worker` template includes both tests. See [Test a Tempo
 
 ## Next steps
 
-- **[Workflows](/docs/core-concepts/workflows)**: the platform side: Temporal namespaces, the `DurableWorker` and canvas workflows.
+- **[Workflows](/docs/core-concepts/workflows)**: the platform side, covering Temporal namespaces, the `DurableWorker` and canvas workflows.
 - **[Workflow API](/docs/reference/workflow-api)**: the fields of `DurableWorker`, `DurableWorkflow` and `DurableRun`.
 - **[Test Commons](/adhar-kit/modules/test-commons)**: `@AdharTemporalTest` and `HistoryReplayer`.

@@ -47,7 +47,7 @@ OpenBao cannot run next to the `vault` package, because both claim `ClusterSecre
 
 ## How it works
 
-**OpenBao holds the real values.** It is the Linux Foundation fork of Vault and works the same way. It runs as a single server with its own disk. A setup Job runs on every Argo CD sync. It starts, unlocks ("unseals") and configures OpenBao, and running it twice is safe:
+**OpenBao holds the real values.** It is the Linux Foundation fork of Vault and works the same way. It runs as a single server with its own disk. A setup Job runs on every Argo CD sync. It starts, unlocks ("unseals") and configures OpenBao. Running it twice is safe:
 
 | What the setup configures | Detail |
 |---|---|
@@ -66,7 +66,7 @@ nga-secret-boundary
 
 With the `tenant` role, the caller does not say which namespace it is. OpenBao reads it from the ServiceAccount token it checked at login. A team can only get a token for a ServiceAccount in a namespace it controls. So `payments-dev` reads `secret/tenants/payments-dev/…` and nothing else: not `payments-prod`, not another team's paths, not the platform's.
 
-**The platform's own stores serve only the platform.** These cluster-wide stores can reach everything, so they only serve namespaces with certain **names**. A team cannot create or rename those namespaces.
+**The platform's own stores serve only the platform.** These cluster-wide stores can reach everything, so they serve only namespaces with certain **names**. A team cannot create or rename those namespaces.
 
 | ClusterSecretStore | Reaches | Serves namespaces |
 |---|---|---|
@@ -136,7 +136,7 @@ Each environment namespace has its own path, so a dev namespace can never read p
 
 ## Step 2 — Write the secret
 
-The value has to be stored in OpenBao first. There is no YAML for this on purpose: YAML goes into Git, and the value must not. Who can write depends on the OpenBao policy their Keycloak group maps to:
+Store the value in OpenBao first. There is no YAML for this on purpose: YAML goes into Git, and the value must not. Who can write depends on the OpenBao policy their Keycloak group maps to:
 
 | Who | Can write | How |
 |---|---|---|
@@ -175,7 +175,7 @@ kubectl -n adhar-system exec openbao-0 -- env BAO_TOKEN="$ROOT" \
 
 You see `current_version` `1` and a `created_time`.
 
-> **Warning:** Do not use `adhar secrets create` for this. It makes a plain Kubernetes Secret directly in a namespace. That is fine for a quick test on a laptop. But the value is then only in the cluster: not in OpenBao, with no versions, and it disappears with the namespace.
+> **Warning:** Do not use `adhar secrets create` for this. It makes a plain Kubernetes Secret directly in a namespace. That is fine for a quick test on a laptop. But the value is then only in the cluster: it is not in OpenBao, it has no versions, and it disappears with the namespace.
 
 ## Step 3 — Give the namespace its SecretStore
 
@@ -208,7 +208,7 @@ spec:
             name: "adhar-secrets"     # the ServiceAccount above
 ```
 
-Commit it, and Argo CD applies it. The namespace the store is in decides what it can read: here, `secret/tenants/payments-dev/*`.
+Commit it, and Argo CD applies it. The store's namespace decides what it can read: here, `secret/tenants/payments-dev/*`.
 
 **Check:**
 
@@ -274,7 +274,7 @@ adhar secrets list --external -s payments-dev
 
 ## Step 5 — Consume it in the application
 
-Now point the app at the Kubernetes Secret, like any other Secret. Choose how by what should happen when the value changes:
+Now point the app at the Kubernetes Secret, like any other Secret. How you do it depends on what should happen when the value changes:
 
 | How the app reads it | Sees a new value without a restart? | Use for |
 |---|---|---|
@@ -317,7 +317,7 @@ You see `API_KEY set` and `WEBHOOK_SECRET`.
 
 External Secrets reads OpenBao again every `refreshInterval` and updates the Secret if the value changed. So a change in OpenBao reaches the Secret within one interval: `15m` in the example. The platform's own ExternalSecrets use between `1m` and `1h`.
 
-Shorter intervals mean more reads on OpenBao. With hundreds of ExternalSecrets, keep intervals in minutes, not seconds.
+Shorter intervals mean more reads from OpenBao. With hundreds of ExternalSecrets, keep intervals in minutes, not seconds.
 
 To copy the new value right now, change the `force-sync` annotation:
 

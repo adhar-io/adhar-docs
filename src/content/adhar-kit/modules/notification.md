@@ -9,14 +9,15 @@ path: "/adhar-kit/modules/notification"
 
 `adhar-kit-notification` gives you one `NotificationService` for email, webhooks, SMS, in-app messages and Dapr output bindings. Around every send it adds retries, duplicate blocking, opt-outs, rate limits, digests and a short delivery history.
 
-Use it when a service sends messages such as "your order shipped", and you want each one sent once, with a record of what went out, set up in configuration instead of hand-written code.
+Use it when a service sends messages such as "your order shipped" and you want each one sent once, with a record of what went out. You set this up in configuration instead of hand-written code.
 
 ## At a glance
 
 | | |
 | --- | --- |
 | Artifact | `com.adhar.kit:adhar-kit-notification` |
-| Turn on/off | `adhar.notification.enabled` (default `true`) turns the module on or off. `adhar.kit.modules.notification` defaults to `false`; while it is off, `adhar.getNotification()` throws `IllegalStateException` |
+| Module toggle | `adhar.kit.modules.notification` (default `false`) turns on `adhar.getNotification()`; while it is off, that call throws `IllegalStateException` |
+| Module switch | `adhar.notification.enabled` (default `true`) turns the module on or off |
 | Facade | `adhar.getNotification()` → `NotificationFacade`. **Not connected for you**: the module creates no `NotificationFacade` bean, so facade calls throw `IllegalStateException: NotificationService is not configured` until you set one up ([below](#use-the-facade)). Or inject the beans: `NotificationService`, `TemplateNotificationService`, `NotificationHistory`, `NotificationPreferenceStore`, `NotificationDigestService` |
 | Dependencies | Required: `adhar-kit-commons`. Optional: `spring-boot-starter-mail` (email), `spring-boot-starter-webflux` (webhook), `adhar-kit-dapr` (Dapr binding channel) |
 | Frameworks | Spring Boot (`NotificationAutoConfiguration`). No adapters for other runtimes; the classes are plain Java and you can create them by hand |
@@ -104,7 +105,7 @@ class OrderNotifications {
 }
 ```
 
-Use `sendAsync` on a request thread. `send` always runs on your thread and waits through every retry pause. `sendBatch(list)` calls `send` for each item, logs failures at ERROR, and carries on.
+Use `sendAsync` on a request thread. `send` always runs on your thread and waits through every retry pause. `sendBatch(list)` calls `send` for each item, logs each failure at ERROR, and carries on with the next item.
 
 > **Check:** `NotificationHistory.getHistory(10)` lists the send. Calling `confirm` again with the same order id is skipped and logged at INFO.
 
@@ -124,14 +125,14 @@ nkc-notification-send
 
 These steps return `void`, so your code cannot tell a skipped send from a delivered one. Only logs and history show the difference.
 
-`NotificationChannel` is a **sealed interface**: exactly five channels are allowed, and you cannot add a sixth. To change behaviour, replace one of them with your own bean of the same type (each steps aside for yours), or replace `NotificationService`.
+`NotificationChannel` is a **sealed interface**: exactly five channels are allowed, and you cannot add a sixth. To change behaviour, replace one of them with your own bean of the same type (each built-in channel steps aside for yours), or replace `NotificationService`.
 
 | Channel | `NotificationType` | Created when | Delivers by |
 | --- | --- | --- | --- |
 | `InAppNotificationChannel` | `IN_APP` | `in-app.enabled` (default `true`) | One INFO log line only; nothing is stored |
 | `EmailNotificationChannel` | `EMAIL` | `email.enabled=true` and a `JavaMailSender` bean (`spring.mail.*`) | `SimpleMailMessage` (plain text); `cc`/`bcc` metadata, comma-separated |
 | `WebhookNotificationChannel` | `WEBHOOK` | `webhook.enabled=true` and a `WebClient.Builder` bean | JSON `POST` to `metadata.webhookUrl`, else `webhook.default-url` |
-| `SmsNotificationChannel` | `SMS` | `sms.enabled=true` | HTTP gateway call. But see [Limits](#limits): the auto-configured bean ignores `sms.*` |
+| `SmsNotificationChannel` | `SMS` | `sms.enabled=true` | HTTP gateway call, but see [Limits](#limits): the auto-configured bean ignores `sms.*` |
 | `DaprBindingNotificationChannel` | `EMAIL`, `SMS`, `WEBHOOK` | `adhar-kit-dapr` on the classpath, `adhar.dapr.enabled=true` set explicitly, a `DaprFacade` bean, `notification.dapr.enabled` (default `true`) | `DaprFacade.invokeBinding` (`create` for email/SMS, `post` for webhook) |
 
 ## More things you can do
@@ -154,10 +155,10 @@ void sendWelcome(TemplateNotificationService templates, String userId, String na
 }
 ```
 
-- Placeholders are `${name}`, replaced word for word. Keys are case-sensitive. A missing key leaves the placeholder; a null value becomes empty.
+- Placeholders are `${name}`, replaced word for word. Keys are case-sensitive. A missing key leaves the placeholder in place; a null value becomes empty.
 - With `contentType: text/html` or `html: true` in `defaultMetadata`, `TemplateNotificationService` escapes `& < > " '` in the filled-in values (never in the template text). `NotificationTemplate.render(...)` on its own does no escaping.
 - With a `MessageSource` bean, the four-argument `sendFromTemplate(id, recipient, vars, locale)` looks up `<id>.subject` and `<id>.body` first, and falls back to the template text.
-- The message it builds carries only the template's `defaultMetadata`, so it cannot carry a per-send `idempotencyKey` or `webhookUrl`. When you need those, render with `getTemplate(id).render(vars)` and build the `Notification` yourself.
+- A message built from a template has only the template's `defaultMetadata`, so it cannot carry a per-send `idempotencyKey` or `webhookUrl`. When you need those, render with `getTemplate(id).render(vars)` and build the `Notification` yourself.
 - An unknown template id throws `IllegalArgumentException`. Templates live in memory on the bean.
 
 ### Webhooks
@@ -191,7 +192,7 @@ digests.submit(notification);                            // NotificationDigestSe
 ```
 
 - `NotificationDigestService` exists when `digest.enabled=true`. It does not catch `send` calls; you call `submit` yourself.
-- It groups by recipient and type. When `window-ms` passes or `max-batch-size` is reached, it sends one message. The subject is `subject-template`; the body lists `- <subject>: <body>` per item. A group of one is sent unchanged.
+- It groups by recipient and type. When `window-ms` passes or `max-batch-size` is reached, it sends one message. The subject comes from `subject-template`; the body lists `- <subject>: <body>` per item. A group of one is sent unchanged.
 - Digest messages carry only `digest` and `digest.count` metadata, so per-item idempotency keys and webhook URLs are dropped.
 - `flushAll()` sends everything waiting. Closing the bean flushes too.
 
@@ -259,14 +260,14 @@ All keys are under `adhar.notification`.
 | --- | --- | --- | --- |
 | `enabled` | boolean | `true` | Turns the whole module on or off |
 | `async` | boolean | `true` | Where `sendAsync` runs: a new virtual thread per send (`true`) or the caller's thread (`false`). Does not affect `send` |
-| `email.enabled` | boolean | `false` | Create the email channel |
+| `email.enabled` | boolean | `false` | Creates the email channel |
 | `email.from` | String | — | Sender address |
 | `email.template-path` | String | `classpath:templates/` | Accepted but not read by the module |
-| `webhook.enabled` | boolean | `false` | Create the webhook channel |
+| `webhook.enabled` | boolean | `false` | Creates the webhook channel |
 | `webhook.default-url` | String | — | URL used when `metadata.webhookUrl` is missing |
 | `webhook.timeout-ms` | int | `5000` | How long to wait for the HTTP response |
-| `in-app.enabled` | boolean | `true` | Create the in-app (log-only) channel |
-| `sms.enabled` | boolean | `false` | Create the SMS channel |
+| `in-app.enabled` | boolean | `true` | Creates the in-app (log-only) channel |
+| `sms.enabled` | boolean | `false` | Creates the SMS channel |
 | `sms.url` | String | — | Gateway URL; unset means the channel only logs |
 | `sms.method` | String | `POST` | HTTP method |
 | `sms.content-type` | String | `application/json` | Request content type; a JSON type escapes values in the payload |
@@ -278,16 +279,16 @@ All keys are under `adhar.notification`.
 | `retry.backoff-ms` | long | `1000` | First pause, doubled each retry |
 | `retry.max-backoff-ms` | long | `30000` | Longest pause |
 | `history.max-size` | int | `1000` | Entries kept; oldest removed first |
-| `rate-limit.enabled` | boolean | `false` | Create the limiter (per recipient and type) |
+| `rate-limit.enabled` | boolean | `false` | Creates the limiter (per recipient and type) |
 | `rate-limit.max-per-window` | int | `60` | Sends allowed per window |
 | `rate-limit.window-ms` | long | `60000` | Length of the sliding window |
-| `idempotency.enabled` | boolean | `true` | Create the in-memory duplicate store |
+| `idempotency.enabled` | boolean | `true` | Creates the in-memory duplicate store |
 | `idempotency.ttl-ms` | long | `86400000` | How long a key is remembered (24 h) |
-| `digest.enabled` | boolean | `false` | Create `NotificationDigestService` |
+| `digest.enabled` | boolean | `false` | Creates `NotificationDigestService` |
 | `digest.window-ms` | long | `60000` | How long a group stays open |
 | `digest.max-batch-size` | int | `50` | Group size that sends at once |
 | `digest.subject-template` | String | `You have ${count} new notifications` | Digest subject |
-| `dapr.enabled` | boolean | `true` | Create the Dapr binding channel (when Dapr is active) |
+| `dapr.enabled` | boolean | `true` | Creates the Dapr binding channel (when Dapr is active) |
 | `dapr.email-binding` / `dapr.email-enabled` | String / boolean | `smtp` / `true` | Binding for `EMAIL`; metadata `emailTo`, `subject` |
 | `dapr.sms-binding` / `dapr.sms-enabled` | String / boolean | `sms` / `true` | Binding for `SMS`; metadata `toNumber` |
 | `dapr.http-binding` / `dapr.webhook-enabled` | String / boolean | `webhook` / `true` | Binding for `WEBHOOK`; `recipient` becomes metadata `path` |

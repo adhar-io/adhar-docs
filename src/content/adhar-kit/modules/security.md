@@ -16,7 +16,8 @@ Use it when a service accepts tokens from an identity provider such as Keycloak 
 | | |
 | --- | --- |
 | Artifact | `com.adhar.kit:adhar-kit-security` |
-| Turn on/off | `adhar.security.enabled` (default `true`) turns the module on or off. `adhar.kit.modules.security` (default `true`) controls `adhar.getSecurity()`; when `false`, that call throws `IllegalStateException` |
+| Module toggle | `adhar.kit.modules.security` (default `true`) controls `adhar.getSecurity()`; when `false`, that call throws `IllegalStateException` |
+| Module switch | `adhar.security.enabled` (default `true`) turns the module on or off |
 | Facade | `adhar.getSecurity()` → `SecurityFacade`, plus the shortcuts `adhar.hasRole(..)`, `adhar.hasPermission(..)`, `adhar.currentUserId()`, `adhar.isAuthenticated()`. Beans you can inject: `SecurityService`, `JwtUtils`, and the opt-in `TokenRefreshService`, `ApiKeyService`, `SecurityAuditLogger`, `BearerTokenRelayInterceptor`, `JwksKeyManager` |
 | Dependencies | Required: Spring Security, OAuth2 resource server, Spring MVC, AspectJ, Jackson. Optional: `jjwt` (token refresh), `spring-data-redis` (shared stores), `adhar-kit-dapr` (signing key from a secret store), OAuth2 client |
 | Frameworks | Spring Boot (servlet stack) only. On other runtimes `SecurityFacade` has nothing behind it and denies everything |
@@ -51,9 +52,9 @@ adhar:
         "/admin/**": [ROLE_admin]         # only callers with ROLE_admin
 ```
 
-`/actuator/health`, `/actuator/health/**` and `/actuator/info` are open by default (`permit-health-endpoints`), so Kubernetes probes work. Every other path not listed needs a valid token.
+`/actuator/health`, `/actuator/health/**` and `/actuator/info` are open by default (`permit-health-endpoints`), so Kubernetes probes work. Every other path that is not listed needs a valid token.
 
-The `jwtAuthenticationConverter` bean reads `authorities-claim-name` and adds the prefix `ROLE_`. So a claim value `admin` becomes the authority `ROLE_admin`. URL `authorities` rules compare the full string; `hasRole` accepts either form.
+The `jwtAuthenticationConverter` bean reads `authorities-claim-name` and adds the prefix `ROLE_`, so a claim value `admin` becomes the authority `ROLE_admin`. URL `authorities` rules compare the full string; `hasRole` accepts either form.
 
 > **Check:** `curl -i localhost:8080/api/orders` without a token returns `401`. With `-H "Authorization: Bearer $TOKEN"` it passes.
 
@@ -152,7 +153,7 @@ nkc-security-layers
 
 Each request passes through these layers in order:
 
-- **Servlet filters** run first. `RateLimitingFilter` (order `HIGHEST_PRECEDENCE + 10`) and `ApiKeyAuthenticationFilter` (`+ 20`) are added on `/*` only when turned on, ahead of Spring Security.
+- **Servlet filters** run first. `RateLimitingFilter` (order `HIGHEST_PRECEDENCE + 10`) and `ApiKeyAuthenticationFilter` (`+ 20`) are added on `/*`, ahead of Spring Security, only when turned on.
 - **The filter chain** decides whether a request may come in. It is `STATELESS`: no `HttpSession`, every request brings its own token. Its rules apply in this order: health endpoints, `permit-all`, `authenticated`, `authorities`, then "everything else needs a token". The first match wins. Token checking is set up only when `issuer-uri` or `jwk-set-uri` is set.
 - **The aspect** decides whether the logged-in caller may call a method. `AccessControlAspect` reads `@RequiresRole` / `@RequiresPermission` on the method, else on the class. On failure it throws `com.adhar.kit.security.exception.AccessDeniedException`.
 - **The facade** answers the same questions from plain code. The `securityService` bean plugs a `SpringSecurityAdapter` into the `SecurityFacade` singleton, which reads `SecurityContextHolder` on every call.
@@ -196,7 +197,7 @@ A request without the header goes on to the other checks. An unknown key gets `4
 
 ### Issue your own tokens
 
-`TokenRefreshService` issues pairs of tokens: a short-lived access token and a longer-lived refresh token. Each refresh gives a new refresh token (**rotation**), and reusing an old one is caught. Tokens are signed with HMAC (a shared secret). It signs with JJWT, which the module marks optional, so add it:
+`TokenRefreshService` issues pairs of tokens: a short-lived access token and a longer-lived refresh token. Each refresh gives a new refresh token (**rotation**), and reusing an old one is caught. Tokens are signed with HMAC (a shared secret). The service signs with JJWT, which the module marks as optional, so add it:
 
 ```xml
 <dependency>
@@ -264,54 +265,54 @@ All keys are under `adhar.security`.
 | Property | Type | Default | What it does |
 | --- | --- | --- | --- |
 | `enabled` | boolean | `true` | Turns the whole module on or off |
-| `jwt.enabled` | boolean | `true` | Create the `JwtDecoder` |
+| `jwt.enabled` | boolean | `true` | Creates the `JwtDecoder` |
 | `jwt.issuer-uri` | String | — | Token issuer; its discovery document is fetched at startup |
 | `jwt.jwk-set-uri` | String | — | Public key set; keys are fetched on first use. Wins over `issuer-uri` |
 | `jwt.audience` | List | empty | Read only by `JwtUtils.validateAudience`; **not checked** by the decoder |
 | `jwt.authorities-claim-name` | String | `authorities` | Claim turned into authorities (with `ROLE_` prefix) |
 | `jwt.username-claim-name` / `name-claim-name` / `email-claim-name` | String | `sub` / `name` / `email` | Claims read by `getCurrentUsername()` and `JwtUtils.extract*` |
 | `jwt.additional-claims` | List | empty | Claims returned by `JwtUtils.extractAdditionalClaims` |
-| `oauth2.enabled` | boolean | `true` | Add token checking to the chain (needs a JWT endpoint) |
-| `authorization.enabled` | boolean | `true` | Apply URL rules; when `false`, the chain adds no `authorizeHttpRequests` block |
-| `authorization.permit-health-endpoints` | boolean | `true` | Open `/actuator/health`, `/actuator/health/**`, `/actuator/info` |
+| `oauth2.enabled` | boolean | `true` | Adds token checking to the chain (needs a JWT endpoint) |
+| `authorization.enabled` | boolean | `true` | Applies URL rules; when `false`, the chain adds no `authorizeHttpRequests` block |
+| `authorization.permit-health-endpoints` | boolean | `true` | Opens `/actuator/health`, `/actuator/health/**`, `/actuator/info` |
 | `authorization.permit-all` | List | empty | Paths open to anyone |
 | `authorization.authenticated` | List | empty | Paths that need any valid token |
 | `authorization.authorities` | Map&lt;String, List&gt; | empty | Path → authorities needed (any one of them) |
-| `cors.enabled` | boolean | `true` | Create `CorsConfigurationSource` and `CorsFilter` for `/**` |
+| `cors.enabled` | boolean | `true` | Creates `CorsConfigurationSource` and `CorsFilter` for `/**` |
 | `cors.allowed-origins` | List | empty (`*`) | Websites allowed to call you from a browser; empty means `*` |
 | `cors.allowed-methods` / `allowed-headers` / `exposed-headers` | List | `GET, POST, PUT, DELETE, OPTIONS` / `*` / empty | Methods, request headers, headers the browser may read |
 | `cors.allow-credentials` | boolean | `true` | Applied only when `allowed-origins` is set |
 | `cors.max-age` | long | `3600` | Seconds the browser may cache the CORS answer |
-| `csrf.enabled` | boolean | `false` | CSRF protection with a cookie JavaScript can read (`CookieCsrfTokenRepository.withHttpOnlyFalse()`). Turn on for browser apps that log in with cookies |
+| `csrf.enabled` | boolean | `false` | CSRF protection with a cookie JavaScript can read (`CookieCsrfTokenRepository.withHttpOnlyFalse()`). Turn it on for browser apps that log in with cookies |
 | `csrf.ignore-ant-matchers` | List | empty | Paths without CSRF checks |
-| `rbac.enabled` | boolean | `true` | Create `AccessControlAspect` (the method annotations) |
-| `rate-limit.enabled` | boolean | `false` | Create `RateLimitingFilter` |
+| `rbac.enabled` | boolean | `true` | Creates `AccessControlAspect` (the method annotations) |
+| `rate-limit.enabled` | boolean | `false` | Creates `RateLimitingFilter` |
 | `rate-limit.max-requests` | int | `100` | Requests per window per client |
 | `rate-limit.window-seconds` | int | `60` | Window length |
 | `rate-limit.store` / `redis-key-prefix` | String | `memory` / `adhar:security:ratelimit:` | Where counts are kept (`memory` or `redis`) and the key prefix |
-| `api-key.enabled` | boolean | `false` | Create `ApiKeyService` and its filter |
+| `api-key.enabled` | boolean | `false` | Creates `ApiKeyService` and its filter |
 | `api-key.header-name` | String | `X-API-Key` | Header that carries the key |
 | `api-key.keys[].key-hash` / `.principal` / `.roles` | String / String / List | — | One entry per accepted key |
-| `audit.enabled` | boolean | `false` | Create `SecurityAuditLogger` and `Slf4jAuditEventSink` |
+| `audit.enabled` | boolean | `false` | Creates `SecurityAuditLogger` and `Slf4jAuditEventSink` |
 | `audit.log-successful-auth` / `log-failed-auth` / `log-logout` | boolean | `true` | Which events to record |
-| `token-refresh.enabled` | boolean | `false` | Create `TokenRefreshService` |
+| `token-refresh.enabled` | boolean | `false` | Creates `TokenRefreshService` |
 | `token-refresh.secret` | String | — | HMAC key, at least 32 characters |
 | `token-refresh.access-token-validity-seconds` / `refresh-token-validity-seconds` | long | `900` / `604800` | How long each token lasts |
-| `token-refresh.rotate-refresh-tokens` | boolean | `true` | Give a new refresh token on each use |
+| `token-refresh.rotate-refresh-tokens` | boolean | `true` | Gives a new refresh token on each use |
 | `token-refresh.store` / `redis-key-prefix` | String | `memory` / `adhar:security:refresh:` | Where refresh tokens are kept (`memory` or `redis`) and the key prefix |
-| `jwks.enabled` | boolean | `false` | Create `JwksKeyManager` and `JwksController` |
+| `jwks.enabled` | boolean | `false` | Creates `JwksKeyManager` and `JwksController` |
 | `jwks.path` | String | `/.well-known/jwks.json` | Where the public key set is served |
 | `jwks.key-size` / `retain-keys` | int | `2048` / `1` | RSA key size; old keys kept after `rotate()` |
-| `token-relay.enabled` / `header-name` | boolean / String | `false` / `Authorization` | Create `BearerTokenRelayInterceptor`; incoming header to pass on |
+| `token-relay.enabled` / `header-name` | boolean / String | `false` / `Authorization` | Creates `BearerTokenRelayInterceptor`; incoming header to pass on |
 | `dapr.secret-store` / `jwt-secret-name` | String | `secretstore` / — | When the name is set (with `adhar-kit-dapr` and `adhar.dapr.enabled=true`), the token-refresh secret is read from Dapr and replaces `token-refresh.secret` |
 
 ## Operations
 
-- **Rate limiting.** Each response has `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`. Over the limit, the filter returns `429` with `Retry-After` and a JSON body. Clients are told apart by the first `X-Forwarded-For` entry, then `X-Real-IP`, then the connection address.
+- **Rate limiting.** Each response has `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`. When a client is over the limit, the filter returns `429` with `Retry-After` and a JSON body. Clients are told apart by the first `X-Forwarded-For` entry, then `X-Real-IP`, then the connection address.
 - **Audit.** `SecurityAuditLogger` listens for Spring Security login-success, bad-password, locked-account and logout events. It writes one JSON line per event to the `SECURITY_AUDIT` logger (`WARN` for failures, `INFO` otherwise). Call `logCustomEvent(..)` for your own events. Replace the `AuditEventSink` bean to store them somewhere lasting.
 - **Startup.** With only `issuer-uri`, an unreachable identity provider stops the app from starting. `jwk-set-uri` waits until the first request. With authorization on and no JWT endpoint, the module logs a warning, because no request can log in.
 - **It denies when unsure.** The facade, the aspect and the chain all deny on error. With nothing behind it, `SecurityFacade` returns `false`/`null`/empty for checks and throws `IllegalStateException` from `generateToken` and `encodePassword`.
-- **Replacing beans.** Every bean steps aside for your own. Your own `SecurityFilterChain` replaces the default completely: URL rules, CORS, CSRF and token checking.
+- **Replacing beans.** Every bean steps aside for yours. Your own `SecurityFilterChain` replaces the default completely: URL rules, CORS, CSRF and token checking.
 
 ## Limits
 

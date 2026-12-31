@@ -26,7 +26,7 @@ nst-journey-quick-start
 |---|---|
 | **Command** | `adhar up` |
 | **What you get** | A local Kubernetes cluster named `adhar` (made with Kind), running the *local profile*: 20 packages turned on for laptops, including Kargo, Argo Rollouts, cert-manager, Harbor and Nexus |
-| **Where the platform comes from** | The stack built into the `adhar` program. A `./platform/stack` folder is never picked up by itself |
+| **Where the platform comes from** | The stack built into the `adhar` program. A `./platform/stack` folder is never picked up automatically |
 | **Ports** | `8443` (HTTPS) and `8080` (HTTP). If a port is taken, `adhar up` picks the next free one |
 | **Addresses** | `https://<service>.adhar.localtest.me:8443` |
 | **Passwords** | `adhar get secrets` |
@@ -85,7 +85,7 @@ nst-up-stages
 
 A **controller** is a program that keeps checking the cluster and fixes anything that does not match what you asked for. From stage 4 on, the `AdharPlatform` controller does the work. Locally, it runs inside the `adhar up` process.
 
-The basic parts (Cilium, the Gateway, Argo CD, Gitea, Crossplane) are built into the binary, so no chart downloads are needed. Container images are still downloaded, through the local image caches, so later runs read them from disk.
+The basic parts (Cilium, the Gateway, Argo CD, Gitea, Crossplane) are built into the binary, so no chart downloads are needed. Container images are still downloaded. They pass through the local image caches, so later runs read them from disk.
 
 ### The ready panel
 
@@ -130,7 +130,7 @@ Most people never need a flag. These are the ones that matter locally:
 | `adhar up --verbose` | Show full logs for each stage instead of the checklist |
 | `adhar up --port 9443` | Use another HTTPS port. HTTP is the port minus 363, here `9080`. If the port is taken, the next free one is used |
 | `adhar up --dev-password` | Set the Argo CD and Gitea admin passwords to `developer` |
-| `adhar up --apps-timeout 25m` | Wait longer for the console. Useful on a slow network or a small machine |
+| `adhar up --apps-timeout 45m` | Wait longer for the console. Useful on a slow network or a small machine |
 | `adhar up --in-cluster` | Also install the controller manager, which keeps the platform in shape after the CLI exits. Cloud platforms always have it |
 | `adhar up --ha` | Run the basic parts with extra copies (HA, high availability). Heavier, closer to production |
 | `adhar up --kube-version v1.36.0` | Pick a Kubernetes version. The default is the platform's own (`v1.37.0`) |
@@ -179,7 +179,7 @@ $ adhar up --dry-run
 ### Why running `adhar up` again is safe
 
 - **No duplicates.** Each object is applied with Server-Side Apply, so a second run takes over the existing objects instead of copying them.
-- **Finished stages are skipped.** Each stage has a status flag. Done stages are skipped; the next one runs.
+- **Finished stages are skipped.** Each stage has a status flag, so a new run starts at the first stage that is not done.
 - **Your data stays.** Without `--recreate`, the existing cluster is reused, with its repositories, data and apps.
 - **No false success.** A run cannot report success while the repositories are empty or the console is not serving.
 
@@ -401,7 +401,7 @@ All the tools use the same Keycloak realm (`adhar`). A **realm** is Keycloak's w
 
 ## 5. Know what to look at
 
-You now have three places to check what the platform is doing. You use all three in the next page:
+You now have three places to check what the platform is doing. You use all three on the next page:
 
 | To see | Look at |
 |---|---|
@@ -489,10 +489,10 @@ You can also turn packages on in the Console's Marketplace, without a copy. It w
 | Symptom | Cause | Fix |
 |---|---|---|
 | `adhar up` fails at once | The container engine is not running | Run `docker info`. Start the engine and try again. More: [Installation](/docs/getting-started/installation#troubleshooting) |
-| `adhar up did not complete: adhar-console is …` | The console was not ready in time | Run `adhar up` again, or add `--apps-timeout 25m`. `adhar stack list --problems` shows what is still starting |
+| `adhar up did not complete: adhar-console is …` | The console was not ready in time | Run `adhar up` again, or add `--apps-timeout 45m`. `adhar stack list --problems` shows what is still starting |
 | `bootstrap did not complete … re-run adhar up to resume` | The run was cut short | Run `adhar up` again. It carries on from where it stopped |
 | The run stopped part-way | Ctrl-C, sleep or a timeout | Run `adhar up` again. It carries on from where it stopped |
-| `Port(s) … are already in use` | Something else holds the ports, and no free port was near | Stop the other program, or pick a port: `adhar up --port 9443` |
+| `Port(s) … are already in use` | Something else holds the ports, and no free port was found nearby | Stop the other program, or pick a port: `adhar up --port 9443` |
 | Argo CD is up but shows no applications | The GitOps stage never finished | Run `adhar up` again |
 | An address shows nothing | The package is off, not `Healthy`, or has no `HTTPRoute` | Run `adhar stack status <package>` |
 | The address does not resolve | Your DNS blocks answers that point to `127.0.0.1` | Check `dig +short console.adhar.localtest.me` prints `127.0.0.1`. Use a DNS server that allows it |
@@ -510,7 +510,7 @@ You can also turn packages on in the Console's Marketplace, without a copy. It w
 
 ## Clean up
 
-Keep the platform running if you go on to [Your First Service](/docs/getting-started/first-service). Here is how to pause it, remove it, or start fresh.
+Keep the platform running if you are going on to [Your First Service](/docs/getting-started/first-service). Here is how to pause it, remove it, or start fresh.
 
 ### Pause and resume
 
@@ -531,7 +531,7 @@ Give the pods a little while to start. If something stays unhealthy, run `adhar 
 
 ### Remove the platform
 
-`adhar down` deletes the local cluster. It asks no question locally, so be sure first.
+`adhar down` deletes the local cluster. Locally it does not ask you to confirm, so be sure first.
 
 ```bash
 adhar down                        # remove the cluster; keep the image cache
@@ -539,7 +539,7 @@ adhar down --purge-image-cache    # also remove the cached images
 adhar down --verbose              # show each step as it runs
 ```
 
-It removes the Kind cluster, stops the image caches and removes the `kind` network and leftover kubeconfig files. Here is what goes and what stays:
+It removes the Kind cluster, stops the image caches, and removes the `kind` network and leftover kubeconfig files. Here is what goes and what stays:
 
 ```diagram
 ds-down-removes-keeps

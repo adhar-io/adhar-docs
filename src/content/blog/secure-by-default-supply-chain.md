@@ -10,7 +10,7 @@ tags: ["Security", "Supply Chain", "Cosign", "Kyverno", "OpenBao"]
 
 Most Kubernetes security advice is a checklist. Checklists fail in a predictable way: they rely on someone remembering to apply them, usually under deadline pressure. Adhar takes a different approach. Each control is built into the path a change has to travel, so breaking the rule is not an available action.
 
-This post walks through that path stage by stage. For each control it names the attacker move it stops. It also says plainly what is switched on by default and what you have to enable yourself, because "ships with" is not the same as "switched on".
+This post walks through that path stage by stage. For each control it names the attacker move it stops. It also says what is switched on by default and what you have to enable yourself, because "ships with" is not the same as "switched on".
 
 ## The chain at a glance
 
@@ -36,7 +36,7 @@ git push origin main    # in adhar/orders-api, the repository a golden-path temp
 
 The pipeline builds with Cloud Native Buildpacks rather than a `Dockerfile` in each repository. That matters for security more than for convenience. With buildpacks, choosing and patching the base image is the platform's job. A team that does nothing special still gets a current base.
 
-Alongside the build, the pipeline runs independent checks in parallel: unit tests, a secret scan of the source, and an SBOM. Every build is pushed under two tags, `:latest` and `:<commit sha>`, so any image can be traced to the exact commit it came from.
+After the build, the pipeline runs independent checks in parallel: unit tests, a secret scan of the source, and an SBOM. Every build is pushed under two tags, `:latest` and `:<commit sha>`, so any image can be traced to the exact commit it came from.
 
 ## Scan: before signing, not after
 
@@ -59,15 +59,15 @@ The threat a signature addresses is narrow but serious. An attacker who can push
 
 ## Store: one registry the cluster trusts
 
-Signed images land in Harbor. Promotion between environments moves the same digest forward rather than rebuilding it, so what you tested is byte-for-byte what you ship. Kargo records each build as Freight, a content-addressed record of the digest. That is covered in more depth in our GitOps post.
+Signed images land in Harbor. Promotion between environments moves the same digest forward rather than rebuilding it, so what you tested is byte-for-byte what you ship. Kargo records each build as Freight, a content-addressed record of the digest. Our GitOps post covers that in more depth.
 
 ## Admit: the cluster refuses what the pipeline did not produce
 
 Kyverno is the enforcement point, at two levels.
 
-**In every profile**, the `adhar-supply-chain` package ships `verify-supply-chain-images` in Enforce mode. It checks images the platform built (`library/*` in Harbor) in workload namespaces: unsigned, they don't run. Upstream images the platform didn't build aren't matched, so nothing else is blocked.
+**In every profile**, the `adhar-supply-chain` package ships `verify-supply-chain-images` in Enforce mode. It checks images the platform built (`library/*` in Harbor) in workload namespaces: an unsigned one does not run. Upstream images that the platform did not build are not matched, so nothing else is blocked.
 
-**In the production profile**, the `adhar-supply-chain-policies` pack adds a wider set of rules, in both Audit and Enforce packs. It's off in the local profile. It carries three policies:
+**In the production profile**, the `adhar-supply-chain-policies` pack adds a wider set of rules, in both Audit and Enforce packs. It is off in the local profile. It carries three policies:
 
 | Policy | Stops |
 |---|---|
@@ -116,7 +116,7 @@ Three design choices deserve a closer look.
 
 **Audit before enforce.** The policies ship in two packs. The Audit pack records violations and allows the resource. The Enforce pack rejects it. In the production profile, both packs are on. On any other profile, enable the pack in Audit first, read the PolicyReports, run the drill, and only then enforce. Starting with enforce on an existing estate blocks a deploy nobody expected, usually during an incident.
 
-**The platform excludes itself.** Every policy in the pack excludes `adhar-system` by name and by the `adhar.io/plane: control` label, and `verify-supply-chain-images` skips `adhar-system` by name. An Enforce flip therefore cannot brick the platform. The flip side is that admission policy does not protect that namespace, so RBAC and network policy have to.
+**The platform excludes itself.** Every policy in the pack excludes `adhar-system` by name and by the `adhar.io/plane: control` label, and `verify-supply-chain-images` skips `adhar-system` by name. Switching to Enforce therefore cannot break the platform. The trade-off is that admission policy does not protect that namespace, so RBAC and network policy have to.
 
 **`mutateDigest`.** When Kyverno admits a Pod, it rewrites the image tag to the digest it verified. What runs is exactly what was signed, even if someone moves the tag a second later.
 
@@ -144,7 +144,7 @@ One trap is worth repeating. On current Kubernetes, the built-in `edit` role can
 
 ### Secrets: OpenBao and External Secrets, never in Git
 
-Credentials committed to Git are replicated to every clone, forever. Adhar's answer is that manifests reference an `ExternalSecret`, and External Secrets fetches the value from OpenBao at runtime:
+Credentials committed to Git are replicated to every clone, forever. On Adhar, manifests reference an `ExternalSecret`, and External Secrets fetches the value from OpenBao at runtime:
 
 ```yaml
 apiVersion: external-secrets.io/v1
@@ -176,7 +176,7 @@ adhar policy status                        # pass/fail/warn per PolicyReport
 
 ### Runtime: Falco and Tetragon
 
-Admission control only sees what is declared. Falco and Tetragon watch what processes actually do once they are running. Both are enabled in the production profile. Treat their findings as visibility, not blocking: they catch post-exploitation behaviour you had no policy for, and someone has to triage them.
+Admission control only sees what is declared. Falco and Tetragon watch what processes do once they are running. Both are enabled in the production profile. Treat their findings as visibility, not blocking: they catch post-exploitation behaviour you had no policy for, and someone has to triage them.
 
 ## What Adhar deliberately does not do
 

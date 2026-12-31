@@ -10,7 +10,7 @@ tags: ["Platform Engineering", "Golden Paths", "DORA", "Developer Experience", "
 
 Platform engineering is the practice of building and running an internal product whose users are your own engineers. That product is an Internal Developer Platform (IDP). Every product team repeats the same work on the way to production: builds, deployments, infrastructure, monitoring and security controls. An IDP turns that work into self-service, so each team can own its service without solving the delivery problem again on its own.
 
-This playbook covers four practices that decide whether a platform succeeds, why each matters, and how Adhar supports it. We are also clear about where the tooling stops and your organisation's own work begins.
+This playbook covers four practices that decide whether a platform succeeds, why each matters, and how Adhar supports it. It also says where the tooling stops and your organisation's own work begins.
 
 ## Why platforms fail
 
@@ -24,7 +24,7 @@ The test is the unit of work. For a gatekeeper team it is a ticket. For a platfo
 
 "Platform as a product" means your platform is built, funded and judged like a commercial product. It has users who choose it, a roadmap you can be held to, and voluntary adoption as the measure of success.
 
-The key fact is that your users have alternatives. A team that finds your deployment abstraction confusing can write its own Helm chart. When a team works around the platform, it has told you something true: for its workload, the platform was worse than the alternative. That is product feedback, not disobedience.
+The key fact: your users have alternatives. A team that finds your deployment abstraction confusing can write its own Helm chart. When a team works around the platform, it has told you something true: for its workload, the platform was worse than the alternative. That is product feedback, not disobedience.
 
 Product discipline comes down to a few concrete duties:
 
@@ -77,15 +77,15 @@ Adhar ships golden-path templates from the `adhar/adhar-templates` repository in
 
 ```bash
 adhar application templates                   # the paths on your platform
-adhar application templates microservice      # the parameters one accepts
+adhar application templates go-web-service    # the parameters one accepts
 kubectl create namespace hello
-adhar application deploy hello --template microservice -n hello \
+adhar application deploy hello --template go-web-service -n hello \
   --path manifests --project default --wait
 ```
 
 (`--path manifests` points Argo CD at the skeleton's manifests directory; `--project default` lets the app live outside the platform Project's namespaces.)
 
-What makes these more than snippets is where the service lands. It is routable through the Gateway API, in scope for Kyverno policy and sending telemetry into the shared stack, with no per-service setup. The escape hatch is the foundation itself. Everything a template generates is ordinary Kubernetes and ordinary Git. A team can stop using the template and keep its manifests.
+What makes these more than snippets is where the service lands. It is routable through the Gateway API, it is in scope for Kyverno policy, and it sends telemetry into the shared stack, all with no per-service setup. The escape hatch is the foundation itself. Everything a template generates is ordinary Kubernetes and ordinary Git. A team can stop using the template and keep its manifests.
 
 ## 3. Build the paved road
 
@@ -106,7 +106,7 @@ Two rules make the road work. First, move a digest, not a tag. A tag can point a
 
 Adhar builds the road as a supply chain inside the cluster. Tekton builds source with Cloud Native Buildpacks, Trivy scans the image, Cosign signs it and Harbor stores it. Kyverno admits only signed images. CI does not deploy directly. It commits, and Argo CD applies the commit.
 
-The audit-before-enforce sequence is written as configuration. Supply-chain policies ship in audit mode everywhere and in enforce mode in the production profile. What audit reports on an evaluation cluster is exactly what enforce would block.
+The audit-before-enforce sequence is written as configuration. The supply-chain policy pack ships twice, in audit mode and in enforce mode, and both are on in the production profile. The two differ only in their failure action, so what audit reports is exactly what enforce would block.
 
 ```bash
 adhar policy status                    # pass, fail and warn per PolicyReport
@@ -118,7 +118,7 @@ Argo CD reconciles the cluster from Git with self-heal on, so drift is not an in
 
 ## 4. Measure what matters
 
-Most of a platform's value lies in things that did not happen: the incident that never occurred, the week nobody spent wiring up dashboards. That makes measurement hard, and it is why teams often pick metrics that are cheap rather than accurate.
+Most of a platform's value lies in things that did not happen: the incident that never occurred, the week nobody spent wiring up dashboards. That makes measurement hard, which is why teams often pick metrics that are cheap, not accurate.
 
 Use four families of measurement together.
 
@@ -129,7 +129,7 @@ Use four families of measurement together.
 | Deployment frequency | Batch size and friction in the release path |
 | Lead time for changes | Waiting, approvals and pipeline delay |
 | Change failure rate | Whether speed is bought with instability |
-| Time to restore service | Detection, diagnosis and the cost of reversing a change |
+| Failed deployment recovery time | Detection, diagnosis and the cost of reversing a change |
 
 Read them in pairs, because throughput and stability limit each other. Do not combine them into one score, and do not attach them to individuals.
 
@@ -150,7 +150,7 @@ Adhar supplies the instrumentation; the judgement stays with you.
 - **Scorecards.** The `adhar-scorecards` package grades every service from 0 to 100 on production readiness, refreshed by a CronJob every 30 minutes. It grades services, never people.
 - **Observability from the first deploy.** Prometheus, Loki, Tempo, Mimir and Grafana collect signal without per-service setup, so a baseline exists before you need it.
 - **Cost attribution.** OpenCost assigns spend to namespaces and workloads, and `adhar cost` reads declared budgets.
-- **An audit trail in Git.** Deployments arrive as commits and promotions as `Release` objects, so the answer to "what is in production, and how did it get there?" comes from the repository rather than from memory.
+- **An audit trail in Git.** Deployments arrive as commits and promotions as `Release` objects, so the answer to "what is in production, and how did it get there?" comes from the repository, not from memory.
 
 ## Putting it together
 

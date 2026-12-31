@@ -17,7 +17,7 @@ This page explains the idea, the problem it solves, and how Adhar does it. It is
 
 Each product team should own its service from start to finish. *Team Topologies* (Skelton and Pais) calls this a **stream-aligned** team: it works on one product or one part of the business.
 
-But owning a service brings a second job that has nothing to do with the product. Someone has to decide how the service is built, signed, deployed and promoted. It needs secrets, TLS, a database, monitoring and an audit trail. Every team answers these questions again, and keeps those answers working for as long as the service lives.
+But owning a service brings a second job that has nothing to do with the product. Someone has to decide how the service is built, signed, deployed and promoted. It needs secrets, TLS, a database, monitoring and an audit trail. Every team answers these questions again, and then keeps its answers working for as long as the service lives.
 
 | What you see | Why it happens |
 |---|---|
@@ -27,7 +27,7 @@ But owning a service brings a second job that has nothing to do with the product
 | Moving to another team means learning delivery again | Each team keeps its own delivery knowledge |
 | Fixing an incident depends on who is awake | The knowledge stayed in people's heads |
 
-This is not because the engineers are weak. It is because every team is asked to solve the same problem alone.
+This does not happen because the engineers are weak. It happens because every team is asked to solve the same problem alone.
 
 ## Cognitive load: the core idea
 
@@ -45,7 +45,7 @@ This is not because the engineers are weak. It is because every team is asked to
 pv-pe-cognitive-load
 ```
 
-Use one test for every platform feature: **does it take load away, or does it just move it and add one more thing to learn?** A shortcut that a team has to debug through is still extra load.
+Use one test for every platform feature: **does it take load away, or does it only move it and add one more thing to learn?** A shortcut that a team has to debug through is still extra load.
 
 ## What makes something a platform
 
@@ -143,4 +143,4 @@ Read this section in order. It is one argument across six pages.
 4. [Platform as a Product](/docs/platform-engineering/platform-as-a-product): users, adoption and feedback.
 5. [Measuring Platform Success](/docs/platform-engineering/measuring-success): DORA, developer experience, and what not to measure.
 
-To see how it works first, start with [Architecture](/docs/core-concepts/architecture), then [Your First Service](/docs/getting-started/first-service).
+To see how the platform works first, start with [Architecture](/docs/core-concepts/architecture), then [Your First Service](/docs/getting-started/first-service).

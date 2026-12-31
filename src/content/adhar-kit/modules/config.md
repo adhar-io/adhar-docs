@@ -84,7 +84,7 @@ public class PaymentSettings {
 nkb-config-sources
 ```
 
-> **Warning:** `ConfigManager` sits **next to** Spring's `Environment`, not inside it. It adds no `PropertySource`. So `@Value`, `@ConfigurationProperties` and `Environment` never see the Vault, Consul or ConfigMap sources declared here. The other way round, `application.yml` is not in `ConfigManager` unless you declare it as a `file` source: the environment source reads `System.getenv()` only.
+> **Warning:** `ConfigManager` sits **next to** Spring's `Environment`, not inside it. It adds no `PropertySource`. So `@Value`, `@ConfigurationProperties` and `Environment` never see the Vault, Consul or ConfigMap sources declared here. In the other direction, `application.yml` is not in `ConfigManager` unless you declare it as a `file` source: the environment source reads `System.getenv()` only.
 
 Source types:
 
@@ -175,7 +175,7 @@ The deny list wins, then the allow list, then `enabled`, then a stable hash of t
 
 ### Encrypted values
 
-`encrypt(...)` writes `ENC(v2:<base64(iv + ciphertext + tag)>)`. That is AES/GCM/NoPadding with a random 12-byte IV and a 128-bit tag, under a 256-bit key made with PBKDF2WithHmacSHA256 from the key, salt and iteration count. `ENC(<base64>)` without `v2:` is the old AES/ECB format, and is still decrypted. A wrong key, changed salt or altered ciphertext throws `RuntimeException("Decryption failed")`. Keep the salt and iteration count the same for as long as a value encrypted with them exists.
+`encrypt(...)` writes `ENC(v2:<base64(iv + ciphertext + tag)>)`. That is AES/GCM/NoPadding with a random 12-byte IV and a 128-bit tag, under a 256-bit key made with PBKDF2WithHmacSHA256 from the key, salt and iteration count. `ENC(<base64>)` without `v2:` is the old AES/ECB format. The module still decrypts it. A wrong key, changed salt or altered ciphertext throws `RuntimeException("Decryption failed")`. Keep the salt and iteration count the same for as long as a value encrypted with them exists.
 
 ## Monitoring and failures
 
@@ -228,7 +228,7 @@ The Dapr sources are added only when `adhar-kit-dapr` is on the classpath, a `Da
 - The merged map is cleared and rebuilt on refresh. A read during that moment can miss a key. Copy values into fields at startup or in a `@RefreshConfig` method, not on every request.
 - `ENC(...)` values are decrypted on every read (AES/GCM each time). Read secrets once.
 - The environment source lowercases names and turns `_` into `.`: `DATABASE_URL` becomes `database.url`. Its priority is 200, so by default it overrides every declared source.
-- `ConfigFacade.getInstance()` is one per process. With several Spring contexts in one JVM it points at the last one started. Inject `ConfigManager` in tests.
+- `ConfigFacade.getInstance()` is one per process. With several Spring contexts in one JVM, it points at the last one started. Inject `ConfigManager` in tests.
 - `ConfigRefreshManager` (a `ContextRefresher` wrapper switched by `adhar.config.refresh.auto-refresh`) is not registered by the auto-configuration.
 
 ## Next steps

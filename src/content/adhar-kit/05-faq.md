@@ -13,7 +13,7 @@ Short answers to common questions, grouped by when you are likely to ask them. E
 
 ### Is Adhar Kit tied to Spring Boot?
 
-`AdharFacade` itself is a plain class, and the starter has adapters for Quarkus, Micronaut, Helidon and Vert.x. But only Spring Boot gets the whole kit. The module auto-configurations, the `adhar.kit.modules.*` switches and the tracing and resilience wiring only work on Spring Boot. The starter also brings Spring Boot onto every classpath. See [Framework Support](/adhar-kit/frameworks) for what works elsewhere.
+`AdharFacade` itself is a plain class, and the starter has adapters for Quarkus, Micronaut, Helidon and Vert.x. But only Spring Boot gets the whole kit. The module auto-configurations, the banner, `/actuator/adhar` and the resilience annotations work only on Spring Boot. The `adhar.kit.modules.*` switches, metrics, tracing and circuit breakers work on every runtime. The starter also brings Spring Boot onto every classpath. See [Framework Support](/adhar-kit/frameworks) for what works elsewhere.
 
 ### Do I have to use the whole kit?
 
@@ -38,7 +38,7 @@ The [Quick Start](/adhar-kit/quickstart#choose-how-to-depend-on-the-kit) compare
 
 ### Is there a Gradle setup?
 
-The kit builds with Maven and only documents Maven. The jars are ordinary Maven artifacts, so Gradle can use them: add `platform("com.adhar.kit:adhar-kit-bom:0.1.0")`, then the modules. You do not get `adhar-kit-parent`, so set the Java 25 toolchain and any coverage rules yourself.
+The kit builds with Maven and documents only Maven. The jars are ordinary Maven artifacts, so Gradle can use them: add `platform("com.adhar.kit:adhar-kit-bom:0.1.0")`, then the modules. You do not get `adhar-kit-parent`, so set the Java 25 toolchain and any coverage rules yourself.
 
 ### How does it relate to the Adhar Platform?
 
@@ -52,11 +52,11 @@ Each runtime declares itself when it hands you the facade: Spring Boot through a
 
 ### Can I use the facade without a DI container?
 
-Yes. `AdharFacade.getInstance()` returns the single instance for the process. The first call creates it, with every module on. Every framework adapter returns that same instance. To switch modules off, pass an `AdharModuleAccess` to the first call: `AdharFacade.getInstance(AdharModuleAccess.of(Map.of("ai", false)))`.
+Yes. `AdharFacade.getInstance()` returns the single instance for the process. The first call creates it, with the module switches read from system properties, environment variables and MicroProfile Config. A module nobody switches off is on. Every framework adapter returns that same instance. To switch modules off, pass an `AdharModuleAccess` to the first call: `AdharFacade.getInstance(AdharModuleAccess.of(Map.of("ai", false)))`.
 
 ### How do I move a service to another framework?
 
-The `AdharFacade` calls stay the same. The startup code, the build and framework-specific code change. First check the [support table](/adhar-kit/frameworks#what-works-outside-spring-boot) for the new runtime. For the simple annotation changes, [Rewrite](/adhar-kit/modules/rewrite) has `SpringToQuarkus` and `SpringToMicronaut` recipes, and `quarkus-latest` moves a Quarkus 3 app to Quarkus 4.
+The `AdharFacade` calls stay the same. What changes is the startup code, the build and the framework-specific code. First check the [support table](/adhar-kit/frameworks#what-works-outside-spring-boot) for the new runtime. For the simple annotation changes, [Rewrite](/adhar-kit/modules/rewrite) has `SpringToQuarkus` and `SpringToMicronaut` recipes, and `quarkus-latest` moves a Quarkus 3 app to Quarkus 4.
 
 ### Does it work with GraalVM native image?
 
@@ -70,7 +70,7 @@ Very little. The shortcuts are thin wrappers: `traced(name, op)` is a Micrometer
 
 ### Should I use annotations or facade calls?
 
-Both run the same module code, so pick what reads better. Annotations work through Spring AOP proxies, so **a method that calls another annotated method on the same object skips the annotation**. Use annotations when the job covers a whole method. Use facade calls for part of a method, a name computed at runtime, or something that only runs sometimes.
+Both run the same module code, so pick what reads better. Annotations work through Spring AOP proxies, so **a method that calls another annotated method on the same object skips the annotation**. Use annotations when the job covers a whole method. Use facade calls for part of a method, a name computed at runtime, or something that runs only sometimes.
 
 ## Production
 

@@ -31,11 +31,11 @@ The order matters. Each stage adds a guarantee the next one relies on. By the ti
 
 Templates are the platform's golden paths. They live in the `adhar/adhar-templates` repository in the in-cluster Gitea, and the Console's create wizard offers the same collection. A service scaffolded from the CLI and one scaffolded from the portal are the same service.
 
-Start by asking the platform which paths it offers, and what a chosen one needs:
+Start by asking the platform which paths it offers, and what the one you choose needs:
 
 ```bash
 adhar application templates                  # the templates on your platform
-adhar application templates microservice     # the parameters this one accepts
+adhar application templates go-web-service   # the parameters this one accepts
 ```
 
 Check the parameters before you deploy. A missing required parameter produces a failure that looks random.
@@ -44,7 +44,7 @@ The `Application` is namespaced, and nothing creates the namespace for you:
 
 ```bash
 kubectl create namespace orders
-adhar application deploy orders-api --template microservice -n orders \
+adhar application deploy orders-api --template go-web-service -n orders \
   --path manifests --project default --wait
 ```
 
@@ -56,7 +56,7 @@ Three things happen, in order:
 2. **Declare.** It creates an `Application` named `orders-api` that points at that repository.
 3. **Reconcile.** Crossplane selects a composition and produces an Argo CD Application. Argo CD syncs the manifests.
 
-The resource it creates is exactly what you would write by hand:
+The resource the CLI creates is exactly what you would write by hand:
 
 ```yaml
 apiVersion: platform.adhar.io/v1alpha1
@@ -112,7 +112,7 @@ Tags can still move, though. `orders-api:v1.4.2` can point at different bytes to
 
 ## Step 4: Kyverno admission
 
-Signing only matters if something checks the signature. On Adhar that check happens at admission, when a Pod is created. The supply-chain policy pack contains three Kyverno ClusterPolicies:
+Signing only matters if something checks the signature. On Adhar that check happens at admission, when a Pod is created. In every profile, the `verify-supply-chain-images` policy runs in enforce mode: an unsigned image from Harbor's `library/*` project does not run in a workload namespace. The production profile adds the supply-chain policy pack, which contains three Kyverno ClusterPolicies:
 
 | Policy | What it checks |
 |---|---|
@@ -120,7 +120,7 @@ Signing only matters if something checks the signature. On Adhar that check happ
 | `disallow-latest-tag` | Workload images carry an explicit tag, not `:latest` |
 | `restrict-image-registries` | Workload images come from Harbor or a trusted registry |
 
-The pack ships twice: once in audit mode and once in enforce mode. The two differ only in their failure action, so what audit reports is exactly what enforce would block. Audit runs everywhere. Enforce is live in the production profile. An abridged view of the signature rule in enforce mode:
+The pack ships twice: once in audit mode and once in enforce mode. The two differ only in their failure action, so what audit reports is exactly what enforce would block. Both are on in the production profile and off in the local profile. An abridged view of the signature rule in enforce mode:
 
 ```yaml
 apiVersion: kyverno.io/v1
@@ -151,7 +151,7 @@ spec:
 
 The policies exclude the platform's own namespaces, so turning on enforce cannot block the control plane.
 
-**Why admission, and not review.** A reviewer under deadline pressure can skip a check. An admission webhook cannot. An image built on a laptop and pushed by hand does not run, not because someone noticed, but because the cluster refused it. You can see what the policies report today:
+**Why admission, and not review.** A reviewer under deadline pressure can skip a check. An admission webhook cannot. An image built on a laptop and pushed by hand does not run. Nobody has to notice it; the cluster refuses it. You can see what the policies report today:
 
 ```bash
 adhar policy status                  # pass, fail and warn per PolicyReport
@@ -169,7 +169,7 @@ adhar application status orders-api --detailed -n orders
 adhar gitops status -a orders-api
 ```
 
-Learn three states. `OutOfSync` means Git and the cluster differ, which is expected right after a commit. `Progressing` means applied and waiting for pods. `Healthy` plus `Synced` means done.
+Learn three states. `OutOfSync` means Git and the cluster differ, which is expected right after a commit. `Progressing` means the change is applied and waiting for pods. `Healthy` plus `Synced` means the rollout is done.
 
 Argo CD runs with self-heal on. If someone runs `kubectl edit` against a managed object, Argo CD reverts it within about a minute. That surprises people once. After that, it is the reason the cluster matches the repository. Your deployment history is your Git history, and a rollback is a revert.
 
@@ -177,7 +177,7 @@ Argo CD runs with self-heal on. If someone runs `kubectl edit` against a managed
 
 Before a change reaches `main`, reviewers often want to see it running. Adhar's preview environments give a pull request its own deployment, without a preview operator. One Argo CD ApplicationSet watches the `adhar` organisation in Gitea.
 
-The `microservice`, `frontend`, `data-pipeline` and `ml` skeletons already ship the opt-in file, `preview/kustomization.yaml`. With that file on the default branch, label a pull request `preview`. The pipeline builds the PR head, tags the image with the head commit, scans and signs it, and skips the write-back so the PR cannot move `main`. Within about a minute of that build finishing, Argo CD deploys it:
+The web service and frontend skeletons, such as `go-web-service` and `react-spa-app`, already ship the opt-in file, `preview/kustomization.yaml`. With that file on the default branch, label a pull request `preview`. The pipeline builds the PR head, tags the image with the head commit, scans and signs it, and skips the write-back so the PR cannot move `main`. Within about a minute of that build finishing, Argo CD deploys it:
 
 | Item | Value |
 |---|---|
@@ -198,7 +198,7 @@ Previews are not behind SSO, so give them synthetic data only. The preview packa
 
 You may see `adhar push` described as a one-command build from a Git URL. Today it is narrower than that. It starts a small Tekton pipeline, `new-service`, which creates a Deployment and Service in `adhar-system` that run `library/<name>:latest` from Harbor. It does **not** build the image. The image exists only once `app-ci` has built it, which happens when the source lives in an `adhar/<name>` repository in the platform's Gitea and something is pushed to `main`.
 
-So for a new service, the golden path above is the route that works end to end: the template creates the Gitea repository, and every push to it runs the full build, scan, sign and write-back. Whatever the entry point, a workload faces the same admission policies. The paved road's guarantees don't depend on how a commit got onto it.
+So for a new service, the golden path above is the route that works end to end: the template creates the Gitea repository, and every push to it runs the full build, scan, sign and write-back. Whatever the entry point, a workload faces the same admission policies. The paved road's guarantees do not depend on how a commit got onto it.
 
 ## What a template alone would not give you
 

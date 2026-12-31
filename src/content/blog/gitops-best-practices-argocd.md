@@ -1,5 +1,5 @@
 ---
-title: "GitOps in practice with ArgoCD"
+title: "GitOps in practice with Argo CD"
 excerpt: "How Adhar uses Argo CD and an in-cluster Gitea repository as the only write path: reconciliation, drift, rollback, promotion with Kargo, platform upgrades and the pitfalls that catch people."
 category: "DevOps"
 author: "Adhar Team"
@@ -10,7 +10,7 @@ tags: ["GitOps", "Argo CD", "Gitea", "Kargo", "Kubernetes"]
 
 GitOps is easy to describe and easy to get half right. "Git is the source of truth" means little if people can still change the cluster another way. On Adhar, after bootstrap, Git is the **only** write path. Every change goes through a commit, and Argo CD makes the cluster match it.
 
-This post explains how that works in practice. It covers where the repositories live, what reconciliation does to hand edits, how to sync and roll back, how releases move between environments, and the mistakes that cost teams real time.
+This post explains how that works in practice. It covers where the repositories live, what reconciliation does to hand edits, how to sync and roll back, how releases move between environments, and the mistakes that cost teams time.
 
 ## Why Git, and why only Git
 
@@ -60,9 +60,9 @@ kubectl -n adhar-system get deploy headlamp -w   # returns to the declared repli
 
 This applies to packages Argo CD delivers. The foundation itself (Cilium, Argo CD, Gitea, Crossplane) is applied by the Adhar controller and converged by `adhar up` or `adhar upgrade`, not by Argo CD.
 
-There is no error and no alert. The cluster simply restores what Git declares. That is the point. A control that depends on people avoiding manual changes is a hope. A loop that keeps undoing them is a property of the system.
+There is no error and no alert. The cluster restores what Git declares. That is the point. A control that depends on people avoiding manual changes is a hope. A loop that keeps undoing them is a property of the system.
 
-The ApplicationSets also carry a long `ignoreDifferences` list. These are fields that controllers and admission webhooks add after Argo CD applies an object. Without them, packages would flap between `Synced` and `OutOfSync` for ever.
+The ApplicationSets also carry a long `ignoreDifferences` list. These are fields that controllers and admission webhooks add after Argo CD applies an object. Without the list, packages would flap between `Synced` and `OutOfSync` for ever.
 
 ## Day-to-day commands
 
@@ -72,7 +72,7 @@ The `adhar gitops` group wraps the Argo CD operations you use most:
 adhar gitops status -a orders-api                      # sync and health for one app
 adhar gitops sync -a orders-api --prune                # sync now, removing untracked resources
 adhar gitops rollback -a orders-api --revision <rev>   # point the app at an earlier revision
-adhar gitops repo                                      # the repositories ArgoCD uses
+adhar gitops repo                                      # the repositories Argo CD uses
 ```
 
 For platform packages, `adhar stack sync [pkg]` asks Argo CD to re-compare now instead of at the next resync. That is useful straight after a push.
@@ -154,7 +154,7 @@ adhar upgrade                    # converge the foundation, then push the stack
 
 Read the `--diff-only` output line by line. A `D` means something is in Gitea but missing from your local stack. Usually that is a customisation someone committed straight to Gitea. If you push without copying it into your stack first, it is removed.
 
-Expect a burst of `OutOfSync` afterwards. Every platform Application tracks the whole `packages` repository at `HEAD`, so any push gives all of them a new target revision. Let the fleet settle before you judge its health; a burst like this is expected, not a failure.
+Expect a burst of `OutOfSync` afterwards. Every platform Application tracks the whole `packages` repository at `HEAD`, so any push gives all of them a new target revision. Let the fleet settle before you judge its health: the burst is not a failure.
 
 ## Common pitfalls
 
@@ -162,12 +162,12 @@ Expect a burst of `OutOfSync` afterwards. Every platform Application tracks the 
 |---|---|---|
 | A package vanished after `adhar stack disable` | `prune: true` — Argo CD **uninstalls** a disabled package | Treat disable as destructive; back up any state first |
 | `adhar stack enable` refuses | A hard exclusion, such as `vault` with `openbao`, or `vllm-cpu` with `vllm-gpu` | Run `adhar stack conflicts` and disable one side |
-| Two packages flap `Degraded` with no reason | Both claim the same object in `adhar-system` | `adhar stack conflicts` |
-| Your `kubectl edit` keeps disappearing | Self-heal | Change `values.yaml`, re-render, `adhar upgrade` |
+| Two packages flap `Degraded` with no reason | Both claim the same object in `adhar-system` | Run `adhar stack conflicts` |
+| Your `kubectl edit` keeps disappearing | Self-heal | Change `values.yaml`, re-render, then run `adhar upgrade` |
 | Editing the ApplicationSet in Gitea does nothing | The controller applies it from the stack, not from Gitea | Edit it in your checkout |
 | A customisation disappeared after an upgrade | It existed in Gitea but not in your local stack | Check for `D` lines in `--diff-only` before every push |
 | A config patch on `main` hasn't reached prod | Environments sync their rendered `stage/<env>` branch, so overlay changes on `main` travel with the next promotion | Promote to roll the change out; review `deploy/envs/prod` changes like releases |
-| Your edit to `stage/<env>` disappeared | The rendered branch is rewritten on every promotion | Change the overlay on `main` and promote, never edit `stage/<env>` by hand |
+| Your edit to `stage/<env>` disappeared | The rendered branch is rewritten on every promotion | Change the overlay on `main` and promote; never edit `stage/<env>` by hand |
 | Schema error on `staging` | Only `dev`, `test` and `prod` are valid | Map your names to those three |
 | `kubectl get applications` shows the wrong objects | Argo CD and Adhar both define `Application` | Use `applications.platform.adhar.io` |
 

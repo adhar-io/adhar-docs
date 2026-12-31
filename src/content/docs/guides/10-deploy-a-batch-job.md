@@ -28,7 +28,7 @@ nsv-batch-guide
 
 ## Step 1 — Create the job
 
-The template makes the repository, the build and the delivery setup in one go. **In the Console**, open **Create**, pick **Spring Batch Job (Adhar Kit)** and fill in:
+The template makes the repository, the build and the delivery setup in one step. **In the Console**, open **Create**, pick **Spring Batch Job (Adhar Kit)** and fill in:
 
 | Field | Value |
 |---|---|
@@ -75,7 +75,7 @@ importer/
         └── prod/                     # adds priority: critical
 ```
 
-`deploy/base/batchjob.yaml` is the heart of it. Here it is, with short comments:
+`deploy/base/batchjob.yaml` is the main file. Here it is, with short comments:
 
 ```yaml
 apiVersion: platform.adhar.io/v1alpha1
@@ -115,11 +115,11 @@ spec:
       schema: batch
 ```
 
-The two parameters are the run's identity. A run for `businessDate=2026-11-03` with `source=file` is one specific run, and it never runs twice. `BatchConfiguration.java` declares the same two on `@AdharBatchJob`, and `BatchJobContractTest` fails the build if they ever disagree. See [the kit's Batch module](/adhar-kit/modules/batch).
+The two parameters are the run's identity. A run for `businessDate=2026-11-03` with `source=file` is one specific run, and it never runs twice. `BatchConfiguration.java` declares the same two parameters on `@AdharBatchJob`, and `BatchJobContractTest` fails the build if they ever disagree. See [the kit's Batch module](/adhar-kit/modules/batch).
 
 ## Step 3 — Watch the first build reach dev
 
-Every push runs `app-ci`. It builds the image, runs the tests (the contract test among them), scans and signs it. Kargo, the promotion tool, then moves the signed image into `dev`, and Argo CD syncs `deploy/envs/dev`.
+Every push runs `app-ci`. It builds the image, runs the tests (the contract test among them), then scans and signs the image. Kargo, the promotion tool, then moves the signed image into `dev`, and Argo CD syncs `deploy/envs/dev`.
 
 ```bash
 tkn -n adhar-system pipelinerun list | grep importer           # the build, with the Tekton CLI
@@ -131,7 +131,7 @@ adhar batch describe importer                                   # dev is the def
 
 ## Step 4 — Run it in dev
 
-Dev has no schedule, so start a run by hand for one business date and follow it:
+Dev's schedule is suspended, so start a run by hand for one business date and follow it:
 
 ```bash
 adhar batch run importer -p businessDate=2026-11-03 --wait --follow
@@ -220,7 +220,7 @@ apiVersion: platform.adhar.io/v1alpha1
 kind: Release
 metadata:
   name: importer-prod-1             # a new Release for every promotion
-  namespace: adhar-system
+  namespace: adhar                  # the project's namespace
 spec:
   parameters:
     project: adhar                  # the project that owns the environments

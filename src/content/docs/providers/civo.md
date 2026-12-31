@@ -38,7 +38,7 @@ dp-civo-topology
 
 Adhar creates a Civo network, a firewall, an SSH key and plain instances. It then builds the cluster on them with kubeadm, the same way as on every other cloud: one control-plane instance and the workers you asked for.
 
-What is different is what Adhar leaves out. On plain instances there is no Civo cluster record. Without it, the Civo CCM cannot set nodes up, and the Civo CSI driver cannot work without the `providerID` the CCM sets. So compute mode installs **neither**:
+The difference is what Adhar leaves out. Plain instances have no Civo cluster record. Without it, the Civo CCM cannot set nodes up, and the Civo CSI driver cannot work without the `providerID` that the CCM sets. So compute mode installs **neither**:
 
 | | Civo compute mode | Most other clouds |
 |---|---|---|
@@ -103,11 +103,11 @@ Compute mode takes **instance sizes** (`g3.*`). The `*.kube.*` sizes belong to C
 
 The shipped size for both roles is `g3.2xlarge`: 8 vCPU, 32 GB of memory and a 200 GB disk. The disk matters because `adhar-local` keeps every platform volume on the node's own disk.
 
-> **Warning:** Confirm the size and image for your region before the first run with `civo size ls`. Sizes and image names differ per region.
+> **Warning:** Before the first run, confirm the size and image for your region with `civo size ls`. Sizes and image names differ per region.
 
 ### Quota
 
-Civo accounts start with small limits, and the full platform is bigger than a default account. The preflight reads your quota. If the cluster does not fit, it **stops before creating anything** and names each limit.
+Civo accounts start with small limits, and the full platform is bigger than a default account allows. The preflight reads your quota. If the cluster does not fit, it **stops before creating anything** and names each limit.
 
 | Checked | Counted at | Stops the run |
 |---|---|---|
@@ -117,8 +117,8 @@ Civo accounts start with small limits, and the full platform is bigger than a de
 | Instances, networks | the starting size, at the start of the create | yes |
 | Load balancers | only for a [highly available control plane](#highly-available-control-plane) | yes, in that case |
 
-- **Disk is usually the first limit you reach.** A `g3.2xlarge` has a 200 GB root disk. On an account with a 1000 GB disk quota, one control plane and three workers use 800 GB. That is why the shipped example sets `maxWorkers: 3`. When a quota is short, the fix line names the `maxWorkers` that would fit.
-- A token that cannot read the quota logs a warning and carries on.
+- **Disk is usually the first limit you reach.** A `g3.2xlarge` has a 200 GB root disk, and every node's disk counts. The shipped example, with three control planes and `maxWorkers: 3`, needs 1200 GB. With one control plane (`controlPlaneReplicas` set to `"1"`) it needs 800 GB. A higher `maxWorkers` adds 200 GB for each worker. When a quota is short, the fix line names the `maxWorkers` that would fit.
+- If the token cannot read the quota, the preflight logs a warning and carries on.
 - A quota raise is a support request at Civo, not an instant change.
 
 ### DNS zone
@@ -224,7 +224,7 @@ environments:                           # dev, test and prod: namespaces on ONE 
 | Field | Meaning |
 |---|---|
 | `clusterMode` | `compute` (shipped and the default) or `provided`. `managed` is refused by the preflight. The old value `k3s` is **rejected** with a message naming the new spelling. |
-| `controlPlaneMachineType` | The control-plane instance size. The default is `g3.2xlarge`. A control plane needs at least 4 vCPU and should have 32 GB; a smaller one starts and then stops answering once Argo CD syncs the full set. |
+| `controlPlaneMachineType` | The control-plane instance size. The default is `g3.2xlarge`. A control plane needs at least 4 vCPU and 8 GB, and should have 32 GB. One below that minimum starts and then stops answering once Argo CD syncs the full set. |
 | `workerMachineType` | The worker instance size. The default is `g3.2xlarge`. An environment's `nodeSize` in `clusterConfig` wins over it. |
 | `network_label` | Reuses the network with this label, or creates it. Accounts limit networks, so reuse helps. `network_id` names an existing network instead. |
 | `nodeCount` | Workers at creation. |
@@ -235,9 +235,9 @@ The preflight warns about any key it does not act on, such as `disk_image`, `ssh
 
 ### Highly available control plane
 
-`status:in-progress`
+`status:complete`
 
-The shipped example sets `enableHAMode: true`. In compute mode that also asks for **three** control-plane instances with stacked etcd, behind a Civo load balancer named `adhar-<cluster>-api` that forwards port 6443. This path is built but has not yet run end to end.
+The shipped example sets `enableHAMode: true`. In compute mode that also asks for **three** control-plane instances with stacked etcd, behind a Civo load balancer named `adhar-<cluster>-api` that forwards port 6443.
 
 - The three control planes and the load balancer count against your quota. The preflight stops the run if the account has no load balancer left.
 - To keep **one** control plane, add `- { key: controlPlaneReplicas, value: "1" }` to the environment's `clusterConfig`. No load balancer is created then.
@@ -263,9 +263,9 @@ npa-civo-sequence
 
 The `Preflight` stage confirms the token works, that the region offers instances, that the sizes exist in the instance family, and that your quota holds the cluster at `maxWorkers`. Any `✖` stops the run before anything is created. The checklist then reads `Cloud cluster · adhar · civo · LON1` and continues through the same stages as every cloud.
 
-The create builds a network, firewall, SSH key and instances, then runs `kubeadm init` and `join`. It installs no Civo CCM or CSI, and makes `adhar-local` the only, default StorageClass. The `Cilium & Gateway` stage then sets the Gateway up on the host network.
+The create builds a network, firewall, SSH key and instances, then runs `kubeadm init` and `join`. It installs no Civo CCM or CSI, and makes `adhar-local` the only StorageClass, and the default. The `Cilium & Gateway` stage then sets the Gateway up on the host network.
 
-A full run takes about 20 minutes to a ready platform with the production package set.
+With the production package set, a full run takes about 20 minutes to reach a ready platform.
 
 The packages keep installing after the CLI returns; that is expected. `--apps-timeout` (default 45m on a cloud) only sets how long the CLI waits.
 
@@ -290,7 +290,7 @@ Get the platform passwords:
 adhar get secrets
 ```
 
-A cloud platform has **no test users**. Sign in to `https://keycloak.<defaultHost>/admin/` as `adhar-admin`, create your own user in the `adhar` realm and add it to the `platform-admin` group (see [DigitalOcean](/docs/providers/digitalocean#sign-in)). Then open `https://console.<defaultHost>`. Your username is your email.
+A cloud platform has **no test users**. Sign in to `https://keycloak.<defaultHost>/admin/` as `adhar-admin`, create your own user in the `adhar` realm and add it to the `platform-admin` group (see [DigitalOcean](/docs/providers/digitalocean#sign-in)). Then open `https://console.<defaultHost>`. Your username is your email address.
 
 The kubeconfig is at `~/.adhar/clusters/adhar/kubeconfig`, also merged into `~/.kube/config` as context `adhar`. Login, groups and roles are the same on every cloud; see [Accessing the Platform](/docs/operations/accessing-the-platform).
 
@@ -298,7 +298,7 @@ The kubeconfig is at `~/.adhar/clusters/adhar/kubeconfig`, also merged into `~/.
 
 ### Scale
 
-The shipped shape is one `g3.2xlarge` control plane and three `g3.2xlarge` workers. The autoscaler adds and removes instances between `minWorkers` and `maxWorkers` from `config.yaml`. To set a count by hand:
+The shipped shape is three `g3.2xlarge` control planes and three `g3.2xlarge` workers. The autoscaler adds and removes instances between `minWorkers` and `maxWorkers` from `config.yaml`. To set a count by hand:
 
 ```bash
 adhar cluster scale adhar --workers 3 --env dev -f config.yaml
@@ -329,7 +329,7 @@ adhar down -f config.yaml --env dev
 adhar down -f config.yaml --env dev --purge-orphaned-volumes
 ```
 
-`adhar down` shows what it will delete and asks you to type `yes` (skip with `--force`).
+`adhar down` shows what it will delete and asks you to type `yes` (skip with `--yes` or `--force`).
 
 > **Warning:** `--env dev` removes the whole cluster. With `isolation: namespace`, `dev`, `test` and `prod` share the one cluster `adhar`, so tearing down any of them deletes all three. If you passed `--name` to `adhar up`, pass the same `--name` to `adhar down`.
 
@@ -355,7 +355,7 @@ civo network list
 
 ### Cost
 
-While the cluster runs you pay for the control-plane and worker instances. A highly available control plane adds two more instances and one load balancer. Civo publishes no price API, so `adhar cost` reads OpenCost. What changes the bill most: `maxWorkers`, `nodeCount`, and running `adhar down` when you are done.
+While the cluster runs, you pay for the control-plane and worker instances. A highly available control plane adds two more instances and one load balancer. Civo publishes no price API, so `adhar cost` reads OpenCost. What changes the bill most: `maxWorkers`, `nodeCount`, and running `adhar down` when you are done.
 
 ## Troubleshooting
 

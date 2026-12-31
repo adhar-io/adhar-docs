@@ -16,7 +16,8 @@ Use it on any call to something you do not control (an HTTP API, a broker, a dat
 | | |
 |---|---|
 | Artifact | `com.adhar.kit:adhar-kit-resilience` |
-| Turn on/off | `adhar.resilience.enabled` (default `true`). `adhar.kit.modules.resilience` (default `true`) controls `adhar.getResilience()`; when `false`, that call throws `IllegalStateException` |
+| Module toggle | `adhar.kit.modules.resilience` (default `true`) controls `adhar.getResilience()`; when `false`, that call throws `IllegalStateException` |
+| Module switch | `adhar.resilience.enabled` (default `true`) gates `ResilienceAutoConfiguration` |
 | Facade | `adhar.getResilience()` → `CircuitBreakerFacade` (circuit breaker only). Beans you can inject: the five Resilience4j registries, `ResilienceAspect`, `FallbackCache`, `ResilienceEventRecorder`, `ResilienceMetricsService` |
 | Dependencies | Required: `resilience4j-all`, `resilience4j-micrometer`, `micrometer-core`, `adhar-kit-commons`. Optional: `spring-boot-starter-aspectj` (needed for the annotations), `spring-boot-starter-actuator` (endpoint, health), `adhar-kit-metrics` (platform metrics bridge), `resilience4j-spring-boot3` |
 | Frameworks | Spring Boot: `ResilienceAutoConfiguration` (annotations, registries, endpoint, health). Quarkus (4.0+), Micronaut, Helidon, Vert.x: a `CircuitBreakerService` adapter only |
@@ -114,7 +115,7 @@ nkc-resilience-chain
 - Retry sits outside the breaker, so every attempt is counted and a failing dependency opens the breaker quickly. The rate limiter sits inside the breaker, so an open breaker does not use up permits. The bulkhead holds its slot for one attempt, not the whole retry sequence.
 - Each annotation has a `name`. One instance is created per name, so every method using the same name shares one policy.
 - Methods that return a `CompletionStage` (including `CompletableFuture`) take the async path: the time limiter does not block, and retry waits are scheduled. Every other method takes the sync path.
-- Every bean steps aside for your own, so your own `CircuitBreakerRegistry`, `ResilienceAspect` or `FallbackCache` replaces the built-in one.
+- Every bean steps aside for yours, so your own `CircuitBreakerRegistry`, `ResilienceAspect` or `FallbackCache` replaces the built-in one.
 
 ## Annotations
 
@@ -174,7 +175,7 @@ CircuitBreakerService.State state = adhar.getResilience().getState("payment");
 adhar.getResilience().reset("payment");
 ```
 
-`CircuitBreakerService` offers `execute`, `executeWithFallback`, `getState`, `getMetrics` and `reset`. It covers the circuit breaker only: no retry, rate limiter, bulkhead or time limiter. On Spring Boot the starter builds it from the `CircuitBreakerRegistry` bean, so it shares the breakers that the annotations and properties use. `CircuitBreakerFacade.getInstance()` on its own uses a separate registry with Resilience4j's defaults, the same on every runtime. To share the configured breakers, go through `AdharFacade` or inject `CircuitBreakerRegistry`.
+`CircuitBreakerService` offers `execute`, `executeWithFallback`, `getState`, `getMetrics` and `reset`. It covers the circuit breaker only: no retry, rate limiter, bulkhead or time limiter. On Spring Boot the starter builds it from the `CircuitBreakerRegistry` bean, so it shares the breakers that the annotations and properties use. `CircuitBreakerFacade.getInstance()` on its own uses a separate registry with Resilience4j's defaults, and behaves the same on every runtime. To share the configured breakers, go through `AdharFacade` or inject `CircuitBreakerRegistry`.
 
 ## Test with injected faults
 
@@ -210,10 +211,10 @@ Per name (`adhar.resilience.<type>.<name>.*`):
 | `circuit-breaker.<name>.minimum-number-of-calls` | int | `10` | Calls needed before the failure rate is judged |
 | `circuit-breaker.<name>.permitted-number-of-calls-in-half-open-state` | int | `10` | Test calls while half-open |
 | `circuit-breaker.<name>.wait-duration-in-open-state` | Duration | `60s` | Time open before testing again |
-| `circuit-breaker.<name>.automatic-transition-from-open-to-half-open-enabled` | boolean | `false` | Move to half-open without waiting for a call |
+| `circuit-breaker.<name>.automatic-transition-from-open-to-half-open-enabled` | boolean | `false` | Moves to half-open without waiting for a call |
 | `retry.<name>.max-attempts` | int | `3` | Total tries, counting the first |
 | `retry.<name>.wait-duration` | Duration | `500ms` | Wait between tries (the first wait, with backoff) |
-| `retry.<name>.enable-exponential-backoff` | boolean | `false` | Make each wait longer than the last (no upper limit) |
+| `retry.<name>.enable-exponential-backoff` | boolean | `false` | Makes each wait longer than the last (no upper limit) |
 | `retry.<name>.exponential-backoff-multiplier` | double | `1.5` | How much each wait grows |
 | `rate-limiter.<name>.limit-for-period` | int | `10` | Calls allowed per period |
 | `rate-limiter.<name>.limit-refresh-period` | Duration | `1s` | Length of the period |
@@ -221,7 +222,7 @@ Per name (`adhar.resilience.<type>.<name>.*`):
 | `bulkhead.<name>.max-concurrent-calls` | int | `25` | Calls allowed at the same time |
 | `bulkhead.<name>.max-wait-duration` | Duration | `0ms` | How long a caller waits for a free slot |
 | `time-limiter.<name>.timeout-duration` | Duration | `1s` | Time limit per try |
-| `time-limiter.<name>.cancel-running-future` | boolean | `true` | Cancel the future on timeout |
+| `time-limiter.<name>.cancel-running-future` | boolean | `true` | Cancels the future on timeout |
 
 Names that appear only in annotations, and the `"default"` name, use the registry defaults, which equal the defaults above.
 
@@ -230,19 +231,19 @@ Whole module (`adhar.resilience.*`):
 | Property | Type | Default | What it does |
 |---|---|---|---|
 | `enabled` | boolean | `true` | Turns the whole module on or off |
-| `metrics.enabled` | boolean | `true` | Create the Resilience4j Micrometer binders and `ResilienceMetricsService` |
-| `metrics.export-circuit-breaker-metrics` / `export-retry-metrics` / `export-rate-limiter-metrics` / `export-bulkhead-metrics` | boolean | `true` | Create each binder (needs a `MeterRegistry` bean) |
-| `metrics.bridge-to-platform-metrics` | boolean | `true` | Forward events to `adhar-kit-metrics` `PlatformMetrics` (when that module and bean are present) |
-| `events.enabled` | boolean | `true` | Create `ResilienceEventRecorder` and WARN-level event logging |
-| `endpoint.enabled` | boolean | `true` | Create the `resilience` actuator endpoint (Actuator on the classpath) |
-| `health.enabled` | boolean | `true` | Create `CircuitBreakerHealthIndicator` |
+| `metrics.enabled` | boolean | `true` | Creates the Resilience4j Micrometer binders and `ResilienceMetricsService` |
+| `metrics.export-circuit-breaker-metrics` / `export-retry-metrics` / `export-rate-limiter-metrics` / `export-bulkhead-metrics` | boolean | `true` | Creates each binder (needs a `MeterRegistry` bean) |
+| `metrics.bridge-to-platform-metrics` | boolean | `true` | Forwards events to `adhar-kit-metrics` `PlatformMetrics` (when that module and bean are present) |
+| `events.enabled` | boolean | `true` | Creates `ResilienceEventRecorder` and WARN-level event logging |
+| `endpoint.enabled` | boolean | `true` | Creates the `resilience` actuator endpoint (Actuator on the classpath) |
+| `health.enabled` | boolean | `true` | Creates `CircuitBreakerHealthIndicator` |
 | `health.critical-circuit-breakers` | list | empty | Breakers whose open state reports DOWN. **Empty means every breaker counts** |
-| `fallback-cache.enabled` | boolean | `false` | Use the last-good-result cache on **every** annotated method. The cache bean exists either way, so `fallbackCache = true` per method works without this |
+| `fallback-cache.enabled` | boolean | `false` | Uses the last-good-result cache on **every** annotated method. The cache bean exists either way, so `fallbackCache = true` per method works without this |
 | `fallback-cache.max-size` | int | `1000` | Entries kept (least recently used removed first) |
 | `fallback-cache.ttl` | Duration | `5m` | How long a saved result can be served; zero or negative = forever |
-| `chaos.enabled` | boolean | `false` | Create `ChaosPolicy` |
+| `chaos.enabled` | boolean | `false` | Creates `ChaosPolicy` |
 | `chaos.latency-enabled` / `chaos.min-latency-ms` / `chaos.max-latency-ms` | boolean / long / long | `false` / `0` / `0` | Random delay between min and max ms |
-| `chaos.error-enabled` / `chaos.error-probability` | boolean / double | `false` / `0.0` | Throw on this share of calls |
+| `chaos.error-enabled` / `chaos.error-probability` | boolean / double | `false` / `0.0` | Throws on this share of calls |
 | `chaos.included-methods` | list | empty | Method names to affect; empty = all |
 
 ## Operations
@@ -288,11 +289,11 @@ POST /actuator/resilience/{name}   -> {"name":"payment","result":"reset","state"
 - **`@Bulkhead(type = THREADPOOL)` is not implemented.** The aspect always builds a semaphore bulkhead.
 - **Accepted but unused properties:** `bulkhead.<name>.core-thread-pool-size`, `max-thread-pool-size`, `queue-capacity`, `keep-alive-duration`; `retry.<name>.max-wait-duration`, `enable-randomized-wait`; `circuit-breaker.<name>.record-exceptions`; `metrics.export-time-limiter-metrics`.
 - **Exponential backoff has no annotation attribute.** Turn it on per name in properties.
-- **The facade fallback hides failures from the breaker.** `executeWithFallback` (behind `adhar.resilient(name, op, fallback)` and `adhar.safe`) catches the exception inside the breaker. The breaker records a success and does not open from those failures. If the breaker is already open, the call throws `CallNotPermittedException` instead of running the fallback. Use `@CircuitBreaker(fallbackMethod = ...)` when you need the breaker to open.
+- **The facade fallback hides failures from the breaker.** `executeWithFallback` (behind `adhar.resilient(name, op, fallback)` and `adhar.safe`) catches the exception inside the breaker. The breaker records a success, so those failures never open it. If the breaker is already open, the call throws `CallNotPermittedException` instead of running the fallback. Use `@CircuitBreaker(fallbackMethod = ...)` when you need the breaker to open.
 - **`FallbackCache` is one synchronized map**, in memory, per instance. Avoid it on methods called very often.
 - **Use fixed names.** Event counters and meters are kept per name. Never build names from request data.
 - **Other runtimes get the circuit breaker only.** The Quarkus, Micronaut, Helidon and Vert.x adapters each build their own registry (mostly Resilience4j defaults). Annotations, `adhar.resilience.*` names, the endpoint and health are Spring Boot only.
-- **Resilience4j's own registries win.** The kit's five registries are defaults. If Resilience4j's Spring Boot auto-configuration is on the classpath (`resilience4j-spring-boot3`, or the Resilience4j starter of Spring Cloud CircuitBreaker), its registries are the ones in the context. Tune named instances under `resilience4j.<type>.instances.<name>.*` then; `adhar.resilience.<type>.<name>.*` is read only by the kit's own registries.
+- **Resilience4j's own registries win.** The kit's five registries are defaults. If Resilience4j's Spring Boot auto-configuration is on the classpath (`resilience4j-spring-boot3`, or the Resilience4j starter of Spring Cloud CircuitBreaker), its registries are the ones in the context. In that case, tune named instances under `resilience4j.<type>.instances.<name>.*`; `adhar.resilience.<type>.<name>.*` is read only by the kit's own registries.
 - **Two annotation families.** If `resilience4j-spring-boot3` is on the classpath, Resilience4j's own annotation aspects (`io.github.resilience4j.*.annotation.*`) are active too. Use one family per method.
 
 ## Next steps

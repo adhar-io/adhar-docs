@@ -16,8 +16,9 @@ Use it when your service runs in a cluster and needs to look at, or change, its 
 | | |
 |---|---|
 | Artifact | `com.adhar.kit:adhar-kit-kubernetes` |
-| Turn on/off | `adhar.kubernetes.enabled` (default `true`) turns the whole module on or off. `adhar.kit.modules.kubernetes` (default `false`) turns on `adhar.getKubernetes()`; while it is off, that call throws `IllegalStateException` |
-| Facade | `adhar.getKubernetes()` → `KubernetesFacade`. It does **not** read your `application.yaml`: the default one uses namespace `default`. Install your own (see [Use it](#use-it)) |
+| Module toggle | `adhar.kit.modules.kubernetes` (default `false`) turns on `adhar.getKubernetes()`; while it is off, that call throws `IllegalStateException` |
+| Module switch | `adhar.kubernetes.enabled` (default `true`) turns the whole module on or off |
+| Facade | `adhar.getKubernetes()` → `KubernetesFacade`. It does **not** read your `application.yaml`: the default facade uses namespace `default`. Install your own (see [Use it](#use-it)) |
 | Created for you | `GracefulShutdownHandler`, `KubernetesReadinessHealthIndicator`, `KubernetesLivenessHealthIndicator`, `CachedServiceDiscovery` |
 | You create | `KubernetesClient`, `DeploymentService`, `LeaderElectionService`, `ConfigMapReloadService`, `SecretWatchService` |
 | Dependencies | Required: `io.fabric8:kubernetes-client` 7.3.1, `spring-cloud-starter-kubernetes-client-all`. Optional: `spring-boot-starter-actuator` (health checks), `adhar-kit-commons` |
@@ -137,7 +138,7 @@ nkc-kubernetes-wiring
 ```
 
 - **Safe anywhere.** `KubernetesAutoConfiguration` creates the shutdown handler, the two health checks (only when Actuator is present), and `CachedServiceDiscovery` (only when a `KubernetesClient` bean exists). You can replace any of them with your own bean.
-- **You create the client.** `KubernetesClient` is not created for you, because creating it fails outside a cluster. Without it, nothing that calls the cluster exists. You get no error and no warning, just a missing bean.
+- **You create the client.** `KubernetesClient` is not created for you, because creating it fails outside a cluster. Without it, nothing that calls the cluster exists. You get no error and no warning, only a missing bean.
 - **Annotations need a helper bean.** `@LeaderElected`, `@KubernetesConfigMap`, `@KubernetesSecret` and `@KubernetesAutoScale` do nothing until you declare `LeaderElectedBeanPostProcessor`, `KubernetesWatchBeanPostProcessor` or `AutoScaleBeanPostProcessor`.
 - **Two ways to reach the cluster.** `KubernetesClient` uses `master-url` and `namespace`. `LeaderElectionService`, the watch services, `DeploymentService`, `IngressService`, `HorizontalPodAutoscalerService`, `ResourceMonitoringService` and `NamespaceService` each build their **own** Fabric8 client (in-cluster config or kubeconfig), so they ignore `master-url`. The services that take a `KubernetesClient` use it only for its namespace.
 - **Pod facts need no credentials.** `KubernetesUtils` is static and reads environment variables (see [Downward API](#downward-api)).
@@ -254,7 +255,7 @@ public class AppConfigListener {
 }
 ```
 
-`watch(name, namespace)` on `ConfigMapReloadService` / `SecretWatchService` starts a Fabric8 **informer** (a watcher that streams changes to one object). It publishes `ConfigMapChangedEvent` / `SecretChangedEvent` with `getName`, `getNamespace`, `getData` and `getChangeType` (`ADDED`, `MODIFIED`, `DELETED`). You can call `watch` directly instead of using the annotation. The namespace is the annotation's, else `adhar.kubernetes.namespace`.
+`watch(name, namespace)` on `ConfigMapReloadService` / `SecretWatchService` starts a Fabric8 **informer** (a watcher that streams changes to one object). It publishes `ConfigMapChangedEvent` / `SecretChangedEvent` with `getName`, `getNamespace`, `getData` and `getChangeType` (`ADDED`, `MODIFIED`, `DELETED`). You can call `watch` directly instead of using the annotation. The namespace comes from the annotation, or from `adhar.kubernetes.namespace` when the annotation sets none.
 
 ### Create an autoscaler from an annotation
 
@@ -272,14 +273,14 @@ An **HPA** (HorizontalPodAutoscaler) adds or removes pods based on load. Declare
 | `adhar.kubernetes.enabled` | boolean | `true` | Turns the whole module on or off |
 | `adhar.kubernetes.namespace` | String | `default` | Namespace for every `KubernetesClient` call, the watches and the autoscaler |
 | `adhar.kubernetes.master-url` | String | — | Cluster API address for `KubernetesClient`; found automatically when unset |
-| `adhar.kubernetes.discovery.cache-enabled` | boolean | `true` | Create `CachedServiceDiscovery` (needs a `KubernetesClient` bean) |
+| `adhar.kubernetes.discovery.cache-enabled` | boolean | `true` | Creates `CachedServiceDiscovery` (needs a `KubernetesClient` bean) |
 | `adhar.kubernetes.discovery.cache-refresh-interval` | long (ms) | `30000` | How long a service lookup is cached; `0` or less turns caching off |
-| `adhar.kubernetes.config-map.watch-enabled` | boolean | `true` | Allow ConfigMap watches |
-| `adhar.kubernetes.secret.watch-enabled` | boolean | `true` | Allow Secret watches |
-| `adhar.kubernetes.leader-election.enabled` | boolean | `false` | Start leader election for `@LeaderElected` beans |
-| `adhar.kubernetes.graceful-shutdown.enabled` | boolean | `true` | Create `GracefulShutdownHandler` |
+| `adhar.kubernetes.config-map.watch-enabled` | boolean | `true` | Allows ConfigMap watches |
+| `adhar.kubernetes.secret.watch-enabled` | boolean | `true` | Allows Secret watches |
+| `adhar.kubernetes.leader-election.enabled` | boolean | `false` | Starts leader election for `@LeaderElected` beans |
+| `adhar.kubernetes.graceful-shutdown.enabled` | boolean | `true` | Creates `GracefulShutdownHandler` |
 | `adhar.kubernetes.graceful-shutdown.pre-stop-drain-seconds` | long | `5` | Seconds to keep serving after readiness turns false; `0` or less skips the wait |
-| `adhar.kubernetes.probes.enabled` | boolean | `true` | Create the readiness and liveness health checks |
+| `adhar.kubernetes.probes.enabled` | boolean | `true` | Creates the readiness and liveness health checks |
 
 > **Note:** `KubernetesProperties` also accepts `api-version` (`v1`), `discovery.enabled` (`true`), `discovery.all-namespaces` (`false`), `discovery.service-label` (`app`), `config-map.enabled`/`.name`/`.watch-interval` (`true`/—/`10000`), `secret.enabled`/`.name`/`.watch-interval` (same), `leader-election.lock-name`/`.lease-duration`/`.renew-deadline`/`.retry-period` (`leader-election`/`15000`/`10000`/`2000`) and `pod.*`. **Nothing reads these.** Setting them has no effect.
 
@@ -289,10 +290,10 @@ An **HPA** (HorizontalPodAutoscaler) adds or removes pods based on load. Declare
 nkc-kubernetes-shutdown
 ```
 
-- **Clean shutdown.** `GracefulShutdownHandler` starts last and stops first. On stop it marks readiness false, waits `pre-stop-drain-seconds`, then lets the app close. It also runs from `@PreDestroy`. Leader election and the autoscale helper stop after it and release their Leases.
+- **Clean shutdown.** `GracefulShutdownHandler` starts last and stops first. On stop it marks readiness false, waits `pre-stop-drain-seconds`, then lets the app close. It also runs from `@PreDestroy`. Leader election and the autoscale helper stop after it. Leader election releases its Leases. The HPAs the autoscale helper created stay in the cluster.
 - **Health.** `kubernetesReadiness` is `OUT_OF_SERVICE` until the handler starts, and again while draining (details `ready`, `draining`). `kubernetesLiveness` is always `UP` (detail `running`). Both add `leaderElection` (`leader`/`follower`), `leaderLock`, `leaderIdentity`, `configMapWatches` and `secretWatches` when those beans exist. No Micrometer metrics are published.
 - **Reads fail quietly.** Every `KubernetesClient` and service call catches errors, logs at ERROR, and returns an empty map, empty list, empty `PodInfo`, `null` or `false`. A "permission denied" (403) looks exactly like a missing object. Check the result and fail loudly where a value matters.
-- **Creating things does throw.** `new KubernetesClient(...)` throws `RuntimeException("Failed to create Kubernetes client")`. The services that build their own Fabric8 client throw from the constructor. Guard these beans with a profile or property. `LeaderElectionService` and the watch services instead catch the error and do nothing (`isLeader()` stays `false`, `watch` logs a warning).
+- **Creating things does throw.** `new KubernetesClient(...)` throws `RuntimeException("Failed to create Kubernetes client")`. The services that build their own Fabric8 client throw from the constructor. Guard these beans with a profile or property. `LeaderElectionService` and the watch services catch the error instead and do nothing (`isLeader()` stays `false`, `watch` logs a warning).
 - **Permissions (RBAC).** Grant only what you use. A namespaced `Role` is almost always enough.
 
 | Feature | API group | Resources | Verbs |

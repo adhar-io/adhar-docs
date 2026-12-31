@@ -88,7 +88,7 @@ What that means for a client:
 | **A server is down** | Its tools drop out of the list and the others keep working (`FailOpen`) |
 | **A server's Service is missing** | The gateway rejects the whole backend, so **no** tools are offered. It heals by itself once all eight Services exist |
 
-A first check without any client. It starts a session, so a `200` answer means your token and group were accepted:
+You can run a first check without any client. The call below starts a session, so a `200` answer means your token and group were accepted:
 
 ```bash
 curl -si https://mcp.<host>/mcp \
@@ -178,7 +178,7 @@ The `observability` server is the one exception. It reads Prometheus, Loki and T
 
 ## Servers and tools
 
-Every tool, from the code. 33 tools read and 4 write.
+This section lists every tool, taken from the code. 33 tools read and 4 write.
 
 | Server | Reads from | Tools | Writes |
 |---|---|---|---|
@@ -340,7 +340,7 @@ Check 6 passes for any clean path in an allowed repository. The narrower path li
 
 ### Autonomy and other guardrails
 
-**Autonomy** is how much an agent may do without a person (see [Autonomy levels](/docs/core-concepts/adhar-ai#autonomy-levels)). It is enforced by the agent runtime and the CLI's agent, **not** by the MCP servers. So a client that calls a write tool directly skips it.
+**Autonomy** is how much an agent may do without a person (see [Autonomy levels](/docs/core-concepts/adhar-ai#autonomy-levels)). It is enforced by the agent runtime and the CLI's agent, **not** by the MCP servers, so a client that calls a write tool directly skips it.
 
 | Guardrail | Where it runs | Applies to a direct MCP call? |
 |---|---|---|
@@ -512,11 +512,11 @@ Claude Desktop starts local MCP servers from its config file. Use the `mcp-remot
 }
 ```
 
-**Tip:** On a local platform the certificate is signed by a local CA, and Node.js does not read your system's trust store. [Save the platform's CA](/docs/providers/local-kind#the-local-certificate) to `adhar-ca.crt` and add `"NODE_EXTRA_CA_CERTS": "/path/to/adhar-ca.crt"` to `env`.
+> **Tip:** On a local platform the certificate is signed by a local CA, and Node.js does not read your system's trust store. [Save the platform's CA](/docs/providers/local-kind#the-local-certificate) to `adhar-ca.crt` and add `"NODE_EXTRA_CA_CERTS": "/path/to/adhar-ca.crt"` to `env`.
 
 ### The adhar CLI
 
-`adhar ai mcp` checks the endpoint from a terminal, with no model involved. It uses your signed-in token by itself.
+`adhar ai mcp` checks the endpoint from a terminal, with no model involved. It uses your signed-in token automatically.
 
 ```bash
 adhar ai mcp list                                       # the tools you may call

@@ -7,7 +7,7 @@ path: "/docs/guides/deploy-a-database-backed-service"
 
 # Deploy a Database-Backed Service
 
-Most real services need somewhere to keep data. This guide gives one service its own PostgreSQL database, shows how the two are connected, and then removes both. Do [Your First Service](/docs/getting-started/first-service) first.
+Most real services need somewhere to keep data. This guide gives one service its own PostgreSQL database, shows how the two are connected, and then removes both. Complete [Your First Service](/docs/getting-started/first-service) first.
 
 ## What you'll build
 
@@ -42,11 +42,11 @@ ha-db-guide-steps
 
 ## How it works
 
-A few words first:
+A few terms first:
 
 - **CloudNativePG (CNPG)** is the operator that runs PostgreSQL in the cluster. You describe a database `Cluster` in YAML, and CNPG starts and looks after it.
 - A **namespace** is like a folder in the cluster. Each environment (`dev`, `test`, `prod`) is its own folder.
-- **Argo CD** copies what is in Git into the cluster. This is **GitOps**: you change a file, commit it, and the cluster is made to match.
+- **Argo CD** copies what is in Git into the cluster. This is **GitOps**: you change a file and commit it, and Argo CD makes the cluster match.
 
 A template service is an `Application` in `adhar-system`. It belongs to a project (`adhar` by default), and the project owns the environments `dev`, `test` and `prod`. For each environment the platform creates one Argo CD Application: `adhar-orders-dev`, `-test` and `-prod`. It also creates a Kargo Warehouse, which turns each signed image into something you can promote.
 
@@ -292,7 +292,7 @@ Both print nothing.
 
 ## Alternative: your own manifests
 
-Use this path when you write your own manifests and the workload is a **Deployment**, in a repository of your own. You ask for the database through the platform's `Database` API, deploy your repository, and connect the Secret yourself.
+Use this path when you write your own manifests, in a repository of your own, and the workload is a **Deployment**. You ask for the database through the platform's `Database` API, deploy your repository, and connect the Secret yourself.
 
 A **`Database`** is a request you write in YAML (a Crossplane composite resource in `platform.adhar.io/v1alpha1`). Crossplane picks a **composition**, a recipe that turns the request into real resources, by its labels:
 
@@ -301,7 +301,7 @@ A **`Database`** is a request you write in YAML (a Crossplane composite resource
 | `provider: local`, `engine: postgresql` (the default) | `database-local-cnpg` | A CNPG `Cluster` inside the platform cluster |
 | `provider: aws` (or `gcp`, `azure`) | That cloud's managed-database composition | A managed cloud database; the rest of the request stays the same |
 
-`database-local-cnpg` makes a CNPG `Cluster` with the same name as the `Database`. So the Service is again `<name>-rw` and the Secret is `<name>-app`.
+`database-local-cnpg` makes a CNPG `Cluster` with the same name as the `Database`. So the Service is again `<name>-rw`, and the Secret is again `<name>-app`.
 
 > **Warning:** If you set `credentialsSecret` on the `Database`, CNPG uses your Secret for the owner and does not write `<name>-app`. Anything that reads `orders-db-app` then fails with `secret "orders-db-app" not found`. Leave `credentialsSecret` unset unless you mean it.
 
@@ -388,7 +388,7 @@ If `READY` stays `False`, the events say which part failed: `kubectl -n orders d
 
 ### 3. Deploy your repository
 
-This file tells the platform to deploy your repository. It holds a Deployment called `orders` and its Service under `manifests/`.
+This file tells the platform to deploy your repository. The repository holds a Deployment called `orders` and its Service under `manifests/`.
 
 ```yaml
 # application.yaml
@@ -417,7 +417,7 @@ spec:
 kubectl apply -f application.yaml
 ```
 
-It makes one Argo CD Application that deploys the folder you name. It has no environments and no promotion. The shortcut does the same and can wait for the result:
+The file makes one Argo CD Application that deploys the folder you name. That Application has no environments and no promotion. The shortcut does the same and can wait for the result:
 
 ```bash
 adhar application deploy orders --repo <repo-url> --path manifests \
@@ -442,7 +442,7 @@ The status shows `Synced` and `Healthy`, and the Deployment `orders` is listed.
 
 ### 4. Wire in the credentials
 
-The app needs the values in `orders-db-app`. There are two ways to give them to it:
+The app needs the values in `orders-db-app`. You can give them to it in two ways:
 
 ```diagram
 nga-bind-vs-commit

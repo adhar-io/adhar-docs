@@ -7,7 +7,7 @@ path: "/adhar-kit/modules/grpc"
 
 # gRPC
 
-gRPC is a fast way for services to call each other using contracts written in `.proto` files. `adhar-kit-grpc` runs the gRPC server and the client connections (channels) from configuration. A service is a `@GrpcService` bean, and a caller gets a `@GrpcClient` `ManagedChannel`. The module adds error-to-status mapping, default deadlines, built-in retry, TLS and mTLS, optional token checks, load shedding, metrics and trace propagation. Use it when your services talk over gRPC and you want that set-up without writing it in each service.
+gRPC is a fast way for services to call each other using contracts written in `.proto` files. `adhar-kit-grpc` runs the gRPC server and the client connections (channels) from configuration. A service is a `@GrpcService` bean, and a caller gets a `@GrpcClient` `ManagedChannel`. The module adds error-to-status mapping, default deadlines, built-in retry, TLS and mTLS, optional token checks, load shedding, metrics and trace propagation. Use it when your services talk over gRPC and you do not want to write that setup in each service.
 
 ## At a glance
 
@@ -124,7 +124,7 @@ The health and reflection services are added without this chain. Client channels
 | Simple class name containing `Timeout` / `NotFound` / `AlreadyExists` | `DEADLINE_EXCEEDED` / `NOT_FOUND` / `ALREADY_EXISTS` |
 | Anything else | `INTERNAL`, description `Internal server error: <message>` |
 
-An exception on a thread you started never reaches it; call `responseObserver.onError(...)` yourself. A `@GrpcService` bean that is not a `BindableService` is skipped with a WARN. The annotation's `value`, `enableInterceptors` and `interceptors` attributes are not read.
+An exception on a thread you started never reaches the interceptor; call `responseObserver.onError(...)` yourself. A `@GrpcService` bean that is not a `BindableService` is skipped with a WARN. The annotation's `value`, `enableInterceptors` and `interceptors` attributes are not read.
 
 ### Client rules
 
@@ -183,8 +183,8 @@ ManagedChannel channel = new AdharGrpcClientFactory(props).getChannel("payments"
 - **Tracing:** `TracingServerInterceptor` reads the W3C `traceparent` header, puts the context on the gRPC `Context` (`TRACE_CONTEXT_KEY`) and copies `traceId`/`spanId` into the MDC (the logging context). Spans are recorded only when `micrometer-observation` and an `ObservationRegistry` bean are present (`MicrometerGrpcObserver`).
 - **Health:** the standard gRPC health service, through `getHealthStatusManager()`. The [Health](/adhar-kit/modules/health) module has a `GrpcHealthIndicator`.
 - **Auth:** tokens come from the `authorization` header (the `Bearer` prefix is optional) or `x-api-key`. A failure ends the call with `UNAUTHENTICATED`. The caller is on `AuthServerInterceptor.PRINCIPAL_CONTEXT_KEY`.
-- **Load shedding:** over the global or per-service limit, a call ends at once with `RESOURCE_EXHAUSTED`. There is no queue.
-- **Shutdown:** the server stops taking calls, lets running calls finish for `shutdown-grace-period`, then forces. Channels get a fixed 30 seconds each.
+- **Load shedding:** a call over the global or per-service limit ends at once with `RESOURCE_EXHAUSTED`. There is no queue.
+- **Shutdown:** the server stops taking calls, lets running calls finish for `shutdown-grace-period`, then forces shutdown. Channels get a fixed 30 seconds each.
 
 ## Configuration
 
@@ -237,7 +237,7 @@ These keys are accepted but **nothing reads them**: `server.address` (the server
 - `enable-mtls: true` alone does not require client certificates: `client-auth` defaults to `NONE`. Set `client-auth: REQUIRE`.
 - `GrpcFacade` is not implemented.
 - `adhar-kit-test-commons` has no gRPC helper; test with `grpc-inprocess` and `grpc-testing`.
-- The default port `9090` is fixed. Give integration tests their own port, or use the in-process transport.
+- The server listens on port `9090` unless you set `adhar.grpc.server.port`, so tests that run side by side clash. Give integration tests their own port, or use the in-process transport.
 
 ## Next steps
 

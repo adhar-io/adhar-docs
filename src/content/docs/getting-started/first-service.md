@@ -7,7 +7,7 @@ path: "/docs/getting-started/first-service"
 
 # Your First Service
 
-This page builds a real Java service, `orders`, on the platform and follows it through a developer's whole day. You create it from the **Spring Boot template**, read what it gave you, run it on your machine, change it through a pull request, use Adhar Kit in the code, give it a database and a secret, watch it in Grafana, ship it to `prod`, and clean up.
+On this page you build a real Java service, `orders`, on the platform and follow it through a developer's whole day. You create it from the **Spring Boot template**, read what it gave you, run it on your machine, change it through a pull request, use Adhar Kit in the code, give it a database and a secret, watch it in Grafana, ship it to `prod`, and clean up.
 
 **You never change a running app by hand.** You describe what you want in a file, and the platform makes it happen. To change what runs, you change what is committed.
 
@@ -86,7 +86,7 @@ adhar application templates springboot-web-service           # show every settin
 adhar application deploy orders --template springboot-web-service
 ```
 
-The Console and the CLI create the same objects, so pick whichever you like. To change a setting from the CLI, add `--param key=value` (repeat it for more). The main settings:
+The Console and the CLI create the same objects, so use whichever you prefer. To change a setting from the CLI, add `--param key=value` (repeat it for more). The main settings:
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -97,7 +97,7 @@ The Console and the CLI create the same objects, so pick whichever you like. To 
 | `withCache` | `false` | Also create a Valkey cache, used by Spring's `@Cacheable` (TTL from `cacheTtl`, default `10m`) |
 | `withKafka` | `false` | Also create a Kafka cluster with a first topic (`kafkaTopic`, default `events`) |
 | `inServiceBatch` | `false` | Batch jobs inside the service, on Adhar Kit's clustered Quartz scheduler. Turns the database on too |
-| `lifecycle`, `tier`, `owner` | `experimental`, `standard` | Written to `catalog-info.yaml`; the catalog and the scorecard read them |
+| `lifecycle`, `tier`, `owner` | `experimental`, `standard`, none | Written to `catalog-info.yaml`; the catalogue and the scorecard read them |
 | `sloTarget`, `latencyTargetMs` | `99.9`, `500` | The availability goal and the p95 latency goal the alerts and load test use |
 | `enableAlerts`, `enablePdb`, `enableHpa` | `true`, `true`, `false` | Ship alert rules, a PodDisruptionBudget (keeps one copy up during node maintenance), an autoscaler |
 | `chaosTesting` | `true` | The platform breaks things in `test` on purpose and scores whether the service kept answering. Never in `prod` |
@@ -142,7 +142,7 @@ spec:
       targetRevision: main                              # the branch to follow
 ```
 
-Other flags with `--template`: `--project <name>` puts the app in another project (default `adhar`; it must exist), and `--wait` waits until the app is healthy (`--timeout` defaults to `10m`). Leave `--path` off: a path with no `envs/` folder is refused. `--namespace`, `--dest-namespace`, `--dest-server` and `--version` do nothing with a template, and the CLI warns you if you pass them.
+Other flags with `--template`: `--project <name>` puts the app in another project (default `adhar`; the project must exist), and `--wait` waits until the app is healthy (`--timeout` defaults to `10m`). Leave `--path` off: a path with no `envs/` folder is refused. `--namespace`, `--dest-namespace`, `--dest-server` and `--version` do nothing with a template, and the CLI warns you if you pass them.
 
 > **Note:** The repository must be new or empty. The CLI never overwrites a repository that has files. Delete it, or pick another name.
 
@@ -273,7 +273,7 @@ The Rollout also sets the OpenTelemetry variables (`OTEL_SERVICE_NAME=orders`, `
 | `pom.xml`, `project.toml`, `settings.xml` | `app-ci` (Cloud Native Buildpacks) | Building the image |
 | `src/test/**` | `app-ci` | The test step |
 | `deploy/envs/<env>/` | Kargo, then Argo CD | What runs in each environment |
-| `catalog-info.yaml`, `api/openapi.yaml` | The Console's catalog | The service page, its links, its API, its scorecard |
+| `catalog-info.yaml`, `api/openapi.yaml` | The Console's catalogue | The service page, its links, its API, its scorecard |
 
 **Check:** the `dev` overlay builds, and names the right namespace and image.
 
@@ -323,11 +323,11 @@ curl -sk https://orders.dev.adhar.localtest.me:8443/actuator/health
 
 **Why:** you want to run the app and its tests right away, before anything reaches Git.
 
-There are four ways. All four build against the same Adhar Kit from the platform's Nexus.
+You can do this in four ways. All four build against the same Adhar Kit from the platform's Nexus.
 
 ### On your laptop
 
-You need JDK 25 and Maven 3.9. `settings.xml` sends Maven to `nexus.adhar-system.svc.cluster.local`, a name only the cluster knows. So forward Nexus to your machine, and point that name at it:
+You need JDK 25 and Maven 3.9. `settings.xml` sends Maven to `nexus.adhar-system.svc.cluster.local`, a name only the cluster knows. So forward Nexus to your machine and point that name at it:
 
 ```bash
 kubectl -n adhar-system port-forward svc/nexus 8081:8081      # leave this running
@@ -357,7 +357,7 @@ Each check runs the same command `app-ci` runs, with the same scanner versions a
 
 ### In a Coder workspace
 
-**Coder** gives each developer a workspace that runs inside the platform and opens in the browser or your IDE. A workspace opened on this repository builds the same dev container, and Nexus just works there. It has no Docker engine, so run `mvn test` there and let `app-ci` run the API tests. The `coder` package is on in the production profile and off locally (`adhar stack enable coder`, then `adhar upgrade`).
+**Coder** gives each developer a workspace that runs inside the platform and opens in the browser or your IDE. A workspace opened on this repository builds the same dev container, and Nexus works there with no extra setup. It has no Docker engine, so run `mvn test` there and let `app-ci` run the API tests. The `coder` package is on in the production profile and off locally (`adhar stack enable coder`, then `adhar upgrade`).
 
 ### `adhar dev`
 
@@ -428,7 +428,7 @@ git commit -am "Add a message to the landing page"
 git push -u origin add-message
 ```
 
-A push to a branch builds nothing. Only `main`, and pull requests labelled `preview`, are built.
+A push to a branch builds nothing. Only `main` and pull requests labelled `preview` are built.
 
 ### 3. Open a pull request
 
@@ -493,7 +493,7 @@ The preview builds from `deploy/base`, so once `orders` has a database (Step 7) 
 
 ### 6. Merge
 
-Merge the pull request in Gitea. The merge is a push to `main`, so the loop from Step 3 runs again: `app-ci` builds and signs a new image, Kargo records a new Freight and moves it to `dev`, and Argo CD syncs it. The Rollout moves traffic to the new version in steps, so the app keeps answering during the change.
+Merge the pull request in Gitea. The merge is a push to `main`, so the loop from Step 3 runs again: `app-ci` builds and signs a new image, Kargo records a new Freight and moves it to `dev`, and Argo CD syncs it. The Rollout moves traffic to the new version in steps, so the app keeps answering while it changes.
 
 ```diagram
 gd-sync-states
@@ -516,7 +516,7 @@ curl -sk https://orders.dev.adhar.localtest.me:8443/     # now includes "message
 
 ## Step 6 — Use Adhar Kit in your code
 
-**Why:** the starter is already on, so each feature below is a few lines, and it shows up in the platform's tools with no extra setup.
+**Why:** the starter is already on, so each feature below takes a few lines and shows up in the platform's tools with no extra setup.
 
 Each example is short. The linked Kit page has the full settings.
 
@@ -652,7 +652,7 @@ More: [Health](/adhar-kit/modules/health) explains how to make a check count for
 
 > **Note:** Do not add your own `GET /healthz`. A library inside the Kit already registers one, and two handlers for the same path stop the app at startup with `Ambiguous mapping`.
 
-**Check:** `mvn -s settings.xml verify` still passes, then ship the change through Step 5.
+**Check:** `mvn -s settings.xml verify` still passes. Then ship the change through Step 5.
 
 ## Give your app a backing service
 
@@ -751,7 +751,7 @@ spec:
 
 ### Use it from Spring
 
-An entity, a repository and an endpoint. Put them in `src/main/java/io/adhar/service/orders/`:
+Add an entity, a repository and an endpoint. Put them in `src/main/java/io/adhar/service/orders/`:
 
 ```java
 package io.adhar.service.orders;
@@ -827,7 +827,7 @@ Feature: Orders
     And match response[*].item contains 'book'
 ```
 
-To run it on your laptop too, add the `postgres` service to `compose.yaml` (`postgres:17`, database, user and password `app`, port `5432`), then `docker compose up -d`.
+To run it on your laptop too, add the `postgres` service to `compose.yaml` (`postgres:17`, database, user and password `app`, port `5432`), then run `docker compose up -d`.
 
 Run `mvn -s settings.xml verify`, then ship it through Step 5. The database reaches `test` and `prod` with the next promotion into each, because each overlay builds from `deploy/base`.
 
@@ -880,7 +880,7 @@ It adds the connection Secret (`<service>-app` by default) as `envFrom` on the D
 
 ### Settings per environment
 
-Anything that differs in one environment goes in that environment's overlay. Spring reads environment variables as settings (`LOGGING_LEVEL_IO_ADHAR_SERVICE` is `logging.level.io.adhar.service`). This turns on debug logs in `dev` only. Add the operation to the Rollout patch in `deploy/envs/dev/kustomization.yaml`:
+Anything that differs in one environment goes in that environment's overlay. Spring reads environment variables as settings (`LOGGING_LEVEL_IO_ADHAR_SERVICE` is `logging.level.io.adhar.service`). The example below turns on debug logs in `dev` only. Add the operation to the Rollout patch in `deploy/envs/dev/kustomization.yaml`:
 
 ```yaml
 patches:
@@ -903,7 +903,7 @@ The same place holds the replica count (`/spec/replicas`), resource limits and h
 
 Secrets live in **OpenBao**, the platform's secret store. Git holds only a pointer, an `ExternalSecret`: External Secrets reads the value from OpenBao and makes a normal Kubernetes Secret. OpenBao is on in the production profile; locally, turn it on first (`adhar stack enable openbao`, then `adhar upgrade`).
 
-1. **Store the value.** This is the one step with no YAML, on purpose: the value must not reach Git. Signed in to OpenBao as a developer:
+1. **Store the value.** This is the one step with no YAML, on purpose: the value must not reach Git. Sign in to OpenBao as a developer, then run:
 
    ```bash
    bao kv put secret/tenants/dev/orders/config api-key=<api-key>
@@ -966,7 +966,7 @@ Secrets live in **OpenBao**, the platform's secret store. Git holds only a point
 
 Commit and push. Every `app-ci` run also scans for committed secrets with gitleaks, and a committed password stops the build.
 
-**Check:** the Secret exists, without printing the value.
+**Check:** the Secret exists. These commands do not print the value.
 
 ```bash
 kubectl -n dev get externalsecret orders-config     # STATUS SecretSynced
@@ -996,7 +996,7 @@ With Loki on, open Grafana (`https://grafana.adhar.localtest.me:8443`) → **Exp
 
 ### Metrics and the dashboard
 
-Prometheus reads `/actuator/prometheus` through the `PodMonitor`. The platform also made a Grafana dashboard for `orders`, of the type `backend-jvm`: requests, errors and latency, the JVM, its dependencies, resources, logs, traces and deploys, with an environment picker. Find it in the **Applications** folder as `orders · application`, or open `https://grafana.adhar.localtest.me:8443/d/app-orders`. The Console's catalog links to it too.
+Prometheus reads `/actuator/prometheus` through the `PodMonitor`. The platform also made a Grafana dashboard for `orders`, of the type `backend-jvm`: requests, errors and latency, the JVM, its dependencies, resources, logs, traces and deploys, with an environment picker. Find it in the **Applications** folder as `orders · application`, or open `https://grafana.adhar.localtest.me:8443/d/app-orders`. The Console's catalogue links to it too.
 
 **Check:** Prometheus has the app's request metrics.
 

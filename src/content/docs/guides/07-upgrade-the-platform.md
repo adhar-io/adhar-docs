@@ -7,7 +7,7 @@ path: "/docs/guides/upgrade-the-platform"
 
 # Upgrade the Platform
 
-When a new Adhar release comes out, someone has to move the platform onto it safely. This guide shows how. You preview exactly what will change before anything is touched, upgrade staging, then production, and you know how to back out. You also learn to bump one package's chart, and why every Argo CD Application re-syncs after an upgrade.
+When a new Adhar release comes out, someone has to move the platform onto it safely. This guide shows how. You preview exactly what will change before anything is touched, upgrade staging and then production, and learn how to back out. You also learn to bump one package's chart, and why every Argo CD Application re-syncs after an upgrade.
 
 ## What you'll build
 
@@ -25,13 +25,13 @@ ngb-upgrade-phases
 
 - A **staging** platform on the release you run in production: `kubectl -n adhar-system get adharplatform`.
 - `kubectl` pointing at the right cluster. `adhar upgrade` acts on the **current** context: `kubectl config current-context`.
-- A checkout of the `adhar` repository at the target release tag, with your customizations: `git -C adhar describe --tags`.
+- A checkout of the `adhar` repository at the target release tag, with your customisations: `git -C adhar describe --tags`.
 - The matching CLI: `adhar version`.
 - A recent backup that you have restored from. See [Backup and Restore](/docs/guides/backup-and-restore).
 
 ## Five kinds of upgrade, done separately
 
-An "upgrade" is really several independent changes. Each one is done differently and undone differently.
+An "upgrade" is several independent changes. Each one is done differently and undone differently.
 
 | What | What changes | How | Undo by |
 |---|---|---|---|
@@ -54,16 +54,16 @@ The CLI first updates the platform's CRDs (the custom resource types). Then it r
 1. `gateway-api-crds`
 2. `cilium`
 3. `gateway`
-4. `cnpg` (only with HA mode on)
+4. `cnpg` (only with HA mode on, so that Gitea's database can use it; otherwise the `cnpg` package installs it through Argo CD)
 5. `argocd`
 6. `gitea`
 7. `crossplane`
 8. `controller-manager` (the in-cluster `adhar-controller-manager` Deployment)
 
-A manifest that did not change does nothing. Two things work differently during an upgrade:
+Re-applying a manifest that did not change does nothing. Two things work differently during an upgrade:
 
 - **The control-plane configuration is re-applied.** XRDs, Compositions, Functions, provider packages and Operations are normally applied only once. An upgrade applies them again, because rolling out a newer version is the point.
-- **The controller image is kept.** The Deployment is updated, but its image stays whatever is running now (see [Step 4](#step-4--upgrade-staging)).
+- **The controller image is kept.** The Deployment is updated, but its image stays the one that is running now (see [Step 4](#step-4--upgrade-staging)).
 
 ### Phase 2: compare and push the stack
 
@@ -88,7 +88,7 @@ That list of differences is your whole safety check. Packages are pre-rendered m
 ngb-upgrade-resync
 ```
 
-Every platform Application follows the whole `packages` repository at `HEAD`. So any push to it, even a one-file change, gives every Application a new target. All of them flip to `OutOfSync` at once. Applications with PostSync hooks stay `Progressing` until their Jobs finish. This is expected, not a fault.
+Every platform Application follows the whole `packages` repository at `HEAD`. So any push to that repository, even a one-file change, gives every Application a new target. All of them flip to `OutOfSync` at once. Applications with PostSync hooks stay `Progressing` until their Jobs finish. This is expected, not a fault.
 
 The CLI warns you first and counts your Applications, but only when `packages` really changed:
 
@@ -167,7 +167,7 @@ Go through this checklist:
 
 ## Step 2 — Install the new CLI and check out the release
 
-The stack is built into the CLI, so installing the new CLI is what brings the new stack.
+The stack is built into the CLI, so installing the new CLI brings the new stack.
 
 ```bash
 brew update && brew upgrade adhar         # or unpack the release archive for your platform
@@ -175,7 +175,7 @@ adhar version
 git -C adhar fetch --tags && git -C adhar checkout <target-tag>   # the release you are moving to
 ```
 
-If you work on an exported copy of the stack (`ADHAR_STACK_DIR` or `--stack-dir`), export the new version and carry your changes over first. Otherwise you push the old stack. If your customizations live on a branch, rebase that branch onto the release tag instead of checking out the tag.
+If you work on an exported copy of the stack (`ADHAR_STACK_DIR` or `--stack-dir`), export the new version and carry your changes over first. Otherwise you push the old stack. If your customisations live on a branch, rebase that branch onto the release tag instead of checking out the tag.
 
 > **Warning:** Anything missing from your stack shows up in the next step as a difference, and the push overwrites it.
 
@@ -235,7 +235,7 @@ adhar upgrade             # asks "Push these changes and sync? [y/N]"
 
 Phase 1 prints one line per component, marked done or failed. A failure names its component. Fix the cause and run `adhar upgrade` again; running it twice is safe.
 
-**Check:** every foundation component is marked done, then the stack summary, then the push. The last lines depend on what was pushed:
+**Check:** every foundation component is marked done, then the stack summary appears, then the push. The last lines depend on what was pushed:
 
 | What changed | The CLI reports |
 |---|---|
@@ -258,7 +258,7 @@ watch -n 15 'kubectl -n adhar-system get applications.argoproj.io | grep -vc "Sy
 adhar get status
 ```
 
-**Check:** the count of unhealthy Applications jumps to about all of them right after the push, then falls to `1` (the header line). Only then judge health. Look into any Application still `Degraded` once the rest have settled.
+**Check:** the count of unhealthy Applications jumps to nearly all of them right after the push, then falls to `1` (the header line). Only then judge health. Look into any Application still `Degraded` once the rest have settled.
 
 Two cases take longer:
 
@@ -354,7 +354,7 @@ Before you start, decide what triggers a rollback and who does it. For example: 
 **A platform release.** Use the previous binary's `adhar upgrade`, plus a Git revert. Its phase 1 applies the older built-in manifests.
 
 ```bash
-git -C adhar checkout <previous-tag>       # the release you came from, with your customizations
+git -C adhar checkout <previous-tag>       # the release you came from, with your customisations
 # install the <previous-tag> binary from its release archive, then:
 adhar version                              # confirm the old CLI
 adhar upgrade --diff-only                  # the reverse diff: review it like a forward one

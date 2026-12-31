@@ -71,7 +71,7 @@ A principal limited to the zone alone is not enough. Provisioning fails, or the 
 | 4 | A VM size this subscription may launch in this region | `409 SkuNotAvailable … Capacity Restrictions` |
 | 5 | A delegated Azure DNS zone for `defaultHost` | Self-signed certificates; the platform still runs |
 
-`adhar up` checks 1–4 itself and creates nothing if one fails. Adhar creates a resource group only when `resourceGroup` is unset; it then makes `<cluster>-rg`.
+`adhar up` checks 1–4 itself and creates nothing if one fails. Adhar creates a resource group only when `resourceGroup` is unset, and names it `<cluster>-rg`.
 
 You also need `adhar`, `kubectl`, `dig` and the `az` CLI on your PATH. The platform stack is built into the `adhar` binary, so `adhar up` works from any folder; there is no repository to clone. See [Installation](/docs/getting-started/installation). Then sign in:
 
@@ -82,7 +82,7 @@ az account set --subscription <subscription-id>
 
 ### Resource providers
 
-A **resource provider** is an Azure service your subscription must switch on before use. A new subscription has these off. Registering twice is harmless.
+A **resource provider** is an Azure service that your subscription must switch on before use. A new subscription has these off. Registering twice is harmless.
 
 ```bash
 az provider register --namespace Microsoft.Compute
@@ -106,7 +106,7 @@ Azure counts vCPU twice: **Total Regional vCPUs** and a per-family quota. For th
 az vm list-usage --location centralindia -o table
 ```
 
-Ask for enough for the cluster's **maximum**. The shipped config runs one `Standard_E4bds_v5` control plane (4 vCPU), up to four `Standard_E8bds_v5` workers (8 vCPU each) and the 8-vCPU models node: 4 + (4 × 8) + 8 = **44 vCPU** on both meters. When a quota is short, the preflight names the `maxWorkers` that would fit.
+Ask for enough quota for the cluster's **maximum** size. The shipped config runs one `Standard_E4bds_v5` control plane (4 vCPU), up to four `Standard_E8bds_v5` workers (8 vCPU each) and the 8-vCPU models node: 4 + (4 × 8) + 8 = **44 vCPU** on both meters. When a quota is short, the preflight names the `maxWorkers` that would fit.
 
 > **Note:** Don't size the quota for the starting node count. The cluster boots, the packages need more, the autoscaler asks, and the limit says no.
 
@@ -256,20 +256,20 @@ The file wins because a stale or cut-off `AZURE_CLIENT_SECRET` looks exactly lik
 
 The default StorageClass is `adhar-local`: folders under `/opt/adhar-local-path` on the node, with no attach limit.
 
-Azure data disks are the alternative, and Azure limits data disks per VM: **4 on a `Standard_E2bds_v5`, 8 on an `E4bds_v5`, 16 only from 8 vCPU up**. The enabled packages ask for roughly 90 volumes, far more than a small cluster has slots. Pods then stay `Pending` with CPU to spare:
+The alternative is Azure data disks, and Azure limits how many a VM can attach: **4 on a `Standard_E2bds_v5`, 8 on an `E4bds_v5`, 16 only from 8 vCPU up**. The enabled packages ask for roughly 90 volumes, far more than a small cluster has slots for. Pods then stay `Pending` with CPU to spare:
 
 ```text
 0/5 nodes are available: 1 node(s) had untolerated taint(s),
                          4 node(s) exceed max volume count.
 ```
 
-A node-local volume does **not** survive losing its node. Data is kept safe by CNPG replication plus backups to object storage. To use a data disk for one claim, set `storageClassName: adhar-block`.
+A node-local volume does **not** survive losing its node. CNPG replication and backups to object storage keep the data safe. To use a data disk for one claim, set `storageClassName: adhar-block`.
 
 ### Highly available control plane
 
-`status:in-progress`
+`status:complete`
 
-A compute-mode cluster has one control plane by default. With `enableHAMode: true` it asks for **three**, with stacked etcd, behind an Azure Standard Load Balancer named `<cluster>-api-lb` on the public IP `<cluster>-api-pip`. This path is built but has not yet run end to end.
+A compute-mode cluster has one control plane by default. With `enableHAMode: true` it asks for **three**, with stacked etcd, behind an Azure Standard Load Balancer named `<cluster>-api-lb` on the public IP `<cluster>-api-pip`.
 
 - Every control plane is a `controlPlaneMachineType` VM and counts against both vCPU quotas.
 - To keep one control plane with `enableHAMode: true`, add `- { key: controlPlaneReplicas, value: "1" }` to the environment's `clusterConfig`.
@@ -349,7 +349,7 @@ Then the CLI shows the same checklist as on every cloud, with `Cloud cluster` re
 
 The CLI ends with a panel of platform URLs and warns if TLS is still self-signed. **The packages keep installing after the CLI returns**, and the autoscaler adds workers while they do. `--apps-timeout` (default 45m on a cloud) only sets how long the CLI waits.
 
-> **Note:** Without `--env`, `adhar up -f config.yaml` builds **one** cluster for every `isolation: namespace` environment, sized from the production-type environment (`prod`, which starts at 5 workers), and creates the `dev`, `test` and `prod` namespaces on it. Each `isolation: cluster` environment gets its own cluster.
+> **Note:** Without `--env`, `adhar up -f config.yaml` builds **one** cluster for every `isolation: namespace` environment, sized from the production-type environment (`prod`, which starts at 3 workers), and creates the `dev`, `test` and `prod` namespaces on it. Each `isolation: cluster` environment gets its own cluster.
 
 ## Check it works
 
@@ -403,7 +403,7 @@ adhar upgrade --name dev --yes                                       # update fo
 adhar cluster upgrade adhar --version 1.37.2 -p azure -f config.yaml # Kubernetes itself
 ```
 
-On a cloud the `AdharPlatform` resource is named after the environment you built (`dev` here). `adhar upgrade` looks for one named `adhar` unless you pass `--name`. Find the name with `kubectl -n adhar-system get adharplatform`.
+On a cloud, the `AdharPlatform` resource is named after the environment you built (`dev` here). `adhar upgrade` looks for one named `adhar` unless you pass `--name`. Find the name with `kubectl -n adhar-system get adharplatform`.
 
 ### Tear down
 
@@ -419,7 +419,7 @@ adhar down -f config.yaml --env dev --purge-orphaned-volumes   # also sweep unma
 
 | Case | What happens |
 |---|---|
-| The group has the tag `managedBy=adhar-platform` | The whole group is deleted, once the cluster's `adhar-block` disks in it are dealt with: they are found by the cluster's install id (the `adhar-cluster-id` tag) and deleted, or kept with `--keep-volumes` |
+| The group has the tag `managedBy=adhar-platform` | The whole group is deleted after the cluster's `adhar-block` disks in it are dealt with. They are found by the cluster's install id (the `adhar-cluster-id` tag), then deleted, or kept with `--keep-volumes` |
 | AKS (`clusterMode: managed`) | Azure deletes the cluster's node resource group, with every disk in it, together with the cluster |
 | A highly available control plane | The API load balancer `<cluster>-api-lb` and its public IP are removed with the other load balancers and addresses |
 | The group was **not** created by Adhar (as in the example, which reuses the DNS group) | The group stays; this cluster's VMs, NICs, load balancers, public IPs, disks, NSGs and VNet are deleted one by one |
@@ -437,10 +437,10 @@ az disk list --query "[?diskState=='Unattached'].name" -o tsv
 
 ### Cost
 
-While the cluster runs you pay for:
+While the cluster runs, you pay for:
 
 - VM hours: `maxWorkers` is your spend ceiling as well as your quota ceiling
-- the Standard load balancer `cloud-provider-azure` creates for the Gateway
+- the Standard load balancer that `cloud-provider-azure` creates for the Gateway
 - a public IP per node
 - 256 GiB of Premium SSD per node, which costs more per GiB than StandardSSD
 

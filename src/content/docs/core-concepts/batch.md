@@ -7,13 +7,13 @@ path: "/docs/core-concepts/batch"
 
 # Batch Jobs
 
-A **BatchJob** runs a long piece of data work on the platform, such as a nightly import. It can run on a schedule, after other jobs, from a workflow, or when somebody starts it. If a run fails halfway, the next attempt carries on from where it stopped. It does not start over.
+A **BatchJob** runs a long piece of data work on the platform, such as a nightly import. It can run on a schedule, after other jobs, from a workflow, or when somebody starts it. If a run fails halfway, the next attempt carries on from where it stopped instead of starting over.
 
-The work itself is a **Spring Batch** job. Spring Batch is a Java framework for jobs that read, process and write many records in small groups, called **chunks**. After each chunk it writes down how far it got, in database tables called the **JobRepository**. That record is what lets a failed run carry on.
+The work itself is a **Spring Batch** job. Spring Batch is a Java framework for jobs that read, process and write many records in small groups, called **chunks**. After each chunk it records how far it got in database tables called the **JobRepository**. That record is what lets a failed run carry on.
 
 To build one step by step, follow [Deploy a Batch Job](/docs/guides/deploy-a-batch-job). Every field, condition, event and command is in the [BatchJob API reference](/docs/reference/batch-job-api).
 
-> **Status:** `status:complete` — scheduled and on-demand runs, holds, restarts and backfill; `dependsOn` chains, `sla.finishBy` deadlines and business calendars; the smoke-run gate and workflow steps; execution repair, dead-letter replay and JobRepository clean-up; Volcano queues and partitioned runs; batch node pools; a job's bucket; `adhar.batch` events and the run-summary archive; and in-service jobs on the kit's Quartz engine. Remote chunking (`mode: chunked`) and lineage reporting are `status:in-progress`: built and tested in the kit and the platform, with their first run on a cluster still to come.
+> **Status:** `status:complete` — scheduled and on-demand runs, holds, restarts and backfill; `dependsOn` chains, `sla.finishBy` deadlines and business calendars; the smoke-run gate and workflow steps; execution repair, dead-letter replay and JobRepository clean-up; Volcano queues and partitioned runs; batch node pools; a job's bucket; remote chunking (`mode: chunked`) and lineage reporting; `adhar.batch` events and the run-summary archive; and in-service jobs on the kit's Quartz engine.
 
 ## A first BatchJob
 
@@ -65,7 +65,7 @@ You rarely write this file from scratch. The **Spring Batch Job** template creat
 | | |
 |---|---|
 | **The resource** | `BatchJob` in `platform.adhar.io/v1alpha1`. It is a Crossplane composite resource, built by the composition `batchjob-kubernetes` |
-| **What runs it** | Kubernetes `Job`s and `CronJob`s. Volcano places them in the production profile, the default scheduler locally |
+| **What runs it** | Kubernetes `Job`s and `CronJob`s. Volcano places them in the production profile; the default scheduler places them locally |
 | **Workload** | Spring Batch on the JVM, built with [adhar-kit's Batch module](/adhar-kit/modules/batch). The JobRepository lives in a PostgreSQL database you provide |
 | **Started by** | A schedule, a person, a backfill, the jobs it depends on, a workflow step, or the smoke gate in test. See [Starting runs](#starting-runs) |
 | **One run** | One pod by default. Up to 2 retries, a hard stop after `21600` seconds (6 hours) and a 120-second grace period to stop cleanly |
@@ -85,7 +85,7 @@ A BatchJob, a [Function](/docs/core-concepts/functions) and a service all run yo
 | It runs every 10 minutes or less often | It runs every few seconds or follows business hours: run it [inside a service on Quartz](#in-service-jobs-on-quartz) |
 | Operators need to run, stop, restart, backfill and hold it without a commit | Nobody needs to step in between deployments |
 
-A schedule more often than every 10 minutes is accepted. But every run starts a new JVM, so the `Placement` condition suggests a Function or an in-service job instead.
+A schedule that runs more often than every 10 minutes is accepted. But every run starts a new JVM, so the `Placement` condition suggests a Function or an in-service job instead.
 
 ## How it works
 
@@ -116,13 +116,13 @@ The platform writes the result back onto the BatchJob:
 - `status.message` is a one-line summary, such as `scheduled "30 1 * * *" in Asia/Singapore` or `on demand`. Warnings are added to it.
 - The conditions `PrerequisitesReady`, `TemplateReady`, `ScheduleReady`, `Held`, `QueueFits`, `SchedulerSwitch` and `Placement` explain anything that is not right. The [reference](/docs/reference/batch-job-api#conditions) lists every reason.
 
-**A BatchJob's health is not a run's health.** Argo CD shows the BatchJob Healthy once it is Ready, even while a run is failing, and while it is held. Failed runs show up in the [alerts](#observability), the Console and Kargo's checks instead.
+**A BatchJob's health is not a run's health.** Argo CD shows the BatchJob as Healthy once it is Ready, even while a run is failing or the job is held. Failed runs show up in the [alerts](#observability), the Console and Kargo's checks instead.
 
 ## Where a batch job runs
 
 **A batch job must live in an environment namespace of its project.** A Project creates one namespace per environment. Each is labelled with its organisation, team, project and environment. The BatchJob takes those four values from the labels. If `spec.parameters` sets one that disagrees, the label wins and `Placement` says so.
 
-So every run counts against its environment's quota, set by `cpuQuota`, `memoryQuota` and `podQuota` on the Project or Environment. The platform refuses:
+Every run therefore counts against its environment's quota, set by `cpuQuota`, `memoryQuota` and `podQuota` on the Project or Environment. The platform refuses:
 
 - a namespace without the `adhar.io/environment` label, and `adhar-system`
 - a name longer than 40 characters, because the CronJob and every run add a suffix to it
@@ -137,7 +137,7 @@ Every run is made from the same template, so it has the same image, resources an
 nsv-batch-run-paths
 ```
 
-**A run's name is its identity.** A run made from the template is named `<job>-<hash8>`. `hash8` is the first eight hex characters of a SHA-256 hash of its identifying parameters. Asking for the same run again finds the existing one. It does not start a second. Backfill, dependency and workflow runs follow the same rule, so a retried chain or backfill never runs a date twice.
+**A run's name is its identity.** A run made from the template is named `<job>-<hash8>`. `hash8` is the first eight hex characters of a SHA-256 hash of its identifying parameters. Asking for the same run again finds the existing one and does not start a second. Backfill, dependency and workflow runs follow the same rule, so a retried chain or backfill never runs a date twice.
 
 ### On a schedule
 
@@ -149,7 +149,7 @@ schedule:
   timeZone: Asia/Singapore
 ```
 
-- **A late start is skipped** if it is more than `startingDeadlineSeconds` late (default `3600`), for example while the cluster was down. `BatchScheduleMissed` reports it.
+- **A late start is skipped** if it is more than `startingDeadlineSeconds` late (default `3600`), for example while the cluster was down. `BatchScheduleMissed` fires sooner, once a start is 10 minutes late.
 - **Runs do not overlap.** `concurrencyPolicy` defaults to `Forbid`: the next start is skipped while a run is still going. `Allow` lets them overlap. `Replace` is refused, because it would stop a healthy run every time the next start comes round.
 - **`schedule.suspend: true` pauses the schedule from Git.** Use it for an environment that should not run by itself, such as dev. To pause a job without a commit, [hold](#holding-a-job) it.
 
@@ -188,7 +188,7 @@ adhar batch backfill importer --env prod --from 2026-11-01 --to 2026-11-07 --par
 ```
 
 - **Each date is its own run**, named for its identity. Running the same backfill again starts nothing twice.
-- **On plain Kubernetes**, every date's Job is created paused and released in date order. Never more than `--parallel` (default `1`) run at a time. If the command is interrupted, the rest stay paused; run it again to release them. **On Volcano**, the job's queue decides how many start.
+- **On plain Kubernetes**, every date's Job is created paused and released in date order. No more than `--parallel` (default `1`) run at a time. If the command is interrupted, the rest stay paused; run it again to release them. **On Volcano**, the job's queue decides how many start.
 - **Each date goes into `businessDate`** (or the first date parameter its schedule supplies). `-p` sets the others. A job with neither is refused. A backfill covers at most 366 dates.
 
 ### Parameters and a run's identity
@@ -243,7 +243,7 @@ The observer predicts when each run will end: its start (or its scheduled time) 
 
 ### Business calendars
 
-`schedule.calendar` names a business calendar. On a day that is not a business day, a `schedule`, `dependency` or `backfill` run exits `0` as skipped, with reason `calendar`. A run a person starts always runs.
+`schedule.calendar` names a business calendar. On a day that is not a business day, a `schedule`, `dependency` or `backfill` run exits `0` as skipped, with reason `calendar`. A run that a person starts always runs.
 
 A calendar is a ConfigMap labelled `adhar.io/batch-calendar: "true"` with a `calendar.yaml`. Commit it next to your job:
 
@@ -264,7 +264,7 @@ data:
     businessDays: [2026-12-19]      # a working Saturday
 ```
 
-The platform looks for the calendar in the job's namespace first, then in `adhar-system`. `adhar-system` ships `weekdays`: Saturday and Sunday off, no holidays. The calendar found is copied into `<name>-calendar` and mounted into every run. If none is found, the job reports `PrerequisitesReady=False` with reason `CalendarUnresolvable`, and its schedule is paused. A calendar file the run cannot read fails the run with exit `2`. It never runs on a guess.
+The platform looks for the calendar in the job's namespace first, then in `adhar-system`. `adhar-system` ships `weekdays`: Saturday and Sunday off, no holidays. The calendar found is copied into `<name>-calendar` and mounted into every run. If none is found, the job reports `PrerequisitesReady=False` with reason `CalendarUnresolvable`, and its schedule is paused. If the run cannot read the calendar file, it fails with exit `2`. It never runs on a guess.
 
 ## Operating a job
 
@@ -347,7 +347,7 @@ Both are set up in your code. See [the kit's Batch module](/adhar-kit/modules/ba
 
 ### The runner contract
 
-The kit's **runner**, the code that starts your Spring Batch job, reads its instructions from environment variables. It reports the result through its exit code. The main variables:
+The kit's **runner**, the code that starts your Spring Batch job, reads its instructions from environment variables and reports the result through its exit code. The main variables:
 
 | Variable | Contents |
 |---|---|
@@ -358,7 +358,7 @@ The kit's **runner**, the code that starts your Spring Batch job, reads its inst
 | `ADHAR_BATCH_CALENDAR` | The mounted business calendar, with `schedule.calendar` |
 | `SPRING_DATASOURCE_URL`, `_USERNAME`, `_PASSWORD` | The JobRepository database, from the keys `jdbc-uri`, `username` and `password` of `database.secretRef` |
 
-These names belong to the runner. Setting any of them, or anything starting with `ADHAR_BATCH_`, in `env` is refused. The [reference](/docs/reference/batch-job-api#the-run-pod) lists every variable.
+These names belong to the runner. An `env` entry that sets any of them, or anything starting with `ADHAR_BATCH_`, is refused. The [reference](/docs/reference/batch-job-api#the-run-pod) lists every variable.
 
 When it exits, the runner writes a one-line JSON **termination summary** to `/dev/termination-log` and stdout. It holds the job, instance and execution ids, status, exit code, outcome and reason, trigger, business date, item counts (read, written, skipped, dead-lettered) and steps. The Console, `adhar batch runs` and the batch observer read it.
 
@@ -402,14 +402,14 @@ Batch work never pushes a service aside.
 
 ### Volcano and partitioned jobs
 
-The `volcano` and `adhar-batch-volcano` packages are on together in the production profile. To use them locally, run `adhar stack enable volcano adhar-batch-volcano` and then `adhar upgrade`. Every BatchJob on `scheduler: auto` then moves onto Volcano at its next update, with no change to the job. Turning `adhar-batch-volcano` off moves it back to plain Kubernetes, and leaves the Volcano scheduler itself running.
+The `volcano` and `adhar-batch-volcano` packages are on together in the production profile. To use them locally, run `adhar stack enable volcano adhar-batch-volcano` and then `adhar upgrade`. Every BatchJob on `scheduler: auto` then moves onto Volcano at its next update, with no change to the job. Turning `adhar-batch-volcano` off moves the jobs back to plain Kubernetes and leaves the Volcano scheduler itself running.
 
 **The Volcano Dashboard**, at `https://volcano.<host>`, shows every queue, Volcano job, PodGroup and pod. It is read-only, and only `platform-admin` can sign in, because it lists pods in every namespace. Teams see their own queues in the Console instead.
 
 **Queues.** Each team gets three queues under the root `adhar-batch`, one per tier: `<organisation>-<team>-dev`, `-test` and `-prod`.
 
 - A run uses the queue of its namespace's tier, and Kyverno refuses any other.
-- Dev and test queues have no guaranteed share. The prod queue has one. So a prod run can take capacity back from dev or test runs, which stop at their next chunk and resume later.
+- Dev and test queues have no guaranteed share, but the prod queue has one. So a prod run can take capacity back from dev or test runs, which stop at their next chunk and resume later.
 - The `QueueFits` condition warns when a run does not fit its queue.
 
 **Partitioned jobs.** `mode: partitioned` splits the input into parts. It runs one manager pod and `workers` worker pods (default `2`), which share the parts through the JobRepository. A default partitioned run asks for 3 CPU and 3 × 1536Mi at once. For a bigger run, raise `workers` and the environment's quota together.
@@ -483,9 +483,7 @@ spec:
 
 ### Remote chunking
 
-`status:in-progress` — built and tested; its first run on a cluster is pending.
-
-**Remote chunking** keeps one reader, the manager, and spreads the *processing and writing* over `workers` pods, over two RabbitMQ queues. It is meant for input that cannot be split by key, such as one file or one stream. If the input can be split by key, use `mode: partitioned`: it scales further and restarts more precisely.
+**Remote chunking** keeps one reader, the manager, and spreads the *processing and writing* over `workers` pods, through two RabbitMQ queues. It is meant for input that cannot be split by key, such as one file or one stream. If the input can be split by key, use `mode: partitioned`: it scales further and restarts more precisely.
 
 The BatchJob takes `mode: chunked` with `chunking.requestQueue` and `chunking.replyQueue`, checks that both `Queue`s exist, and builds the manager and workers. In the application, build the step with the kit's `RemoteChunking.step(...)` and add `spring-batch-integration` and `spring-integration-amqp`. How it behaves:
 
@@ -497,11 +495,9 @@ The [reference](/docs/reference/batch-job-api#remote-chunking) lists the fields.
 
 ### Lineage
 
-`status:in-progress` — built and tested; its first run on a cluster is pending.
-
 **Lineage** is a record of which jobs read and wrote which data. `lineage.enabled: true` gives every run pod the OpenLineage client's settings (`OPENLINEAGE_URL`, `OPENLINEAGE_ENDPOINT`, `OPENLINEAGE_NAMESPACE` and `OPENLINEAGE_API_KEY`), pointed at the platform's OpenMetadata or at `lineage.url`.
 
-With `io.openlineage:openlineage-java` in the application, the kit sends a START event when a job execution begins and COMPLETE, FAIL or ABORT when it ends. The job is named `<batch job name>.<Spring Batch job>`. Its inputs and outputs are the tables and S3 prefixes the kit's readers and writers touch. Sending happens in the background: a receiver that is down or refuses the token never changes a run's result, and the run waits at most 5 seconds for unsent events when it stops.
+With `io.openlineage:openlineage-java` in the application, the kit sends a START event when a job execution begins and COMPLETE, FAIL or ABORT when it ends. The job is named `<batch job name>.<Spring Batch job>`. Its inputs and outputs are the tables and S3 prefixes the kit's readers and writers touch. Events are sent in the background, so a receiver that is down or refuses the token never changes a run's result. When a run stops, it waits at most 5 seconds for unsent events.
 
 ## Delivery
 
@@ -546,11 +542,11 @@ nsv-batch-smoke-gate
 
 - **In each test-tier environment**, Kargo's check runs `<job>-smoke-<sha7>`, with the smoke parameters and the declared defaults. `sha7` is the first seven hex characters of the image digest.
 - **A build whose smoke run fails is never passed**, so it never reaches prod.
-- **Checking the same build again** finds its run. It does not start another.
+- **Checking the same build again** finds its run and does not start another.
 
 ## Running from a workflow
 
-An Argo Workflows step can start a BatchJob run and wait for it. It uses the platform's `ClusterWorkflowTemplate` `adhar-batch-steps`:
+An Argo Workflows step can start a BatchJob run and wait for it, using the platform's `ClusterWorkflowTemplate` `adhar-batch-steps`:
 
 ```yaml
 - name: import
@@ -564,8 +560,8 @@ An Argo Workflows step can start a BatchJob run and wait for it. It uses the pla
 The step runs `adhar batch run <job> --wait`, so it behaves exactly like the CLI:
 
 - A completed run of that identity passes without running again.
-- A run still in progress is waited for.
-- A failed one is restarted as the next `-r<n>`.
+- The step waits for a run that is still in progress.
+- A failed run is restarted as the next `-r<n>`.
 
 The step's exit code is the run's. It also hands back the run's name, status, exit code, execution id and termination summary as outputs. The run is labelled with trigger `workflow` and runs as the workflow's ServiceAccount, which Kyverno records as who started it. `argo-workflows` is on in the production profile. The [reference](/docs/reference/batch-job-api#from-a-workflow) lists every input and output.
 
@@ -573,7 +569,7 @@ For the workflow engines themselves, the step catalogue and durable workflows, s
 
 ## In-service jobs on Quartz
 
-Some jobs belong inside a long-running service, not in a pod of their own. They run every few seconds, follow business hours, or must carry on on another copy of the service when one dies. For those, adhar-kit's built-in scheduler has a second engine, **Quartz**. You set it up in the service's `application.yaml`:
+Some jobs belong inside a long-running service, not in a pod of their own. They run every few seconds, follow business hours, or must continue on another copy of the service when one dies. For those, adhar-kit's built-in scheduler has a second engine, **Quartz**. You set it up in the service's `application.yaml`:
 
 ```yaml
 spring:
@@ -599,7 +595,7 @@ adhar:
 - **Missed slots** follow `misfire`: `latest` (the default) runs the newest missed slot once, `all` runs each in order, and `skip` waits for the next.
 - **One service per scheduler.** The service needs `spring.application.name`. Two services that share one scheduler name on one database refuse to start, so they never run each other's jobs.
 
-An in-service run is not a Kubernetes object, so it has no Run now, Stop, Restart or Hold. A job that needs those belongs in a BatchJob. `adhar batch schedules` lists the schedules services report. The [kit's Batch module](/adhar-kit/modules/batch#run-in-a-service) has every setting.
+An in-service run is not a Kubernetes object, so it has no Run now, Stop, Restart or Hold. A job that needs those belongs in a BatchJob. `adhar batch schedules` lists the schedules that services report. The [kit's Batch module](/adhar-kit/modules/batch#run-in-a-service) has every setting.
 
 ## Events and history
 
@@ -641,7 +637,7 @@ s3://adhar-batch-archive/<namespace>/<batchJob>/<businessDate>/<run>.json
 ```
 
 - **What it keeps.** The same CloudEvent the bus carried: outcome, exit code, counts, execution, business date, trigger, who started it and how long it took. Sensitive parameters, and any whose name looks like a credential, are hidden. A run seen twice overwrites its own file, so there is one answer per run.
-- **Reading it.** `adhar batch history` reads the bus and the archive together. It shows an event both hold once, and marks archived rows `archive`. Without a bus, as on a local platform, the history is the archive alone. On Kind the archive is written only when the platform runs with `adhar up --in-cluster`; without it, history stays empty and `adhar batch runs` shows recent runs instead.
+- **Reading it.** `adhar batch history` reads the bus and the archive together. An event that both hold is shown once, and archived rows are marked `archive`. Without a bus, as on a local platform, the history is the archive alone. On Kind the archive is written only when the platform runs with `adhar up --in-cluster`; without it, history stays empty and `adhar batch runs` shows recent runs instead.
   - Reading the archive needs read access to `adhar-system/root-creds`. Without it you get the bus's history and a note.
   - `--archive=false` skips the archive, and `--archive-url` reads a store you reach yourself.
   - The Console's **History** view offers **Last 12 months (archive)**, for the namespaces you may see.
@@ -669,7 +665,7 @@ Every action runs as you, and the Console hides any action your permissions woul
 
 ## Security
 
-- **Operators can only run what is deployed.** Because of the run-integrity and hold-only policies, a prod operator can run, stop and hold the job. They can never run a different image or add environment variables.
+- **Operators can only run what is deployed.** Because of the run-integrity and hold-only policies, a prod operator can run, stop and hold the job, but can never run a different image or add environment variables.
 - **Roles.** `adhar-batch-view` and `adhar-batch-edit` are added to the built-in `view`, `edit` and `admin` roles. In each prod environment, the Environment gives the team's group `adhar-batch-operator`. Set `batchOperations: none` on the Project or the Environment to hold it back.
 - **Pod rules are enforced.** Every run must have its memory request equal to its limit, `restartPolicy: Never`, a batch PriorityClass, a deadline, a TTL and no persistent volume. A schedule that breaks them is refused when you define it, not when it fires.
 - **If Kyverno is down, manual runs stop but scheduled runs do not.** The run-integrity policy refuses runs from people and tools when it cannot check them. It does not apply to runs the CronJob creates.
@@ -725,7 +721,7 @@ nsv-batch-profiles
 | `Queue`s (needed by `mode: chunked`) | None: RabbitMQ is off | On |
 | A run pod's CPU request | Lowered to 20m, so the platform fits on one machine. Limits stay | As declared |
 
-You can turn on Volcano, Argo Workflows and others locally from the Console's marketplace or with `adhar stack enable`. One Kind node may not have room for them.
+You can turn on Volcano, Argo Workflows and other packages locally from the Console's marketplace or with `adhar stack enable`. One Kind node may not have room for them.
 
 ## Packages
 
@@ -744,8 +740,6 @@ You can turn on Volcano, Argo Workflows and others locally from the Console's ma
 |---|---|
 | Changing a run's image or resources without a commit | Change the BatchJob in Git |
 | A NetworkPolicy or persistent storage per job | Reach other services through Secrets; use `bucket` for object storage |
-| Remote chunking (`mode: chunked`) | Use `mode: partitioned` |
-| Sending lineage to OpenMetadata | Nothing is sent yet |
 | Iceberg and Parquet readers and writers | Write files to the job's `bucket` with the S3 writers, and load them with Trino |
 | Starting a BatchJob run from a service's own code | `adhar batch run`, the Console, a schedule, `dependsOn`, a workflow step or an in-service trigger |
 | Kueue, Karmada placement, Volcano fair share between namespaces | Use the team queues described in [Volcano and partitioned jobs](#volcano-and-partitioned-jobs) |

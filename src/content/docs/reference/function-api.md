@@ -148,7 +148,7 @@ When `triggers` is not set, a single `trigger` plus `eventSource` works. An opti
 
 | Field | What it tells you |
 |---|---|
-| `status.url` | Where the function answers. The public URL, or the in-cluster URL with `visibility: cluster` or while the platform domain is unknown |
+| `status.url` | Where the function answers. This is the public URL. With `visibility: cluster`, or while the platform domain is unknown, it is the in-cluster URL |
 | `status.address` | The in-cluster URL that event sources deliver to |
 | `status.readyRevision` | The Revision serving traffic |
 | `status.latestRevision` | The newest Revision. It differs from `readyRevision` while a new version is rolling out, or after it failed |
@@ -220,7 +220,7 @@ The API server rejects the object when:
 
 The platform accepts the object but cannot build it, and reports a reconcile error, when:
 
-- the name is not a DNS-1035 label (lowercase letters, digits and dashes, starting with a letter) of 63 characters or fewer. It becomes the Knative Service's name
+- the name is not a DNS-1035 label (lowercase letters, digits and dashes, starting with a letter) of 63 characters or fewer. The name becomes the Knative Service's name
 - `image` is empty
 - `hostname` is not a valid DNS name
 - two triggers have the same name
@@ -228,7 +228,7 @@ The platform accepts the object but cannot build it, and reports a reconcile err
 
 ## adhar function
 
-`adhar function` (aliases `fn`, `functions`) creates and inspects Function objects directly. It runs an image you already have. It does not create a repository, a build or promotion. For a function delivered through dev, test and prod, create it from a template in the Console instead.
+`adhar function` (aliases `fn`, `functions`) creates and inspects Function objects directly. It runs an image you already have. It does not create a repository, a build or a promotion. For a function delivered through dev, test and prod, create it from a template in the Console instead.
 
 **The YAML way does the same, and more.** A `Function` file applied with `kubectl apply -f function.yaml` gives the same result as `adhar function create`, and lets you set every field. Use the CLI for a quick try.
 

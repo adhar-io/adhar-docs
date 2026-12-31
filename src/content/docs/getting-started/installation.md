@@ -53,7 +53,7 @@ ds-on-your-computer
 
 ## Prerequisites
 
-This table lists everything. The sections after it explain each item: what it is, why you need it, how to install it and how to check it.
+This table lists everything you need. The sections after it explain each item: what it is, why you need it, how to install it and how to check it.
 
 | You need | Needed for | How to check |
 |---|---|---|
@@ -93,7 +93,7 @@ Any one of these works:
 | **nerdctl** | containerd users | Its own install guide, or Rancher Desktop with containerd |
 | **Finch** | macOS users who like AWS tooling | Its own installer |
 
-The engine needs to be a reasonably recent release: Docker 20.10 or newer, or Podman 4 or newer.
+The engine must be a recent release: Docker 20.10 or newer, or Podman 4 or newer.
 
 On macOS and Windows, Podman runs inside a small virtual machine (a "machine"). Create it once with enough room, then start it:
 
@@ -102,7 +102,7 @@ podman machine init --cpus 12 --memory 24576   # 12 CPUs, 24 GB of memory
 podman machine start
 ```
 
-**Rootless Podman** (Podman run as a normal user, without root) works. It needs `/etc/subuid` and `/etc/subgid` entries for your user, and cgroups v2 with delegation turned on. A rootless user may not be allowed to use port `8443`. Then use `adhar up --port 9443` instead of changing system limits.
+**Rootless Podman** (Podman run as a normal user, without root) works. It needs `/etc/subuid` and `/etc/subgid` entries for your user, and cgroups v2 with delegation turned on. A rootless user may not be allowed to use port `8443`. If so, use `adhar up --port 9443` instead of changing system limits.
 
 **How Adhar picks the engine.** It follows the same rule as Kind:
 
@@ -153,7 +153,7 @@ $ docker info | grep -E 'CPUs|Total Memory'
  Total Memory: 23.43GiB
 ```
 
-Your numbers will differ. `Total Memory` must be about 24 GiB or more (a 24 GB setting shows as a little less), and `CPUs` 12 or more.
+Your numbers will differ. `Total Memory` must be about 24 GiB or more (a 24 GB setting shows as a little less), and `CPUs` must be 12 or more.
 
 > **Warning:** Too little engine memory is the most common reason pods get stuck `Pending`. The Docker Desktop default is well below 24 GB.
 
@@ -235,7 +235,7 @@ brew install adhar-io/tap/adhar        # same as: brew tap adhar-io/tap && brew 
 brew trust --tap adhar-io/tap          # only if you set HOMEBREW_REQUIRE_TAP_TRUST
 ```
 
-**Check:** the program came from the right tap. Another tap with a program of the same name would install the wrong thing.
+**Check:** confirm that the program came from the right tap. Another tap with a program of the same name would install the wrong thing.
 
 ```bash
 brew info adhar-io/tap/adhar   # shows the tap and the install path
@@ -340,7 +340,7 @@ cosign verify-blob checksums.txt \
 
 ### From source
 
-Build from source when you want code that is not released yet, or when you change Adhar itself. You need `git`, `make` and Go 1.26.5 or newer. A running container engine is optional but useful (see below).
+Build from source when you want code that is not released yet, or when you are changing Adhar itself. You need `git`, `make` and Go 1.26.5 or newer. A running container engine is optional but useful (see below).
 
 ```bash
 git clone https://github.com/adhar-io/adhar.git
@@ -437,7 +437,7 @@ A local platform needs no config file and nothing beyond the prerequisites above
 
 ## Set up a cloud platform
 
-A cloud install needs a prepared account and a `config.yaml`. This section prepares the account. [Configuration](/docs/getting-started/configuration) then writes the file, builds the cluster and checks it. Do the steps in order: each one is needed for the next.
+A cloud install needs a prepared account and a `config.yaml`. This section prepares the account. [Configuration](/docs/getting-started/configuration) then writes the file, builds the cluster and checks it. Do the steps in order: each one depends on the one before it.
 
 ```diagram
 nst-cloud-prep
@@ -556,7 +556,7 @@ Use the same method you installed with:
 
 ## Uninstall the CLI
 
-Tear the platform down **first**. The CLI is what cleans up its containers, volumes, network and cloud machines, so do it while you still have the CLI:
+Tear the platform down **first**. The CLI cleans up the platform's containers, volumes, network and cloud machines, so tear down while you still have it:
 
 ```bash
 adhar down --purge-image-cache          # the local platform and its cached images
@@ -599,7 +599,7 @@ Adhar also keeps a few files of its own. Delete them if you want a clean machine
 | `*.adhar.localtest.me` does not resolve | No DNS access, or DNS-rebinding protection | `localtest.me` points to `127.0.0.1` in public DNS. Allow it, or use a DNS server that does not block that answer. Check with `dig +short console.adhar.localtest.me` |
 | Shell completion prints `command not found: ADHAR` | The script was loaded with the banner | Add `--no-header --no-footer`, as in [Shell completion](#shell-completion) |
 
-[Troubleshooting](/docs/reference/troubleshooting) has more, for the platform itself.
+[Troubleshooting](/docs/reference/troubleshooting) covers more problems, in the platform itself.
 
 ## What's next
 

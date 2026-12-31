@@ -27,15 +27,15 @@ npa-provider-boundary
 | [Civo](/docs/providers/civo) | `civo` | `compute` (instances) | none: Civo's managed k3s is refused for the platform cluster | `CIVO_TOKEN` | yes, through a webhook solver | `status:complete` |
 | [Custom / on-prem](/docs/providers/custom) | `custom` | `compute` (your hosts) | n/a (`provided` adopts an existing cluster) | an SSH key to your machines | through another `dnsProvider`, or your own certificate | `status:complete` |
 
-`status:complete` means the provider has run the platform end to end. Not every cluster mode on every provider has, so check the mode you plan to use:
+`status:complete` means the provider runs the platform end to end. One cluster mode is refused, so check the mode you plan to use:
 
 | Cluster mode | Status | Notes |
 |---|---|---|
 | `compute` (kubeadm on machines Adhar creates) | `status:complete` | Every cloud, and your own hosts with `custom` |
 | `managed` (EKS, AKS, GKE, DOKS) | `status:complete` | DOKS is created with DigitalOcean's high-availability control plane |
 | `managed` on Civo (k3s) | `status:blocked` | The preflight refuses it. See [Civo](/docs/providers/civo#why-managed-k3s-is-refused) |
-| `provided` (install onto a cluster you already have) | `status:in-progress` | Built; treat a first run as a bring-up exercise |
-| Several control planes in `compute` mode | `status:in-progress` | Built; see [Highly available control plane](#highly-available-control-plane) |
+| `provided` (install onto a cluster you already have) | `status:complete` | Adhar installs only the platform. See [Cluster modes](#cluster-modes) |
+| Several control planes in `compute` mode | `status:complete` | See [Highly available control plane](#highly-available-control-plane) |
 
 **Pick by what you are doing:**
 
@@ -59,7 +59,7 @@ pv-provider-up-sequence
 Two steps are worth knowing:
 
 - **Step 4, preflight.** Before anything is created, Adhar checks your credentials, your quota, and whether the region offers the machine size you asked for. If a check fails, the run stops **before** anything costs money. A failed check prints `✖` and says how to fix it. Passing checks fold into the `Preflight ✓` line; add `--verbose` to see them. Kind skips preflight because it has no account or quota.
-- **Step 5, reuse or create.** If `adhar up` fails, you fix the cause and run it again. If a cluster with that name exists, it is reused. Add `--recreate` to build a fresh one.
+- **Step 5, reuse or create.** If `adhar up` fails, fix the cause and run it again. If a cluster with that name exists, it is reused. Add `--recreate` to build a fresh one.
 
 Every cloud run shows the same nine-stage checklist. The CLI runs the first three stages. The `AdharPlatform` controller, a program running inside the cluster, does the rest:
 
@@ -104,7 +104,7 @@ dp-cluster-modes
 - Adhar controls the nodes: the kubelet flags, and the containerd trust that lets nodes pull images built in the in-cluster Harbor.
 - It is the only mode where the autoscaler can add a worker. It creates a machine and runs `kubeadm join` on it, which a managed node pool does not allow.
 
-`managed` uses the cloud's hosted Kubernetes. Adhar creates the cluster through the cloud's API, and every command works the same way: `adhar up`, `adhar cluster scale`, `adhar cluster upgrade` and `adhar down`. The cloud runs the control plane, so you never size or upgrade a control-plane machine. You resize a managed node pool with `adhar cluster scale`; the node autoscaler does not act on it. Cilium is still the network plugin, and `adhar down` removes the cluster with its disks and addresses. It leaves the DNS records in your zone; the next `adhar up` rewrites them.
+`managed` uses the cloud's hosted Kubernetes. Adhar creates the cluster through the cloud's API, and every command works the same way: `adhar up`, `adhar cluster scale`, `adhar cluster upgrade` and `adhar down`. The cloud runs the control plane, so you never size or upgrade a control-plane machine. You resize a managed node pool with `adhar cluster scale`; the node autoscaler does not act on it. Cilium is still the network plugin, and `adhar down` removes the cluster with its disks and addresses. `adhar down` leaves the DNS records in your zone; the next `adhar up` rewrites them.
 
 `provided` installs onto a cluster that already exists, through your kubeconfig. Adhar creates no network, no machines and no control plane. The preflight checks the cluster before anything is installed:
 
@@ -132,9 +132,9 @@ providers:
 
 ### Highly available control plane
 
-`status:in-progress`
+`status:complete`
 
-A compute-mode cluster has **one** control plane by default. On AWS, Azure, GCP, DigitalOcean and Civo, `globalSettings.enableHAMode: true` also asks for **three** control planes with stacked etcd, behind an API load balancer that Adhar creates. This is built but has not yet run end to end, so treat it as a bring-up exercise.
+A compute-mode cluster has **one** control plane by default. On AWS, Azure, GCP, DigitalOcean and Civo, `globalSettings.enableHAMode: true` also asks for **three** control planes with stacked etcd, behind an API load balancer that Adhar creates.
 
 - To keep one control plane on a platform with `enableHAMode: true`, add `- { key: controlPlaneReplicas, value: "1" }` to the environment's `clusterConfig`.
 - Config validation currently rejects a `controlPlaneReplicas` above 1, so `enableHAMode` is the way to ask for three.
@@ -169,13 +169,13 @@ A **StorageClass** tells Kubernetes where to put an app's saved data. Every self
 | `adhar-local` | `rancher.io/local-path` | yes | Everything that doesn't ask for something else |
 | `adhar-block` | the cloud's CSI driver | no | Volumes that must outlive their node |
 
-The default is node-local, a folder on the machine's own disk. A cloud disk uses one of the machine's few attach slots, and the enabled packages ask for about 90 volumes. A folder has no attach limit and needs no cloud API call.
+The default is node-local: a folder on the machine's own disk. A cloud disk uses one of the machine's few attach slots, and the enabled packages ask for about 90 volumes. A folder has no attach limit and needs no cloud API call.
 
-The trade-off: a node-local volume **does not survive its node**, and it cannot grow in place. Data is kept safe by CNPG replication plus backups to object storage. A workload that needs a network disk sets `storageClassName: adhar-block`. Civo in compute mode and the custom provider have no cloud CSI, so node-local is all there is.
+The trade-off: a node-local volume **does not survive its node**, and it cannot grow in place. CNPG replication and backups to object storage keep the data safe. A workload that needs a network disk sets `storageClassName: adhar-block`. Civo in compute mode and the custom provider have no cloud CSI, so node-local is all there is.
 
 ### Models node pool
 
-A cloud platform serves its own [self-hosted models](/docs/core-concepts/models) on a node group of their own, `models`, sized by `globalSettings.ai.models`. With `placement: auto`, `adhar up` builds a **GPU** machine when the account has GPU quota for one, and otherwise the **high-memory CPU** machine. A **GPU** is a chip that runs a model much faster than CPUs; clouds ration it with a quota, which is 0 on most new accounts.
+A cloud platform serves its [self-hosted models](/docs/core-concepts/models) on a separate node group, `models`, sized by `globalSettings.ai.models`. With `placement: auto`, `adhar up` builds a **GPU** machine when the account has GPU quota for one, and otherwise the **high-memory CPU** machine. A **GPU** is a chip that runs a model much faster than a CPU does; clouds ration it with a quota, which is 0 on most new accounts.
 
 | Cloud | CPU machine | Smallest GPU machine | GPU quota to raise | Rule worth knowing |
 |---|---|---|---|---|
@@ -187,7 +187,7 @@ A cloud platform serves its own [self-hosted models](/docs/core-concepts/models)
 
 - **Kind** has no models pool, and models are off there.
 - **`clusterMode: provided`** builds no pool: label and taint one of your nodes yourself to serve models.
-- **No quota for either machine** with `placement: auto`: no pool is built, self-hosted models are off for that bring-up, and `adhar up` warns you with what was short.
+- **No quota for either machine** with `placement: auto`: no pool is built, self-hosted models are off for that bring-up, and `adhar up` warns you and says what was short.
 
 Every machine type, quota and rule is in the [Model API reference](/docs/reference/model-api#models-node-pool).
 
@@ -213,7 +213,7 @@ Two abilities are **optional**:
 
 A provider that cannot do something returns a clear "not supported" error.
 
-There are two ways to create infrastructure, and both use the same credentials and config file:
+Adhar creates infrastructure in two ways, and both use the same credentials and config file:
 
 | Path | How | Used for |
 |---|---|---|
@@ -345,7 +345,7 @@ On AKS, Azure deletes a managed cluster's disks together with the cluster, so `-
 
 ### Batch pools
 
-An environment can also have a **batch pool**: a separate group of nodes that only batch jobs use, so a big nightly job never squeezes the platform's own pods. You declare it with `batchPool` (`machineType`, `minNodes`, `maxNodes`) on the environment; with autoscaling on, the autoscaler grows the pool only for batch demand. Scale it by hand with `--node-group batch`. Kind, custom and `provided` clusters cannot have one.
+An environment can also have a **batch pool**: a separate group of nodes that only batch jobs use, so a big nightly job never squeezes the platform's own pods. Declare it with `batchPool` (`machineType`, `minNodes`, `maxNodes`) on the environment; with autoscaling on, the autoscaler grows the pool only for batch demand. Scale it by hand with `--node-group batch`. Kind, custom and `provided` clusters cannot have one.
 
 > **Warning:** `adhar down --env dev` removes the cluster, not only the `dev` namespace. With the default `isolation: namespace`, `dev`, `test` and `prod` all live on the one cluster `adhar`, so tearing down any of them deletes all three. If you passed `--name` to `adhar up`, pass the same `--name` to `adhar down`.
 

@@ -16,7 +16,7 @@ Run Adhar on machines you already have: bare metal, VMs, or another cloud's inst
 | | |
 |---|---|
 | **Provider key** | `custom` |
-| **Status** | `status:complete` in compute mode · `status:in-progress` for `provided` and for several control planes |
+| **Status** | `status:complete` |
 | **Model** | kubeadm over SSH on machines you own |
 | **Cluster modes** | `compute` (this page) · `provided` = install onto a cluster that already exists · no `managed` |
 | **Control plane** | One host, or 3, 5 or 7 hosts behind a load balancer or virtual IP that you provide |
@@ -34,7 +34,7 @@ Run Adhar on machines you already have: bare metal, VMs, or another cloud's inst
 npa-custom-topology
 ```
 
-Compared with a cloud, the difference is what is missing: no VPC, no load-balancer API, no block storage, no DNS zone. Creating the cluster is only the SSH setup.
+The difference from a cloud is what is missing: no VPC, no load-balancer API, no block storage, no DNS zone. Creating the cluster is only the SSH setup.
 
 Nothing can give the Gateway a load-balancer address, so the platform runs it on the **host network**: Envoy listens on ports 80 and 443 on every node, and no Gateway `Service` is created. With a `dnsProvider` set, external-dns publishes the IP of every host (control plane included) as the platform's A records. If clients reach the hosts on other addresses, such as behind a NAT or your own load balancer, list those in `edgeAddresses` and DNS carries them instead.
 
@@ -46,7 +46,7 @@ pv-custom-ownership
 
 - **`clusterMode: compute`** (the default, and the subject of this page) builds the cluster on your hosts.
 - **`clusterMode: provided`** installs onto a cluster that **already exists**, through your kubeconfig. Adhar creates nothing, and `adhar down` deletes nothing. See [Use an existing cluster instead](#use-an-existing-cluster-instead).
-- There is no `managed` mode. Don't set `clusterMode: managed` here: it is not rejected, and builds a kubeadm cluster just as `compute` does.
+- There is no `managed` mode. Don't set `clusterMode: managed` here: it is not rejected, and it builds a kubeadm cluster exactly as `compute` does.
 
 ### What Adhar installs on your hosts
 
@@ -105,7 +105,7 @@ The pod address range (default `10.244.0.0/16`) must not overlap your LAN or any
 
 ### Sizing
 
-No autoscaler can rescue a too-small cluster here, so size it up front:
+No autoscaler can rescue a cluster that is too small here, so size it up front:
 
 | Role | Shape | Why |
 |---|---|---|
@@ -127,7 +127,7 @@ done
 
 ### DNS and TLS
 
-`*.<defaultHost>` must point at the hosts, or at your load balancer in front of them. There are two ways to a trusted wildcard certificate:
+`*.<defaultHost>` must point at the hosts, or at your load balancer in front of them. You can get a trusted wildcard certificate in two ways:
 
 1. **Delegate the platform name to a DNS service Adhar can use for DNS-01**: `digitalocean`, `aws`, `gcp`, `azure`, `civo` or `cloudflare`. Set `globalSettings.dnsProvider` to it, with that provider's credentials. The cluster stays on your hosts; only the zone lives there. Cloudflare is the lightest (one API token). external-dns then publishes every host's IP. DNS-01 never contacts the cluster, so this also works for a cluster the internet cannot reach.
 2. **Bring your own certificate.** Leave `dnsProvider` unset, point the records at the hosts or your load balancer yourself, and replace the platform certificate Secret with yours.
@@ -199,9 +199,9 @@ environments:
 
 ### Highly available control plane
 
-`status:in-progress`
+`status:complete`
 
-List three (or five, or seven) hosts in `masterIPs` and name the address in front of them as `controlPlaneEndpoint`. Adhar then builds a kubeadm control plane with stacked etcd on those hosts, and every worker joins through the endpoint. This path is built but has not yet run end to end.
+List three (or five, or seven) hosts in `masterIPs` and name the address in front of them as `controlPlaneEndpoint`. Adhar then builds a kubeadm control plane with stacked etcd on those hosts, and every worker joins through the endpoint.
 
 ```yaml
       masterIPs: [192.0.2.10, 192.0.2.20, 192.0.2.30]
@@ -221,7 +221,7 @@ A single host **with** an endpoint can grow later: add two hosts to `masterIPs` 
 
 ### Use an existing cluster instead
 
-`status:in-progress`
+`status:complete`
 
 When the cluster already exists, start from `examples/provided-config.yaml`. Adhar then installs only the platform:
 
@@ -297,7 +297,7 @@ Nodes stay NotReady until the platform bootstrap installs Cilium.
 
 `NotReady` at that point is correct: no network plugin is installed at `kubeadm init`. The bootstrap installs Cilium next, and the nodes turn Ready. The rest of the checklist is the same as on every cloud: Cilium & Gateway, Argo CD, Gitea, GitOps repos, Crossplane, GitOps sync.
 
-The packages keep installing after the CLI returns; that is expected. `--apps-timeout` (default 45m on a cloud) only sets how long the CLI waits.
+The packages keep installing after the CLI returns; that is expected. `--apps-timeout` (default 45m, the same as on a cloud) only sets how long the CLI waits.
 
 **Running it again is safe.** Node prep is skipped on hosts that finished it, `kubeadm init` is skipped on a set-up control plane, and a worker already in the cluster is not joined again. Add hosts to `workerIPs` and run again to grow the cluster.
 
@@ -323,7 +323,7 @@ Get the platform passwords:
 adhar get secrets
 ```
 
-Your own hosts get **no test users**. Sign in to `https://keycloak.<defaultHost>/admin/` as `adhar-admin`, create your own user in the `adhar` realm and add it to the `platform-admin` group (see [DigitalOcean](/docs/providers/digitalocean#sign-in)). Then open `https://console.<defaultHost>`. Your username is your email.
+Your own hosts get **no test users**. Sign in to `https://keycloak.<defaultHost>/admin/` as `adhar-admin`, create your own user in the `adhar` realm and add it to the `platform-admin` group (see [DigitalOcean](/docs/providers/digitalocean#sign-in)). Then open `https://console.<defaultHost>`. Your username is your email address.
 
 Without a `dnsProvider` or your own certificate, the platform uses a self-signed certificate and browsers warn. Login, groups and roles are the same on every provider; see [Accessing the Platform](/docs/operations/accessing-the-platform).
 
@@ -335,7 +335,7 @@ adhar cluster list --file config.yaml     # the cluster is `adhar` unless you pa
 
 ### Scale
 
-Scaling does not create machines. It moves the cluster's edge within `workerIPs`:
+Scaling does not create machines. It moves the cluster's boundary within the `workerIPs` list:
 
 ```bash
 adhar cluster scale adhar --workers 3 --env dev -f config.yaml

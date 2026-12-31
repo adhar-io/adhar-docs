@@ -85,7 +85,7 @@ public class PaymentGatewayHealth implements AdharHealthIndicator {
 }
 ```
 
-**4. Put it in the readiness group and expose both groups.** Being a bean puts an indicator in the `default` group, which no probe reads. Registering the same name again replaces its entry, groups included.
+**4. Put it in the readiness group and expose both groups.** Declaring an indicator as a bean puts it in the `default` group, which no probe reads. Registering the same name again replaces its entry, groups included.
 
 ```java
 import com.adhar.kit.health.registry.HealthRegistry;
@@ -131,7 +131,7 @@ nkb-health-groups
 
 **Combining results.** By default a group takes the worst status of its *critical* indicators: `DOWN` > `OUT_OF_SERVICE` > `UNKNOWN` > `UP`. An empty group is `UP`. A non-critical indicator still runs and shows in `components`. When it is not `UP`, its name goes into the `degraded` detail, but it never changes the group status.
 
-**Weighted mode.** If any selected indicator has a weight above 0, the group computes a score: Σ(weight × value) / Σ(weight), where `UP` = 1.0, `UNKNOWN` and `OUT_OF_SERVICE` = 0.5 and `DOWN` = 0. A score at or above `up-threshold` is `UP`. At or below `down-threshold` is `DOWN`. Anything between is `OUT_OF_SERVICE`. Unweighted critical indicators are then folded in with worst-of. The score shows in the `weightedScore` detail.
+**Weighted mode.** If any selected indicator has a weight above 0, the group computes a score: Σ(weight × value) / Σ(weight), where `UP` = 1.0, `UNKNOWN` and `OUT_OF_SERVICE` = 0.5 and `DOWN` = 0. A score at or above `up-threshold` is `UP`. A score at or below `down-threshold` is `DOWN`. Anything between is `OUT_OF_SERVICE`. Unweighted critical indicators are then folded in with worst-of. The score shows in the `weightedScore` detail.
 
 > **Note:** with the defaults (`1.0` / `0.0`), one weighted indicator below `UP` makes the group `OUT_OF_SERVICE`, but the group is `DOWN` only when every weighted indicator is `DOWN`. Raise `down-threshold` to fail earlier.
 
@@ -201,7 +201,7 @@ Changes are also published as Spring application events (`HealthTransitionApplic
 | `checkHealth([timeoutMillis])`, `checkGroup(group[, timeoutMillis])` | Run checks. The default timeout is 5000 ms |
 | `setCacheTtlMillis`, `invalidateCache()` | Result cache control |
 | `addTransitionListener`, `getHistory()`, `isFlapping(name)`, `configureFlapping(threshold, windowMillis)` | Changes over time |
-| `getIndicators()`, `getGroups(name)`, `isCritical(name)`, `shutdown()` | Looking inside, and stopping |
+| `getIndicators()`, `getGroups(name)`, `isCritical(name)`, `shutdown()` | Inspection and shutdown |
 
 Group constants: `DEFAULT_GROUP`, `LIVENESS_GROUP`, `READINESS_GROUP`, `STARTUP_GROUP`. The readiness gate (`ReadinessStateManager`) has `markReady()`, `markNotReady(reason)`, `isReady()` and `getReason()`. When not ready it reports `OUT_OF_SERVICE` with the reason.
 
@@ -222,7 +222,7 @@ All keys are under `adhar.health`.
 | `certificate.warning-days` | int | `30` | Reports `DOWN` when the certificate expires within this many days |
 | `readiness-gate.enabled` | boolean | `true` | Registers the readiness gate |
 | `readiness-gate.initially-ready` | boolean | `false` | Starts ready. Otherwise the gate opens on `ContextRefreshedEvent` |
-| `readiness-gate.shutdown-hook` | boolean | `true` | Turns not-ready from a JVM shutdown hook |
+| `readiness-gate.shutdown-hook` | boolean | `true` | Marks the gate not-ready from a JVM shutdown hook |
 | `history.capacity` | int | `100` | Changes kept, shared by all indicators |
 | `history.flapping-threshold` | int | `5` | Changes within the window that count as flapping |
 | `history.flapping-window` | long (ms) | `60000` | Flapping window |
@@ -245,7 +245,7 @@ These keys are accepted but **nothing reads them**: `endpoint`, `liveness-endpoi
 - **`HealthFacade` uses its own registry on every runtime.** It creates a `RegistryHealthService` over a new, empty `HealthRegistry`. Checks you add through `adhar.getHealth().registerReadinessCheck(...)` do not appear in the auto-configured registry, and your indicator beans do not appear in the facade. On Spring Boot, inject `HealthRegistry` or the `HealthService` bean (a `RegistryHealthService` over the shared registry).
 - The facade's `registerHealthCheck` / `registerLivenessCheck` / `registerReadinessCheck` take a `Supplier<HealthService.HealthStatus>` (`UP`, `DOWN`, `UNKNOWN`).
 - `@HealthIndicator(name, enabled, priority, timeout)` is only a label. None of its attributes are read: the name comes from `getName()`, and indicators are found by bean type.
-- History is one bounded list for all indicators. A noisy indicator can push out another's changes. Raise `history.capacity` if you have many.
+- History is one bounded list for all indicators. A noisy indicator can push out another's changes. Raise `history.capacity` if you have many indicators.
 - The certificate indicator is critical in `default` and reports `DOWN` inside the warning window, not only after expiry.
 
 ## Next steps

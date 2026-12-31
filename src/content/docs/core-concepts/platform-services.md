@@ -45,7 +45,7 @@ ncc-gitops-path
 
 Two things to know before you change anything:
 
-- **Do not edit the live object.** The profile's ApplicationSet is also stored in the `adhar/packages` repository as `applicationset.yaml`, and Argo CD keeps the live object equal to that file. So a `kubectl edit` is put back. Change the *source*, then run `adhar upgrade`. The Console's Marketplace switches a package with one commit to the same file, and `adhar upgrade` keeps that choice.
+- **Do not edit the live object.** The profile's ApplicationSet is also stored in the `adhar/packages` repository as `applicationset.yaml`, and Argo CD keeps the live object equal to that file. So Argo CD reverts a `kubectl edit`. Change the *source*, then run `adhar upgrade`. The Console's Marketplace switches a package with one commit to the same file, and `adhar upgrade` keeps that choice.
 - **Turning a package off deletes it.** Prune is on, so Argo CD uninstalls the package's workloads. PersistentVolumes then follow their reclaim policy, and data can go with them.
 
 ## What a package is
@@ -61,7 +61,7 @@ platform/stack/packages/security/cert-manager/
     └── install.yaml          # what Argo CD installs (generated: never edit by hand)
 ```
 
-`adhar-package.yaml` is the package's contract. CI checks every contract against `marketplace.schema.json`, so a broken one fails the build. Besides the name and licence, it says what to know before you turn the package on:
+`adhar-package.yaml` is the package's contract. CI checks every contract against `marketplace.schema.json`, so a broken one fails the build. Besides the name and licence, it tells you what you need to know before you turn the package on:
 
 | Field | Why you care |
 |---|---|
@@ -71,7 +71,7 @@ platform/stack/packages/security/cert-manager/
 | `verification` | What was *seen* on a live cluster: `verified`, `known-broken` or `unverified`, with the profile it was seen on |
 | `resources` | Size hints, including `localSafe`: whether one Kind node can run it |
 
-> **Note:** `stability` is the plan; `verification` is the evidence. `adhar stack verify` reads it from live Argo CD health, and `adhar stack verify --write` saves it in the contract. Do not edit it by hand.
+> **Note:** `stability` is the plan; `verification` is the evidence. `adhar stack verify` reads the evidence from live Argo CD health, and `adhar stack verify --write` saves it in the contract. Do not edit it by hand.
 
 ## Enabled by default, and opt-in
 
@@ -86,12 +86,12 @@ ds-profiles
 | **local** | `adhar-appset-local.yaml` | Kind, or no provider set | A small chosen core | One Kind node cannot run the full catalogue; it runs out of memory |
 | **production** | `adhar-appset-production.yaml` | Any other provider: AWS, Azure, GCP, DigitalOcean, Civo, custom | Most of the catalogue | All but the packages that clash or are alternatives; each one that is off says why, inline |
 
-Every package is *listed* in both profiles. The `enabled` flag is what differs; a few packages also point at a smaller local variant. So "opt-in" means "flip one line", not "find and wire up a tool". Run `adhar stack list --enabled` for what your profile turns on today.
+Every package is *listed* in both profiles. The `enabled` flag is what differs; a few packages also point at a smaller local variant. So "opt-in" means "flip one line", not "find and wire up a tool". Run `adhar stack list --enabled` to see what your profile turns on today.
 
 Two rules for edits:
 
 1. **Each profile's ApplicationSet has a matching environment file that must agree with it.** For `local`: `platform/stack/adhar-appset-local.yaml` and `platform/stack/environments/local/config.yaml`. For `production`: `platform/stack/adhar-appset-production.yaml` and `platform/stack/environments/prod/config.yaml`. A test checks they match.
-2. **Everything on locally must also be on in production.** Turning a package on locally also turns it on in production. Turning one off in production also turns it off locally. (The one exception is `adhar-local-budget`, a Kyverno policy on only locally, which caps CPU requests so the platform fits on one Kind node.)
+2. **Everything on locally must also be on in production.** Turning a package on locally also turns it on in production. Turning one off in production also turns it off locally. (The one exception is `adhar-local-budget`, a Kyverno policy that is on only locally and caps CPU requests so the platform fits on one Kind node.)
 
 `adhar stack enable` and `adhar stack disable` follow both rules for you. Use them instead of editing the files by hand.
 
@@ -164,7 +164,7 @@ adhar stack describe keycloak --json # the same, for scripts
 adhar stack status                   # how far the whole platform has come up
 ```
 
-`describe` shows the version, stability, verification evidence, licence, maintainer, upstream chart and dependencies. It also shows what Argo CD reports now and which packages it must not run with.
+`describe` shows the version, stability, verification evidence, licence, maintainer, upstream chart and dependencies. It also shows what Argo CD reports now and which packages this one must not run with.
 
 ### 3. Turn it on
 
@@ -214,7 +214,7 @@ Every UI uses the same Keycloak realm (`adhar`), so you sign in once. A URL work
 
 | Service | Local URL | What it is |
 |---|---|---|
-| Adhar Console | `https://console.adhar.localtest.me:8443` | Developer portal: catalog, golden paths, scorecards, cloud shell |
+| Adhar Console | `https://console.adhar.localtest.me:8443` | Developer portal: catalogue, golden paths, scorecards, cloud shell |
 | Argo CD | `https://argocd.adhar.localtest.me:8443` | GitOps applications |
 | Gitea | `https://gitea.adhar.localtest.me:8443` | The platform's Git server, the source of truth |
 | Keycloak | `https://keycloak.adhar.localtest.me:8443` | Sign-in (identity provider) |
@@ -252,7 +252,7 @@ Platform services are also what your apps run on:
 - **Registry:** the supply chain pushes images to Harbor and signs them with cosign. Kyverno checks signatures in two layers:
   - In **every profile**, the `verify-supply-chain-images` policy (from `adhar-supply-chain`) requires a valid signature on Harbor `library/*` images in workload namespaces. It does not check images from anywhere else, and it skips `adhar-system`.
   - In **production only**, the `adhar-supply-chain-policies` pack adds `verify-image-signatures`, `restrict-image-registries` and `disallow-latest-tag`, each in an Audit and an Enforce version. It is off locally.
-- **Observability:** telemetry is collected automatically. Once a package is on, Grafana sees it. Each organisation's metrics, logs and traces are stored apart; see [Observability](/docs/operations/observability#tenancy-who-sees-which-data).
+- **Observability:** telemetry is collected automatically. Once a package is on, Grafana sees it. Each organisation's metrics, logs and traces are stored separately; see [Observability](/docs/operations/observability#tenancy-who-sees-which-data).
 - **Workflows:** Argo Workflows (production profile) runs step-by-step jobs, approvals and game days. Temporal (`temporal`, on in production, opt-in locally) runs durable workflows that wait on people, timers and signals. See [Workflows](/docs/core-concepts/workflows).
 - **Policy:** Kyverno lets workloads in or turns them away. When an Enforce-mode policy rejects one, the message names the policy.
 - **Self-service infrastructure:** request databases, caches and buckets as [Control Plane](/docs/core-concepts/control-plane) objects.

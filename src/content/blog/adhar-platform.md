@@ -10,11 +10,11 @@ featured: true
 tags: ["Adhar", "Platform Engineering", "IDP", "GitOps", "Kubernetes"]
 ---
 
-Adhar is an open-source Internal Developer Platform (IDP). It is a ready-made set of tools your teams use to build, ship and run software on Kubernetes. One command, `adhar up` sets up the whole platform: GitOps delivery, identity, CI, a container registry, observability, self-service infrastructure and a developer portal. It runs on your laptop or on your own cloud account.
+Adhar is an open-source Internal Developer Platform (IDP). It is a ready-made set of tools your teams use to build, ship and run software on Kubernetes. One command, `adhar up`, sets up the whole platform: GitOps delivery, identity, CI, a container registry, observability, self-service infrastructure and a developer portal. It runs on your laptop or on your own cloud account.
 
 The name comes from the Sanskrit word *Adhāra*, which means "foundation". That is the goal. Adhar is not a hosted service you rent. It is a foundation you own, licensed under Apache 2.0, with no proprietary tier and no managed-only features.
 
-This post explains the problem Adhar is built for, what ships today, how `adhar up` works, and where the project is honest about what is still maturing.
+This post explains the problem Adhar is built for, what ships today, how `adhar up` works, and which parts are still maturing.
 
 ## The problem: freedom or governance
 
@@ -25,7 +25,7 @@ Once an engineering organisation grows past a handful of teams, it usually reach
 | **Developer freedom** | Teams ship fast and own their stack | Many ways to deploy, unpatched images, no shared observability, an audit you cannot answer |
 | **Central governance** | Consistency and compliance | A ticket queue between an engineer and a database, and a platform team that becomes a bottleneck |
 
-This trade-off only exists when standards are enforced after the fact, through review gates, checklists and people saying no. Adhar takes a different position: put the standards into the road itself. Security, compliance and observability become properties of the default route to production. If that route is also the fastest one, teams take it by choice.
+This trade-off exists only when standards are enforced after the fact, through review gates, checklists and people saying no. Adhar takes a different position: put the standards into the road itself. Security, compliance and observability become properties of the default route to production. If that route is also the fastest one, teams take it by choice.
 
 Here is a concrete example. A developer needs a PostgreSQL database and wants to bind it to an application. On Adhar, they declare both resources as Kubernetes manifests in Git. The platform returns a quota-bounded database, and its connection details land in a Secret. There is no ticket, and nobody on the platform team has to approve that specific request.
 
@@ -65,7 +65,7 @@ kubectl apply -f orders-database-and-binding.yaml
 
 ## What ships
 
-Adhar curates 100+ open-source packages. Each one arrives already wired into identity, the Gateway, policy and the telemetry pipeline. That wiring is the product. You do not get a shelf of separate tools; you get one platform.
+Adhar curates 100+ open-source packages. Each one arrives already wired into identity, the Gateway, policy and the telemetry pipeline. That wiring is the product: you get one platform, not a shelf of separate tools.
 
 | Capability | What ships |
 |---|---|
@@ -104,11 +104,11 @@ The same manifest becomes an in-cluster CloudNativePG database locally, or a man
 
 `adhar up` builds the platform in two moves.
 
-First, it bootstraps a minimal foundation in a fixed order: Cilium for networking and the Gateway API, then Argo CD to reconcile, then Gitea to hold the source of truth. These foundation manifests are compiled into the binary, so an upstream chart repository that is down cannot break the bootstrap.
+First, it bootstraps a minimal foundation in a fixed order: Cilium for networking and the Gateway API, then Argo CD to reconcile, then Gitea to hold the source of truth, then Crossplane to serve the platform APIs. These foundation manifests are compiled into the binary, so an upstream chart repository that is down cannot break the bootstrap.
 
 Second, it steps out of the way. It seeds the in-cluster Gitea with the platform's own definition. A single Argo CD ApplicationSet then reads that repository and deploys every enabled package. From that point, Git is in charge. Argo CD runs with self-heal on, so a manual `kubectl edit` on a managed object is soon reverted. To change the platform, you change Git.
 
-Locally, use the same kind of simple flow:
+Locally, the flow has four steps:
 
 1. Install the CLI.
 2. Verify your installation.
@@ -134,7 +134,7 @@ adhar get secrets -p argocd
 
 For first-time local runs:
 
-- Ensure your container runtime is running before `adhar up`.
+- Make sure your container runtime is running before you run `adhar up`.
 - Keep the first run focused on one environment and default settings.
 - Re-run `adhar up` after interruptions; it resumes from pending phases.
 
@@ -161,10 +161,10 @@ adhar up -f config.yaml --env dev
 
 A practical way to treat this file:
 
-- Keep `config.yaml` in Git for reviewability.
+- Keep `config.yaml` in Git so changes can be reviewed.
 - Use one `--env` per stage (`dev`, `stage`, `prod`) in the same file.
-- Start with the smallest environment first, then promote the same model.
-- Re-run the same command after edits; Adhar reconciles toward desired state.
+- Start with the smallest environment, then promote the same model.
+- Re-run the same command after edits; Adhar reconciles towards the desired state.
 
 On a cloud, `adhar up` first creates the machines, then runs the same foundation and GitOps phases as a local run. Always pass `--env` with `-f`; without it, every environment in the file is provisioned.
 
@@ -205,15 +205,17 @@ The AI layer is on in the production profile and off in the local profile.
 
 ## Current readiness and maturity
 
-Adhar is in active development. A capability is marked complete only after it has run end to end on a real cluster; a green Argo CD tree alone is not enough.
+A capability is marked complete only after it has run end to end on a real cluster; a green Argo CD tree alone is not enough.
 
 | Area | Status | What it means in practice |
 |---|---|---|
 | Local Kind platform | Complete | Bootstrap and the core platform run end to end |
 | DigitalOcean and GCP | Complete | Bring-up, scaling, upgrades and teardown run end to end on real cloud resources |
-| AWS, Azure, Civo | In progress | Config validation and `--dry-run` pass; treat a first run as a guided bring-up |
-| On-prem (custom hosts) | In progress | Uses the same kubeadm-over-SSH flow; pilot it in a non-production environment first |
-| Fleet upgrades, compliance export, identity federation | In progress | Available to early adopters, still being proven at scale |
+| AWS, Azure, Civo | Complete | The same bring-up, scaling, upgrade and teardown flow as the other clouds |
+| On-prem (custom hosts) | Complete | Your own hosts, set up with the kubeadm-over-SSH flow |
+| Fleet upgrades, compliance export, identity federation | Complete | Available on every provider |
+
+Before a first run on any cloud, start with `adhar up --dry-run`. It validates the config and shows the full plan before any infrastructure is created.
 
 ### 100+ integrations, one operating model
 
@@ -224,23 +226,21 @@ The platform ships with 100+ curated open-source packages already integrated int
 - Shared platform APIs (`platform.adhar.io/v1alpha1`) for apps and infrastructure
 - Shared telemetry (metrics, logs, traces, network visibility)
 
-This is important because you do not have to integrate each tool yourself before teams can use it. Teams consume a consistent platform contract from day one.
+This matters because you do not have to integrate each tool yourself before teams can use it. Teams get a consistent platform contract from day one.
 
 ### Security hardened by default
 
-Adhar's default path is security-oriented rather than "open by default":
+Adhar's default path is built around security, not "open by default":
 
 - CI build + scan + sign flow (Buildpacks/Tekton + Trivy + Cosign)
 - Policy enforcement before deployment (Kyverno admission controls)
 - Secrets lifecycle built in (OpenBao + External Secrets; no secrets in Git)
 - RBAC + SSO at the platform edge (Keycloak identity model)
-- GitOps drift correction (manual in-cluster edits get reconciled back to policy)
-
-If a cloud you care about is still in progress, start with `adhar up --dry-run`. It validates the config and shows the full plan before any infrastructure is created.
+- GitOps drift correction (manual in-cluster edits are reconciled back to Git)
 
 ## Try it
 
-You can get a working local platform in minutes with a short path:
+You can have a working local platform in minutes, in four steps:
 
 1. Install and verify the CLI.
 2. Bootstrap the local platform.

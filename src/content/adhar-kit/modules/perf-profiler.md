@@ -16,7 +16,8 @@ Use it when you need per-method timings from a live pod without attaching an out
 | | |
 |---|---|
 | Artifact | `com.adhar.kit:adhar-kit-perf-profiler` |
-| Turn on/off | `adhar.profiler.enabled` (default `true`) turns the module on or off. `adhar.kit.modules.perf-profiler` defaults to `false`; while it is off, `adhar.getProfiler()` throws `IllegalStateException` |
+| Module toggle | `adhar.kit.modules.perf-profiler` (default `false`) turns on `adhar.getProfiler()`; while it is off, that call throws `IllegalStateException` |
+| Module switch | `adhar.profiler.enabled` (default `true`) turns the module on or off |
 | Facade | `adhar.getProfiler()` → `ProfilerFacade`. It is **not** a Spring bean and does not share the module's registry (see [Use one registry](#use-one-registry-for-both-paths)). Beans you can inject: `ProfilingRegistry`, `ProfilingAspect`, `MemoryProfiler`, `JfrRecordingManager`, `FlameGraphExporter`, `ThreadContentionCollector`, `ProfilingActuatorEndpoint` |
 | Dependencies | Required: `micrometer-core`, `HdrHistogram`, `adhar-kit-commons`. Optional (you add them): `spring-boot-starter-aspectj` for `@Profiled`, `spring-boot-starter-actuator` for the endpoint |
 | Frameworks | Spring Boot only. `ProfilerFacade` is a plain class you can create on any runtime |
@@ -87,7 +88,7 @@ public class ReportService {
 
 | Attribute | Default | What it does |
 |---|---|---|
-| `value` | `""` | Timer name ending. Empty means `ClassName.method`. The registry key is always `ClassName.method` |
+| `value` | `""` | Last part of the timer name. Empty means `ClassName.method`. The registry key is always `ClassName.method` |
 | `slowThresholdMs` | `500` | A call slower than this logs a WARN and publishes a `SlowCallEvent` |
 | `logSlow` | `true` | Turns the slow-call log and event on or off |
 | `histogram` | `false` | Adds `publishPercentileHistogram()` to the timer, so your metrics backend can work out percentiles |
@@ -133,7 +134,7 @@ class LatencyAlerts {
 
 ### Use one registry for both paths
 
-`adhar.getProfiler()` returns `ProfilerFacade.getInstance()`, which builds its own `ProfilingRegistry`. So blocks timed with `adhar.profiled(...)` never reach `/actuator/profiling`, and `@Profiled` methods never reach `adhar.getProfiler().getReport()`. Point the facade at the module's beans, and set `adhar.kit.modules.perf-profiler: true`:
+`adhar.getProfiler()` returns `ProfilerFacade.getInstance()`, which builds its own `ProfilingRegistry`. As a result, blocks timed with `adhar.profiled(...)` never reach `/actuator/profiling`, and `@Profiled` methods never reach `adhar.getProfiler().getReport()`. Point the facade at the module's beans, and set `adhar.kit.modules.perf-profiler: true`:
 
 ```java
 import com.adhar.kit.profiler.ProfilerFacade;
@@ -186,7 +187,7 @@ The output is collapsed-stack text (`root;caller;leaf <samples>` per line, built
 | `adhar.profiler.enabled` | boolean | `true` | Turns the whole module on or off |
 | `adhar.profiler.sample-rate` | double | `1.0` | Share of `@Profiled` calls that are timed; kept between 0.0 and 1.0 |
 | `adhar.profiler.max-tracked-methods` | int | `1000` | Most distinct registry keys; `<= 0` means no limit |
-| `adhar.profiler.p99-alert-threshold-ms` | long | `0` | Publish `SlowCallThresholdBreachedEvent` when a method's p99 goes above this; `0` turns it off |
+| `adhar.profiler.p99-alert-threshold-ms` | long | `0` | Publishes `SlowCallThresholdBreachedEvent` when a method's p99 goes above this; `0` turns it off |
 | `adhar.profiler.window-duration` | Duration | `5m` | Length of the rolling window |
 | `adhar.profiler.history-windows` | int | `5` | Finished windows kept in history |
 | `adhar.profiler.default-slow-threshold-ms` | long | `500` | **Not read by anything.** Set `slowThresholdMs` on the annotation |
@@ -197,7 +198,7 @@ The output is collapsed-stack text (`root;caller;leaf <samples>` per line, built
 | `adhar.profiler.jfr.max-age` | Duration | `1h` | How old recorded data may get; zero or negative means no limit |
 | `adhar.profiler.jfr.dump-directory` | String | `<java.io.tmpdir>/adhar-profiler-jfr` | Where dump files are written |
 | `adhar.profiler.jfr.max-dump-files` | int | `5` | Dump files kept; oldest deleted first (at least 1) |
-| `adhar.profiler.contention.time-monitoring-enabled` | boolean | `false` | Turn on JVM-wide measuring of time threads spend blocked, at startup |
+| `adhar.profiler.contention.time-monitoring-enabled` | boolean | `false` | Turns on, at startup, JVM-wide measurement of the time threads spend blocked |
 | `adhar.profiler.contention.top-threads` | int | `10` | Threads reported when no `top` is given |
 
 ## Operations
@@ -242,11 +243,11 @@ All callers of the same method briefly share one lock in the registry; different
 ## Limits
 
 - **Calls inside the same bean are invisible.** `this.method()` skips the aspect: no timer, no registry entry, no warning. Non-public methods of a `@Profiled` class are never profiled. Subclasses do not inherit `@Profiled`.
-- **The registry counts whole milliseconds.** Durations are cut to whole milliseconds. The histogram covers 1 ms to 1 hour at two significant digits. Fast methods show p95/p99 of `0`; use the Micrometer timer with `histogram = true` for them.
+- **The registry counts whole milliseconds.** Fractions of a millisecond are cut off. The histogram covers 1 ms to 1 hour at two significant digits. Fast methods show p95/p99 of `0`; use the Micrometer timer with `histogram = true` for them.
 - **A new window clears live data.** At each rollover the current stats move to history and the live map is emptied. `getMethodStats` and hotspots show the current window only. Read `/windows` for trends.
 - **The p99 alert re-arms only after recovery.** After a breach, the event fires again only once a recorded call sees p99 at or below the threshold. A new window does not re-arm it.
 - **The cap counts every method seen since startup.** `max-tracked-methods` is not reset by a new window or by `DELETE /actuator/profiling`. Past the cap, new methods still get Micrometer timers, so changing `value()` names still add metric series. One WARN is logged when the cap is first reached.
-- **Slow-call logging is not throttled.** An always-slow method logs and publishes a `SlowCallEvent` on every call. Raise `slowThresholdMs`, or set `logSlow = false` and use the p99 event.
+- **Slow-call logging is not throttled.** A method that is always slow logs and publishes a `SlowCallEvent` on every call. Raise `slowThresholdMs`, or set `logSlow = false` and use the p99 event.
 - **Sampled counts are partial.** With `sample-rate` below 1.0, call counts include only the sampled calls.
 - **`setEnabled(false)` stops only the facade path.** It never affects the aspect. To stop profiling, set `adhar.profiler.enabled: false` or `sample-rate: 0.0`.
 - **Every `GET /flamegraph` writes a dump** while a recording runs, which pushes older dumps out of `jfr.dump-directory`.
@@ -256,6 +257,6 @@ All callers of the same method briefly share one lock in the registry; different
 ## Next steps
 
 - [Metrics](/adhar-kit/modules/metrics) — the Micrometer registry the timers publish to.
-- [Tracing](/adhar-kit/modules/tracing) — per-request spans, complementary to per-method aggregates.
+- [Tracing](/adhar-kit/modules/tracing) — per-request spans, which complement per-method aggregates.
 - [Concepts](/adhar-kit/concepts) — module toggles, auto-configuration and the facade model.
 - [Observability](/docs/operations/observability) — where the platform collects this data.

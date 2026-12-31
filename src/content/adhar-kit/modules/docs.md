@@ -14,7 +14,7 @@ path: "/adhar-kit/modules/docs"
 | | |
 |---|---|
 | Artifact | `com.adhar.kit:adhar-kit-docs` (package `com.adhar.kit.docs`); included in `adhar-kit-starter` |
-| Facade gate | `adhar.kit.modules.docs`, default `true`. It gates `adhar.getApiDocs()` |
+| Module toggle | `adhar.kit.modules.docs`, default `true`. It gates `adhar.getApiDocs()` |
 | Module switch | `adhar.docs.enabled`, default `true`. It gates `DocsAutoConfiguration` |
 | Facade | `ApiDocsFacade` |
 | Required dependencies | `springdoc-openapi-starter-webmvc-ui`, `spring-boot-autoconfigure`, Jackson 3 (`tools.jackson`) |
@@ -71,7 +71,7 @@ nka-docs-spec-first
 
 - `title` is `adhar.docs.title` when set, otherwise `spring.application.name`.
 - `version` is `adhar.docs.version` when set, otherwise the version from Spring Boot build info (`META-INF/build-info.properties`), otherwise `1.0.0`.
-- With `adhar.docs.security.enabled` (default `true`), it adds an HTTP bearer scheme named `bearer-jwt`, and requires it on every operation.
+- With `adhar.docs.security.enabled` (default `true`), it adds an HTTP bearer scheme named `bearer-jwt` and requires it on every operation.
 
 ```yaml
 adhar:
@@ -85,7 +85,7 @@ adhar:
 
 ### Show shipped specs in Swagger UI
 
-A service can ship its spec as `api/v<major>/openapi.yaml`; `adhar:openapi` copies it into the jar. Then `ShippedSpecSwaggerUi` makes Swagger UI list one entry per major version, such as `v1 (1.2.0)`, pointing at `/api/v1/openapi.yaml`. This only happens when all of these are true:
+A service can ship its spec as `api/v<major>/openapi.yaml`; `adhar:openapi` copies it into the jar. Then `ShippedSpecSwaggerUi` makes Swagger UI list one entry per major version, such as `v1 (1.2.0)`, pointing at `/api/v1/openapi.yaml`. This happens only when all of these are true:
 
 - `adhar-kit-commons` is on the classpath, and `adhar.commons.api-versioning.endpoints.enabled` is not `false`;
 - `adhar.docs.shipped-specs` is `true` (the default);
@@ -162,7 +162,7 @@ if (report.hasBreakingChanges()) {
 }
 ```
 
-`diff` also accepts two parsed `OpenAPI` objects, or two Jackson 3 `tools.jackson.databind.JsonNode` trees. `OpenApiDiffService` also has a `main(old, new)` that exits with `1` on breaking changes. `adhar.docs.diff.enabled: true` registers it as a bean. In a Maven build, use the plugin's `adhar:openapi-diff` goal instead.
+`diff` also accepts two parsed `OpenAPI` objects, or two Jackson 3 `tools.jackson.databind.JsonNode` trees. `OpenApiDiffService` has a `main(old, new)` that exits with `1` on breaking changes. `adhar.docs.diff.enabled: true` registers it as a bean. In a Maven build, use the plugin's `adhar:openapi-diff` goal instead.
 
 ### Generate an AsyncAPI document
 

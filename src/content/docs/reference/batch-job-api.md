@@ -84,7 +84,7 @@ Commit the file to your repository's `deploy/` folder and Argo CD applies it.
 | `image` | string | — | **Required.** The application image. Kargo replaces it with the exact digest in `deploy/envs/<env>` |
 | `imagePullSecrets` | list of strings | `[harbor-dockercfg]` | Secrets used to download the image. An empty list names none |
 | `serviceAccountName` | string | the created `<name>-batch` | Run as an existing ServiceAccount instead. It is still bound to the job's Role |
-| `mode` | `single`, `partitioned` or `chunked` | `single` | `single` runs the job in one pod. `partitioned` runs one manager and `workers` workers that share the input's parts through the JobRepository database. `chunked` is accepted, but its runs do not execute yet: see [Remote chunking](#remote-chunking) |
+| `mode` | `single`, `partitioned` or `chunked` | `single` | `single` runs the job in one pod. `partitioned` runs one manager and `workers` workers that share the input's parts through the JobRepository database. `chunked` runs one manager that reads and `workers` workers that process and write, through two RabbitMQ queues: see [Remote chunking](#remote-chunking) |
 | `workers` | integer, `1`–`64` | `2` | Worker pods in a partitioned or chunked run, besides the manager. Ignored in single mode. A default partitioned run (1 manager and 2 workers) asks for 3 CPU and 3 × 1536Mi at once |
 | `gridSize` | integer, `1`–`1024` | 4 × `workers` | How many parts the manager splits a partitioned run into. Refused with `mode: chunked` |
 | `scheduler` | `auto`, `kubernetes` or `volcano` | `auto` | `kubernetes` is plain Kubernetes. `auto` uses Volcano where it is installed and the team's queue is open, and plain Kubernetes otherwise. `volcano` insists: without Volcano or the queue, the job reports `PrerequisitesReady=False` and its schedule is paused |
@@ -99,7 +99,7 @@ Leave `schedule` out for a job that runs only when started.
 |---|---|---|---|
 | `schedule.cron` | string, five fields | — | **Required when `schedule` is set.** When the job runs, read in `timeZone` |
 | `schedule.timeZone` | string, an IANA zone | `UTC` | The time zone of the schedule and of the business date |
-| `schedule.startingDeadlineSeconds` | integer, at least `60` | `3600` | A start that is later than this is skipped, and `BatchScheduleMissed` says so |
+| `schedule.startingDeadlineSeconds` | integer, at least `60` | `3600` | A start that is later than this is skipped. `BatchScheduleMissed` fires sooner, once a start is 600 seconds late |
 | `schedule.concurrencyPolicy` | `Forbid` or `Allow` | `Forbid` | Whether runs may overlap. `Replace` is refused |
 | `schedule.suspend` | boolean | `false` | Pauses the schedule from Git. To pause without a commit, use a [hold](#holds) |
 | `schedule.calendar` | string, a DNS subdomain | — | The [business calendar](#business-calendars) the runs follow |
@@ -151,7 +151,7 @@ Leave `schedule` out for a job that runs only when started.
 
 | Field | Type | Default | What it does |
 |---|---|---|---|
-| `priority` | `standard` or `critical` | `standard` | Uses PriorityClass `adhar-batch`, or `adhar-batch-critical` (prod only). Neither pushes other pods aside. On Volcano, a run uses `adhar-batch-volcano` or `adhar-batch-volcano-critical`, with which Volcano may push aside other batch runs only |
+| `priority` | `standard` or `critical` | `standard` | Uses PriorityClass `adhar-batch`, or `adhar-batch-critical` (prod only). Neither pushes other pods aside. On Volcano, a run uses `adhar-batch-volcano` or `adhar-batch-volcano-critical`. With those, Volcano may push aside other batch runs only |
 | `disruption` | `avoid` or `allow` | `avoid` | `avoid` stops the node autoscaler from emptying a node a run is on. `allow` lets it; the run stops cleanly and restarts from its last commit |
 | `scaleUp` | boolean | `false` | Whether a run waiting for room may make the node autoscaler add a node. Prod only |
 
@@ -174,7 +174,7 @@ Leave `schedule` out for a job that runs only when started.
 | Field | Type | Default | What it does |
 |---|---|---|---|
 | `sla.maxDuration` | duration, such as `3h` or `90m` | `timeouts.activeDeadlineSeconds` | A run longer than this raises `BatchRunTooLong`. `activeDeadlineSeconds` stays the hard stop |
-| `sla.finishBy` | `HH:MM` | — | The time of day by which a run must have succeeded. The batch observer publishes `deadline.endangered` when the predicted end passes it, and `deadline.missed` when it passes with no success |
+| `sla.finishBy` | `HH:MM` | — | The time of day by which a run must have succeeded. The batch observer publishes `deadline.endangered` when the predicted end passes it, and `deadline.missed` when that time passes with no success |
 | `sla.timeZone` | string, an IANA zone | `schedule.timeZone`, else `UTC` | The time zone of `finishBy` |
 | `alerts.enabled` | boolean | `true` | `false` creates no PrometheusRule |
 | `alerts.staleAfter` | duration | `26h` | `BatchNoRecentSuccess` fires when the last success is older than this. Set it longer than the time between runs |
@@ -206,7 +206,7 @@ Leave `schedule` out for a job that runs only when started.
 | Field | Type | Default | What it does |
 |---|---|---|---|
 | `retention.days` | integer, `1`–`3650` | `90` | After a completed run, delete JobRepository records older than this. Passed as `ADHAR_BATCH_RETENTION_DAYS` |
-| `retention.keepLast` | integer, `0`–`10000` | `30` | Always keep the newest this many job instances, and the newest `FAILED` or `STOPPED` one that can be restarted. Passed as `ADHAR_BATCH_RETENTION_KEEP_LAST` |
+| `retention.keepLast` | integer, `0`–`10000` | `30` | Always keep this many of the newest job instances, and the newest `FAILED` or `STOPPED` one that can be restarted. Passed as `ADHAR_BATCH_RETENTION_KEEP_LAST` |
 
 Neither can be changed for one run: the run-integrity policy compares them with the template.
 
@@ -237,8 +237,6 @@ A promotion into a test environment passes only once `<name>-smoke-<sha7>` succe
 
 ### Remote chunking
 
-`status:in-progress` — built and tested; its first run on a cluster is pending.
-
 The manager reads and sends chunks over the request Queue; the workers process and write them and answer on the reply Queue. The application builds the step with the kit's `RemoteChunking.step(...)`. A pod that cannot reach its queues exits `2` with reason `chunking-connection` before any step runs.
 
 With `mode: chunked`, `chunking` names two `Queue` objects (`platform.adhar.io`) in the job's namespace, one per direction:
@@ -263,7 +261,7 @@ metadata:
 ```
 
 - **While it is set**, the CronJob is paused and `status.held` is present. Removing the annotation releases the hold.
-- **How to set it.** The Console's **Hold**, `adhar batch hold` and `release`, or `kubectl annotate`. All send the same change.
+- **How to set it.** Use the Console's **Hold**, `adhar batch hold` and `release`, or `kubectl annotate`. All send the same change.
 - **People may change only this annotation** on a BatchJob; see [Policies](#policies). To pause a job in Git instead, set `schedule.suspend`.
 
 ## Status
@@ -278,7 +276,7 @@ metadata:
 | `lastScheduleTime`, `lastSuccessfulTime` | From the CronJob |
 | `activeRuns` | The names of the runs in progress, from the CronJob |
 | `held.reason`, `held.since` | Present while the job is held. `since` is set once and kept |
-| `message` | A one-line summary: `on demand`, `scheduled "<cron>" in <zone>`, `held: <reason>` or a missing prerequisite, followed by any warnings: a queue that does not fit, a scheduler change that waits, a missing lineage receiver, and the notes for `mode: chunked` and `lineage.enabled` |
+| `message` | A one-line summary: `on demand`, `scheduled "<cron>" in <zone>`, `held: <reason>` or a missing prerequisite, followed by any warnings: a queue that does not fit, a scheduler change that waits, and a missing lineage receiver |
 
 ### Conditions
 
@@ -291,8 +289,8 @@ A condition is a yes/no/unknown flag with a reason. Crossplane supplies `Synced`
 | | False | `SchedulerUnavailable` | `scheduler: volcano` was asked for, and Volcano is not installed |
 | | False | `QueueUnavailable` | `scheduler: volcano` was asked for, and the team's queue is missing or closed |
 | | False | `BucketUnavailable` | The `bucket` does not exist, or publishes a Secret other than `<bucket>-bucket`. The schedule is paused |
-| | False | `ChunkQueueUnavailable` | A `chunking` Queue does not exist; the message names it. The schedule is paused |
-| | False | `CalendarUnresolvable` | No calendar ConfigMap of the `schedule.calendar` name exists in the job's namespace or `adhar-system`. The schedule is paused |
+| | False | `ChunkQueueUnavailable` | A `chunking` Queue does not exist, or the request Queue has `deadLetter.enabled: false`; the message names it. The schedule is paused |
+| | False | `CalendarUnresolvable` | No calendar ConfigMap with the `schedule.calendar` name exists in the job's namespace or `adhar-system`. The schedule is paused |
 | `TemplateReady` | True | `Published` | Runs are made from `<name>-run` |
 | | Unknown | `Creating` | The run template is not created yet |
 | `ScheduleReady` | True | `OnDemand` | No schedule; the job runs when started |
@@ -408,7 +406,7 @@ The container's environment:
 | `ADHAR_S3_ACCESS_KEY`, `ADHAR_S3_SECRET_KEY` | With `bucket`: from the Secret `<name>-s3`, which the platform creates |
 | `ADHAR_BATCH_DISTRIBUTION`, `ADHAR_BATCH_CHUNKING_TIMEOUT` | Chunked runs: `chunked`, and the longest a chunk's round trip may take. A chunked run gets no `ADHAR_BATCH_PARTITION_*`. The kit exits `2` (`chunking-connection`) when a chunked pod's queue variables are missing or unusable |
 | `ADHAR_BATCH_CHUNKING_REQUESTS_*`, `ADHAR_BATCH_CHUNKING_REPLIES_*`, `ADHAR_BATCH_CHUNKING_PASSWORD` | Chunked runs: each Queue's connection Secret, and the broker password |
-| `OPENLINEAGE_URL`, `OPENLINEAGE_ENDPOINT`, `OPENLINEAGE_NAMESPACE`, `OPENLINEAGE_API_KEY` | With `lineage.enabled`. The namespace is `adhar/<organisation>/<team>[/<project>]/<environment>`. The kit logs one line naming them and sends nothing |
+| `OPENLINEAGE_URL`, `OPENLINEAGE_ENDPOINT`, `OPENLINEAGE_NAMESPACE`, `OPENLINEAGE_API_KEY` | With `lineage.enabled`. The namespace is `adhar/<organisation>/<team>[/<project>]/<environment>`. The kit's lineage sender reads them |
 | `ADHAR_BATCH_SHUTDOWN_TIMEOUT` | The grace period minus 30 seconds, at least 10 seconds: `90s` by default |
 | `ADHAR_BATCH_K8S_JOB` | The Job's name, from the label `batch.kubernetes.io/job-name` |
 | `ADHAR_BATCH_ACTOR` | The user who created the run, from the annotation `adhar.io/batch-actor` |
@@ -537,7 +535,7 @@ The `core/adhar-batch` package adds two platform-wide alerts:
 
 ## Events
 
-The batch observer, in the platform's long-running controller manager, publishes what happens to runs as CloudEvents on the topic `adhar.batch`, kept 90 days. The kit never publishes events itself. So a run that dies without a word (out of memory, SIGKILL, a lost node) still produces an event.
+The batch observer, in the platform's long-running controller manager, publishes what happens to runs as CloudEvents on the topic `adhar.batch`, which keeps them for 90 days. The kit never publishes events itself. So a run that dies without a word (out of memory, SIGKILL, a lost node) still produces an event.
 
 | Type | When |
 |---|---|
@@ -663,10 +661,10 @@ The job's definition belongs in Git: change the BatchJob file and commit it. The
 | Command | What it does | Flags |
 |---|---|---|
 | `list` (alias `ls`) | Lists BatchJobs: `NAME`, `APPLICATION`, `MODE`, `SCHEDULE`, `NEXT RUN`, `LAST RUN`, `LAST SUCCESS`, `HELD`, `STATUS`. `-A` adds `NAMESPACE` | `-A/--all-namespaces` |
-| `describe <job>` | Shows a job's definition, parameters, schedule, conditions and last runs. The mode shows its workers and queues. A `note` line says when the kit will not run something the job declares (`mode: chunked`, `lineage.enabled`); `-o json` has them as `notes` | |
+| `describe <job>` | Shows a job's definition, parameters, schedule, conditions and last runs. The mode shows its workers and queues. A `note` line repeats each warning the job reports, such as a missing lineage receiver; `-o json` has them as `notes` | |
 | `runs <job>` | Lists a job's runs: `RUN`, `STATUS`, `TRIGGER`, `ACTOR`, `BUSINESS DATE`, `STARTED`, `DURATION`, `EXIT`, `OUTCOME`. A `MODE` column appears for partitioned or chunked runs, and a `GANG` column for Volcano gangs | `--status` (`pending`, `running`, `stopping`, `stopped`, `succeeded`, `failed`), `--limit` (default `20`, `0` for all) |
 | `logs <run>` | Prints the run's pod logs | `-f/--follow`, `--role` (`manager`, `worker`), `--index` |
-| `history <job>` | The job's events from `adhar.batch` and the run-summary archive together. An event both hold is shown once, and archived rows are marked `archive`. Without a bus, the archive alone | `--since` (`30d`, `12h`, `90m`), `--limit` (default `200`, `0` for all), `--archive` (default `true`; needs read access to `adhar-system/root-creds`), `--archive-url`, `--bridge` |
+| `history <job>` | Shows the job's events from `adhar.batch` and the run-summary archive together. An event that both hold is shown once, and archived rows are marked `archive`. Without a bus, it shows the archive alone | `--since` (`30d`, `12h`, `90m`), `--limit` (default `200`, `0` for all), `--archive` (default `true`; needs read access to `adhar-system/root-creds`), `--archive-url`, `--bridge` |
 | `queues` | Lists the Volcano queues with their share and usage | `--team <org>-<team>` |
 | `schedules` | Lists the in-service schedules that services report (Quartz engine) | `-A/--all-namespaces` |
 
@@ -675,7 +673,7 @@ The job's definition belongs in Git: change the BatchJob file and commit it. The
 | Command | What it does | Without the CLI | Flags |
 |---|---|---|---|
 | `run <job>` | Starts a run from the run template, named for its identifying parameters. If a run of that name exists, shows it instead; with `--wait`, a failed one is restarted as the next `-r<n>` | Console's **Run now**, or [`kubectl create` from the template](/docs/core-concepts/batch#by-hand) | `-p/--param key=value` (repeatable), `--wait`, `--follow` (implies `--wait`), `--smoke`, `--timeout` (default: `activeDeadlineSeconds` plus ten minutes) |
-| `backfill <job>` | One run per business date from `--from` to `--to`, both included, at most 366. On plain Kubernetes, never more than `--parallel` at once; on Volcano, the queue decides | Console's **Backfill** | `--from`, `--to` (`yyyy-mm-dd`), `--parallel` (default `1`), `-p/--param`, `--wait` (exit `1` when any run failed), `--timeout` |
+| `backfill <job>` | Starts one run per business date from `--from` to `--to`, both included, at most 366. On plain Kubernetes, never more than `--parallel` at once; on Volcano, the queue decides | Console's **Backfill** | `--from`, `--to` (`yyyy-mm-dd`), `--parallel` (default `1`), `-p/--param`, `--wait` (exit `1` when any run failed), `--timeout` |
 | `stop <run>` | Stops a run at its next chunk boundary | On plain Kubernetes, `spec.suspend: true` on the run's Job | |
 | `resume <run>` | Resumes a stopped run from its last commit | On plain Kubernetes, `spec.suspend: false` | |
 | `restart <run>` | Restarts a failed run as `<run>-r<n>` with the same identifying parameters | Console's **Restart** | |

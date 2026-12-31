@@ -7,7 +7,7 @@ path: "/adhar-kit/modules/event-sourcing"
 
 # Event Sourcing
 
-*Event sourcing* means you store every change as an event ("OrderCreated", "OrderCancelled") instead of only the latest state. The current state is rebuilt by replaying the events, like a bank balance worked out from the list of transactions. `adhar-kit-event-sourcing` gives you the event store (in-memory, JPA or Dapr), an `AggregateRoot` base class, a repository that replays and snapshots, read models (projections), catch-up subscriptions, event upgraders and step-by-step sagas. Use it when the history itself is the record you must keep, or when reads and writes need different models.
+*Event sourcing* means you store every change as an event ("OrderCreated", "OrderCancelled") instead of only the latest state. You rebuild the current state by replaying the events, like a bank balance worked out from the list of transactions. `adhar-kit-event-sourcing` gives you the event store (in-memory, JPA or Dapr), an `AggregateRoot` base class, a repository that replays and snapshots, read models (projections), catch-up subscriptions, event upgraders and step-by-step sagas. Use it when the history itself is the record you must keep, or when reads and writes need different models.
 
 ## At a glance
 
@@ -80,7 +80,7 @@ public class Order extends AggregateRoot {
 }
 ```
 
-Two rules this code follows:
+This code follows two rules:
 
 - **`applyEvent` does not set the aggregate id.** Set it in `apply`, or a loaded aggregate saves under a `null` id.
 - **`applyEvent` sets `version = event.version()` and never adds one.** So each new event must carry `getVersion() + 1`.
@@ -238,14 +238,14 @@ AdharFacadeCustomizer eventStoreFacade(EventStore store, EventBus bus, Aggregate
 | `adhar.event-sourcing.dapr.topic` | string | `adhar.event-sourcing.events` | Dapr topic |
 | `adhar.event-sourcing.dapr.state-store` | string | `statestore` | Dapr state store for the `dapr` event store |
 
-Which bus is used: an enabled Kafka bus first, then Dapr, then the in-process `SimpleEventBus`. Every bean is `@ConditionalOnMissingBean`, so your own `EventStore`, `EventBus`, `SnapshotStore`, `ProjectionCheckpointStore` or `SagaStateStore` replaces the default.
+The module picks the bus in this order: an enabled Kafka bus, then Dapr, then the in-process `SimpleEventBus`. Every bean is `@ConditionalOnMissingBean`, so your own `EventStore`, `EventBus`, `SnapshotStore`, `ProjectionCheckpointStore` or `SagaStateStore` replaces the default.
 
 With `jpa`, the module turns on `@EnableJpaRepositories(basePackages = "com.adhar.kit.eventsourcing")` and adds its entities to the scanned packages. The tables (`domain_events`, `aggregate_snapshots`, `projection_checkpoints`, `saga_instances`) come from your Hibernate DDL setting; no migration script ships.
 
 ## Limits
 
-- The JPA two-writer check races. Send writes for one aggregate one at a time, or add `CREATE UNIQUE INDEX ... ON domain_events (aggregate_id, version)` yourself. It also reads the whole stream on every save.
-- The `dapr` store keeps only events. Snapshots, projection positions and saga state are in memory. It does not implement `getAllEvents()`, so `rebuild` and `CatchUpSubscription` throw `UnsupportedOperationException`.
+- The JPA two-writer check races. Send writes for one aggregate one at a time, or add `CREATE UNIQUE INDEX ... ON domain_events (aggregate_id, version)` yourself. The check also reads the whole stream on every save.
+- The `dapr` store keeps only events. Snapshots, projection positions and saga state stay in memory. It does not implement `getAllEvents()`, so `rebuild` and `CatchUpSubscription` throw `UnsupportedOperationException`.
 - `JpaSnapshotStore` never deletes old snapshots. `JpaProjectionCheckpointStore` has no locking, so two replicas can overwrite each other's position.
 - `EventBus` has no `unsubscribe`. `CatchUpSubscription.stop()` does not remove its bus subscription.
 - Events read back from the JPA store carry the row UUID as `eventId`, not the id you created.

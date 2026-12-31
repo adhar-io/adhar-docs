@@ -7,7 +7,7 @@ path: "/docs/reference/ai-api"
 
 # Adhar AI API Reference
 
-Every object, setting and endpoint of [Adhar AI](/docs/core-concepts/adhar-ai). For a walk-through, see [Use Adhar AI](/docs/guides/use-adhar-ai). For the `Model` object and `globalSettings.ai.models`, see the [Model API reference](/docs/reference/model-api).
+This page lists every object, setting and endpoint of [Adhar AI](/docs/core-concepts/adhar-ai). For a walk-through, see [Use Adhar AI](/docs/guides/use-adhar-ai). For the `Model` object and `globalSettings.ai.models`, see the [Model API reference](/docs/reference/model-api).
 
 > **Status:** `status:complete` — every object, setting and endpoint on this page is built. The gaps in what they do are listed in [Adhar AI → Limits](/docs/core-concepts/adhar-ai#limits).
 
@@ -118,7 +118,7 @@ An `Application` with `type: ai` makes an `AgentWorkload` for you. See [Control 
 
 ## adhar-ai-config
 
-The agent runtime's settings, and the ceiling the CLI's agent obeys too. It is the ConfigMap `adhar-ai-config` in `adhar-system`, key `config.yaml`, shipped in `packages/ai/adhar-ai/manifests/agent-runtime.yaml`. Argo CD keeps it in line with Git, so change it in your stack copy and run `adhar upgrade`.
+These are the agent runtime's settings, and the ceiling that the CLI's agent obeys too. They live in the ConfigMap `adhar-ai-config` in `adhar-system`, key `config.yaml`, shipped in `packages/ai/adhar-ai/manifests/agent-runtime.yaml`. Argo CD keeps it in line with Git, so change it in your stack copy and run `adhar upgrade`.
 
 ```yaml
 autonomy:
@@ -176,7 +176,7 @@ You do not write this entry by hand: `adhar up` (from `ADHAR_AI_LLM_*`) and `adh
 
 | Property | What it holds |
 |---|---|
-| `PROVIDER` | `claude`, `openai`, `openai-compatible` or `local` |
+| `PROVIDER` | `claude`, `openai`, `openai-compatible` or `local`. The provider `anthropic` is stored as `claude`, and `openrouter` as `openai` with OpenRouter's base URL in `ENDPOINT` |
 | `MODEL` | The model the key is for |
 | `ENDPOINT` | The base URL, for an OpenAI-compatible provider |
 | `API_KEY`, `ANTHROPIC_API_KEY` | The Anthropic key |
@@ -199,7 +199,7 @@ Interactive requests are sent out when the external provider is on and holds a k
 
 The Console and the agent runtime read these values when they start. The CronJob `adhar-ai-secret-reload` checks every two minutes and restarts them when a value they read has changed, so a new key or model takes effect without a manual restart.
 
-Environment variables `adhar up` reads (never put the key in a file):
+`adhar up` reads these environment variables (never put the key in a file):
 
 | Variable | What it is |
 |---|---|
@@ -237,7 +237,7 @@ Both are `AgentgatewayPolicy` objects in `packages/ai/agentgateway/manifests/gua
 | `agentgateway-guard-response` | Checks the answer | Secrets **masked** (not on streamed answers); card and social security numbers **audited** |
 | `agentgateway-budget` | Requests per minute and tokens per hour | See the table below |
 
-The budget rules, first match wins:
+The budget rules are below. The first match wins:
 
 | Rule | Matches | Requests per minute (burst) | Tokens per hour |
 |---|---|---|---|
@@ -276,7 +276,7 @@ MCP over Streamable HTTP, with the same token. Every tool name starts with its s
 
 ### The agent runtime: `https://agent.<host>`
 
-The runtime checks the token itself; it does not pass the gateway.
+The runtime checks the token itself. Requests to it do not go through the gateway.
 
 | Path | What it does |
 |---|---|

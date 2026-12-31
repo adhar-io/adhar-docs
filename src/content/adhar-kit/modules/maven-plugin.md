@@ -20,7 +20,7 @@ Use it when you want the kit's rules to fail a build, instead of living in a wik
 | Default phases | `validate`, `generate-sources`, `verify`, `deploy`; `scaffold`, `adr` and `catalog` have none |
 | Requirements | Maven 3.9.9+ on JDK 25+. Every goal needs a project (`pom.xml`). `version`, `release` and `openapi-diff -Dadhar.openapi.diff.against` need a git checkout |
 | Dependencies | openapi-generator, openapi-diff, JGit, semver4j, JavaPoet, Jackson, `adhar-kit-commons` |
-| Network | `cve` (Sonatype OSS Index), `openapi-diff` with a `baseline` artifact, `version -Dversion.push=true` |
+| Network | `cve` (Sonatype OSS Index), `openapi-diff` with a `baseline` artifact, `version -Dversion.push=true`, `release -Drelease.deploy=true` (runs `mvn deploy`) |
 
 ## Use it
 
@@ -86,7 +86,7 @@ To run a goal by hand, use `mvn adhar:<goal>`. To use the short `adhar:` prefix 
 
 ## How it works
 
-Each goal has a default phase. List it in `<executions>` and it runs in that phase. Run the others from the command line. Any setting can go in `<configuration>` in the POM, or on the command line as `-D<user property>` for a one-off run.
+Most goals have a default phase. List one in `<executions>` and it runs in that phase. `scaffold`, `adr` and `catalog` have none: run them from the command line. Any setting can go in `<configuration>` in the POM, or on the command line as `-D<user property>` for a one-off run.
 
 ```diagram
 nkc-maven-plugin-phases
@@ -233,9 +233,9 @@ mvn adhar:version -Dversion.type=minor -Dversion.tag=true -Dversion.push=true
 
 ### `adhar:release` — make a release
 
-The steps, in order:
+The goal runs these steps in order:
 
-1. Check the branch (`release.branch`, `main`, `master` or `develop`) and that there are no uncommitted changes.
+1. Check the branch (`release.branch`, `main`, `master` or `develop`) and check that there are no uncommitted changes.
 2. Run `mvn test -q`. With `dryRun`, it stops here.
 3. Set the version in `pom.xml`. `release.type=auto` removes `-SNAPSHOT`; `major`/`minor`/`patch` bump it.
 4. Run `mvn test` again (unless `skipTests`).
@@ -408,7 +408,7 @@ Set a parameter in `<configuration>` by its name, or for one run on the command 
 - **Commit types must be at the very start of the message.** A `feat:` anywhere else is ignored. `feat():` (empty scope) does not match.
 - **`version` changes the first `<version>` element.** In a module whose `<parent>` comes first, that is the parent's version. The POM is rewritten, so formatting can change. Run with `-Dversion.updatePom=false` first and review the change.
 - **`release` does not commit or push.** It edits `pom.xml`, `CHANGELOG.md` and `RELEASE_NOTES.md` and tags `HEAD`, so the tag points at the commit *before* those edits. Commit, move the tag (`git tag -f -a v<version>`), and push yourself. The tag prefix is always `v`.
-- **`release` starts Maven again inside the build.** It runs `mvn test -q` as a first check, even with `dryRun` or `skipTests`, and `mvn deploy` with `deploy`. `mvn` must be on `PATH`. Each run is stopped after 10 minutes.
+- **`release` starts Maven again inside the build.** It runs `mvn test -q` as a first check, even with `dryRun` or `skipTests`, and `mvn deploy` with `deploy`. `mvn` must be on `PATH`. The goal stops each run after 10 minutes.
 - **The changelog starts from the last tag by name, not by version.** With `v1.9.0` and `v1.10.0`, it may pick the wrong tag. Check the new entry.
 - **`cve` passes when OSS Index cannot be reached.** It logs `OSS Index unreachable, skipping CVE check` and succeeds. Saved responses never expire: delete `cacheDir` to see newly published CVEs. To make the scan required, check `target/adhar-cve-report.txt` in a separate CI step.
 - **`validate` fails in a module without sources.** With `validatePackageStructure` on, a parent (POM-packaging) module has no `src/main/java`, so the goal errors. Bind it only in modules with sources.

@@ -24,7 +24,7 @@ Why two phases? GitOps cannot install itself. Argo CD (the GitOps engine) needs 
 
 ## Design principles
 
-1. **One management cluster is in charge.** It hosts the Git server, the GitOps engine and the Crossplane control plane. It creates everything else, other clusters included.
+1. **One management cluster is in charge.** It hosts the Git server, the GitOps engine and the Crossplane control plane. It creates everything else, including other clusters.
 2. **Bootstrap by hand, then run from Git.** `adhar up` runs a fixed, repeatable bootstrap, then hands over to GitOps for good.
 3. **The platform is data, not code.** Packages and environments are ready-made YAML in Git. Turning on a capability is a one-line change.
 4. **Standards over frameworks.** Gateway API for routing, OIDC for sign-in, OCI for artefacts, CRDs for APIs, MCP for agent tools. Standard seams make parts replaceable.
@@ -34,7 +34,7 @@ Why two phases? GitOps cannot install itself. Argo CD (the GitOps engine) needs 
 
 ## The four layers
 
-Each layer depends only on the one below it. Each has its own way to customise it.
+Each layer depends only on the one below it, and each has its own means of customisation.
 
 ```diagram
 cc-layer-stack
@@ -59,7 +59,7 @@ The foundation is ready-made YAML, built into the `adhar` binary and applied wit
 | **Crossplane** | Self-service infrastructure APIs that teams use in their own namespaces |
 | **CloudNativePG** (HA mode only) | Runs Gitea's database as a two-instance PostgreSQL cluster. Without HA mode it arrives later, from the stack |
 
-Cilium is the whole network layer. It connects pods, routes outside traffic in through Gateway API (there is no separate ingress controller), shows traffic flows (Hubble) and enforces network policy. WireGuard encryption is available but **not** turned on by the shipped configuration; see [Security Best Practices](/docs/security/security-best-practices). Nothing can run until Cilium is installed, so it goes first.
+Cilium is the whole network layer. It connects pods, routes outside traffic in through Gateway API (there is no separate ingress controller), shows traffic flows (Hubble) and enforces network policy. WireGuard encryption is available but **not** turned on by the shipped configuration; see [Security Best Practices](/docs/security/security-best-practices). Nothing can run until Cilium is installed, so it is installed first.
 
 ## The AdharPlatform resource
 
@@ -74,7 +74,7 @@ metadata:
   name: adhar
   namespace: adhar-system
 spec:
-  provider: gcp               # kind | aws | azure | gcp | do | civo | custom
+  provider: gcp               # kind | aws | azure | gcp | do | civo | custom (config.yaml spells do as digitalocean)
   autoscaling:                # the platform's own node autoscaler
     enabled: true
     minWorkers: 2
@@ -97,7 +97,7 @@ spec:
 
 ### Status gates
 
-The status is a checklist of **gates**. Each gate is a check that must pass before the controller moves on. Each one also shows up as a Kubernetes condition.
+The status is a checklist of **gates**. Each gate is a check that must pass before the controller moves on, and each also appears as a Kubernetes condition.
 
 | Status field | True when | Condition |
 |---|---|---|
@@ -119,7 +119,7 @@ kubectl -n adhar-system get adharplatform adhar \
 
 ## The reconcile loop
 
-To **reconcile** means to compare what should exist with what does exist, and fix the difference. The `AdharPlatform` controller walks the same gates on every pass. It skips a gate that already passed and works on the first one that has not. So `adhar up` is **safe to re-run**: if a run stops halfway, the next one carries on from the first unfinished gate.
+To **reconcile** means to compare what should exist with what does exist, and fix the difference. The `AdharPlatform` controller walks the same gates on every pass. It skips every gate that has already passed and works on the first one that has not. So `adhar up` is **safe to re-run**: if a run stops halfway, the next one carries on from the first unfinished gate.
 
 ```diagram
 ds-reconcile-loop
@@ -131,7 +131,7 @@ Each pass, from top to bottom:
 2. **Stop early when done.** If the controller runs inside the CLI, and the platform and Crossplane's control plane are already in place, it only waits for Applications to be `Synced` and `Healthy`, then exits.
 3. **Install the foundation.** If Argo CD, the Gateway or Gitea is missing, install in this order: Gateway API CRDs → Cilium → Cilium Gateway → (CNPG in HA mode) → Argo CD → Gitea. Crossplane is deliberately **not** in this step.
 4. **Start Crossplane early.** Apply Crossplane's core manifest, without waiting on it, so its images download while the repositories fill.
-5. **Apply the platform stack.** Only when the controller has a stack to apply, that is, inside the CLI. Fill the GitOps repositories once (`repositoriesCreated` remembers this). Then apply Argo CD's repository credentials and the ApplicationSets on **every** pass, so a lost ApplicationSet comes back on the next run. The profile's ApplicationSet is only created when it is missing: once it exists, Argo CD keeps it equal to the copy in the `adhar/packages` repository.
+5. **Apply the platform stack.** This happens only when the controller has a stack to apply, that is, inside the CLI. Fill the GitOps repositories once (`repositoriesCreated` remembers this). Then apply Argo CD's repository credentials and the ApplicationSets on **every** pass, so a lost ApplicationSet comes back on the next run. The profile's ApplicationSet is created only when it is missing: once it exists, Argo CD keeps it equal to the copy in the `adhar/packages` repository.
 6. **Install Crossplane.** Install core, wait for it, then apply the control plane in a strict order (see [Control Plane](/docs/core-concepts/control-plane#install-order)). This runs *after* the ApplicationSets, so a slow or broken Crossplane never stops packages from deploying.
 7. **Try again or exit.** Until `controlPlaneApplied` is true, try again every 15 seconds. After a failure, record the reason on the status and try again in 5 seconds. In watch mode, keep nudging Applications stuck on a comparison error. From the CLI, exit once everything is up.
 
@@ -239,14 +239,14 @@ See [Platform Services](/docs/core-concepts/platform-services) for the catalogue
 
 ### One namespace
 
-A **namespace** is like a folder in the cluster. Every platform package installs into one folder, **`adhar-system`**, with the foundation and Crossplane. Your applications get their own namespaces. One shared folder is easy to read, but packages must follow two rules:
+A **namespace** is like a folder in the cluster. Every platform package installs into one folder, **`adhar-system`**, alongside the foundation and Crossplane. Your applications get their own namespaces. One shared folder is easy to read, but packages must follow two rules:
 
 - **Rename objects that clash**, or make the two packages exclusive (for example `vault` ↔ `openbao`). `platform/stack/packages/CONFLICTS.md` lists known clashes.
 - **Set `enableServiceLinks: false`** on components that read settings from environment variables. Otherwise Kubernetes adds service-link variables that a component can mistake for its own settings.
 
 ## What teams create: composite resources
 
-Operators change the platform through the stack. Teams change *their* part through **composite resources**: request objects in the team's namespace, which Crossplane turns into the real resources. Think of a form you hand in: you fill in what you need, and the platform does the work. `Application`, `Database`, `Project` and the other [Control Plane](/docs/core-concepts/control-plane) APIs all work this way.
+Operators change the platform through the stack. Teams change *their* part through **composite resources**: request objects in the team's namespace, which Crossplane turns into the real resources. It is like handing in a form: you fill in what you need, and the platform does the work. `Application`, `Database`, `Project` and the other [Control Plane](/docs/core-concepts/control-plane) APIs all work this way.
 
 This `Application` (from `examples/application.yaml`) asks the platform to deploy a repository. `adhar application deploy --repo …` creates the same object:
 
@@ -272,15 +272,15 @@ spec:
       namespace: team-payments       # where they run
 ```
 
-Crossplane turns it into an Argo CD `Application` in `adhar-system`. Because that is a different namespace, the Argo CD object is wrapped in a provider-kubernetes `Object` and labelled with the source namespace, so the platform can trace it back. From there, the same GitOps loop that delivers platform packages delivers your app.
+Crossplane turns it into an Argo CD `Application` in `adhar-system`. Because that is a different namespace, Crossplane wraps the Argo CD object in a provider-kubernetes `Object` and labels it with the source namespace, so the platform can trace it back. From there, the same GitOps loop that delivers platform packages delivers your app.
 
 > **Note:** Argo CD also has a kind called `Application`. Use the full name on the command line: `kubectl get applications.platform.adhar.io -A`.
 
-Long-running work follows the same rule. Runbooks, approvals and game days run on Argo Workflows; work that must wait for days or survive restarts can run on Temporal, which is on in production and opt-in locally. See [Workflows](/docs/core-concepts/workflows).
+Long-running work follows the same rule. Runbooks, approvals and game days run on Argo Workflows; work that must wait for days or survive restarts can run on Temporal. Both engines are on in the production profile and off locally. See [Workflows](/docs/core-concepts/workflows).
 
 ## Tenants: organisations, teams and projects
 
-A **tenant** is a customer of the platform whose code and data must stay apart from everyone else's. In Adhar the tenant is the **organisation**. Three request objects build the hierarchy. `Organisation` and `Team` requests live in `adhar-system`, where the Console creates them:
+A **tenant** is a customer of the platform whose code and data must stay apart from everyone else's. In Adhar, the tenant is the **organisation**. Three request objects build the hierarchy. `Organisation` and `Team` requests live in `adhar-system`, where the Console creates them:
 
 | Object | What it gives the tenant |
 |---|---|
@@ -319,7 +319,7 @@ Moving from one shape to the next is a configuration change, not a redesign.
 | **T2 — Single-cluster production** | One cloud cluster runs the platform and your apps. HA mode. The in-cluster controller keeps the foundation healthy | Default on cloud providers |
 | **T3 — Management + workload clusters** | One control plane manages a fleet of data planes | You turn it on |
 
-To match production on a laptop, `adhar upgrade split-planes` can create a local data plane as a vcluster (a virtual cluster inside the host cluster) on the same Kind node. Apps then live in the vcluster and platform services on the host. Growing to T3 means *adding* real data planes, not changing the design.
+To match production on a laptop, `adhar upgrade split-planes` can create a local data plane as a vcluster (a virtual cluster inside the host cluster) on the same Kind node. Apps then live in the vcluster, and platform services stay on the host. Growing to T3 means *adding* real data planes, not changing the design.
 
 ## Controllers
 
@@ -334,7 +334,7 @@ A **controller** is a program that watches one kind of object and keeps the clus
 | **Node autoscaler** | Watches Pods and Nodes and keeps the worker count between `minWorkers` and `maxWorkers` |
 | **Batch observer** | Watches Jobs, Pods and `BatchJob` requests. Publishes batch run events and handles `dependsOn` and the `finishBy` deadline. Runs only in the in-cluster manager, never in the CLI |
 
-Crossplane handles everything else (databases, buckets, projects, applications) using the XRDs, the API definitions on the control plane.
+Crossplane handles everything else (databases, buckets, projects, applications) through the XRDs: the API definitions on the control plane.
 
 ## Day-2 operations
 

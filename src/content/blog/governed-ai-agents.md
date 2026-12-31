@@ -8,7 +8,7 @@ featured: false
 tags: ["AI", "Agents", "MCP", "GitOps", "Governance"]
 ---
 
-Most teams now have someone who wants to point an AI agent at a cluster. The agent reads logs, spots the crash loop and suggests a fix. That part is genuinely useful. The trouble starts with how the agent gets in.
+Most teams now have someone who wants to point an AI agent at a cluster. The agent reads logs, spots the crash loop and suggests a fix. That part is useful. The trouble starts with how the agent gets in.
 
 The quick route is a kubeconfig with broad rights, a vendor API key on someone's laptop, and a tool that can run `kubectl apply`. That route works. It is also a back door. It bypasses the review, policy and audit trail that every human change goes through.
 
@@ -25,7 +25,7 @@ The risks are concrete:
 - **No attribution.** When something changes, the audit log shows a service account, not the person who asked.
 - **No budget.** A loop that retries a large prompt can spend real money before anyone notices.
 
-None of these is specific to AI. They are the same problems you would have if you handed a new hire cluster-admin on day one. The fix is also the same: give the agent the access a contributor has, and no more.
+None of these is specific to AI. You would have the same problems if you handed a new hire cluster-admin on day one. The fix is also the same: give the agent the access a contributor has, and no more.
 
 ## One governed endpoint: agentgateway
 
@@ -44,7 +44,7 @@ The gateway applies the same controls to all of it:
 | Token budgets | Rejects requests over the token and request budgets with a 429 |
 | OpenTelemetry traces | Every LLM call and MCP tool call becomes a span in the platform's Tempo, with model, provider and token counts as attributes |
 
-The provider key lives in one place. It sits in OpenBao and External Secrets projects it to the gateway. The gateway reads it server-side and never returns it to a caller. So a laptop running `adhar ai` never holds a credential. OpenBao's developer and viewer policies also carry an explicit deny on the `adhar-ai/*` path, so people cannot read or overwrite the key either.
+The provider key lives in one place. It sits in OpenBao, and External Secrets projects it to the gateway. The gateway reads it server-side and never returns it to a caller. So a laptop running `adhar ai` never holds a credential. OpenBao's developer and viewer policies also carry an explicit deny on the `adhar-ai/*` path, so people cannot read or overwrite the key either.
 
 ## Changes arrive as pull requests
 
@@ -57,7 +57,7 @@ Two more controls sit behind that:
 - **A write allow-list.** The runtime's `writePolicy` limits which repositories and path prefixes a proposal may touch. The shipped values are the `packages` and `environments` repositories.
 - **A policy backstop.** The `adhar-ai-guardrails` Kyverno policy, in Audit mode, flags any AI-originated resource that skips the pull-request path.
 
-The result is that the agent's authority is exactly a contributor's. If you would not merge a change from a colleague without reading it, you do not have to merge one from the agent either.
+As a result, the agent has exactly a contributor's authority. If you would not merge a change from a colleague without reading it, you do not have to merge one from the agent either.
 
 ## The autonomy ladder
 
@@ -138,7 +138,7 @@ You choose where completions go. `adhar ai key set` accepts `anthropic` (the def
 
 For self-hosted inference, the platform serves its own open models as `Model` objects, on CPUs with llama.cpp or on GPUs with vLLM. On a cloud they are on by default, and `local/default` answers. The opt-in `llm-d` router can serve other `local/*` names. See [Self-Hosted Models](/docs/core-concepts/models).
 
-When the platform serves its own models, `local/default` is the primary and a hosted provider, if you add a key, is the secondary: if the primary fails, the agent falls back to it. Without your own models, the hosted provider is the primary and there is no fallback. Because model names route at the gateway, switching is a matter of naming a different model:
+When the platform serves its own models, `local/default` is the primary. A hosted provider, if you add a key, is the secondary: the agent falls back to it if the primary fails. Without your own models, the hosted provider is the primary and there is no fallback. Because model names route at the gateway, you switch by naming a different model:
 
 ```bash
 adhar ai ask "summarise the platform" --model local/default
@@ -154,7 +154,7 @@ adhar stack enable openbao adhar-ai agentgateway
 
 The platform also degrades gracefully. If `adhar-ai` is installed but has no key, the agent stays read-only and nothing else is affected. No other package depends on it.
 
-Be clear-eyed about maturity. Adhar is in active development, and the AI packages carry their own stability labels:
+Be clear-eyed about maturity. The AI packages carry their own stability labels:
 
 | Package | Stability |
 |---|---|

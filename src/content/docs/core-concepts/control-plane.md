@@ -7,7 +7,7 @@ path: "/docs/core-concepts/control-plane"
 
 # Control Plane
 
-The control plane lets a team get a database, a cache, a bucket or a cluster by writing a small YAML file, not by filing a ticket. It is built on **Crossplane**, a tool that adds new kinds of objects to Kubernetes and builds the real resources behind them. This page shows how to request each service, where its credentials land, and (for operators) how the pieces fit and how to add your own API.
+The control plane lets a team get a database, a cache, a bucket or a cluster by writing a small YAML file instead of filing a ticket. It is built on **Crossplane**, a tool that adds new kinds of objects to Kubernetes and builds the real resources behind them. This page shows how to request each service, where its credentials land, and (for operators) how the pieces fit and how to add your own API.
 
 ## Your first request
 
@@ -31,25 +31,25 @@ Commit it next to your app's manifests and Argo CD applies it, or apply it direc
 
 ## How it works
 
-It works like ordering from a menu. You say *what* you want; the kitchen decides *how* to make it.
+The control plane works like ordering from a menu. You say *what* you want; the kitchen decides *how* to make it.
 
 ```diagram
 ncc-self-service
 ```
 
 1. You create a small request object, a **composite resource**, in your own namespace. Kubernetes RBAC decides who may do this.
-2. Crossplane builds the real infrastructure behind it. On a laptop that is an operator inside the cluster. In production it is a managed cloud service.
-3. Crossplane keeps checking, so the infrastructure keeps matching the request.
+2. Crossplane builds the real infrastructure behind it. On a laptop, that is an operator inside the cluster. In production, it is a managed cloud service.
+3. Crossplane keeps checking, so the infrastructure always matches the request.
 
 Why this helps:
 
 - **Same request, any cloud.** The `Database` API is the same on Kind, AWS, GCP and Azure. A label on the request picks the implementation, so your manifest does not change when the platform moves.
-- **Normal Kubernetes rules apply.** A request is a namespaced object. RBAC decides who may create a `Database`, the namespace's `ResourceQuota` limits how much, and the audit log records who did it. There is no extra permission system.
+- **Normal Kubernetes rules apply.** A request is a namespaced object. RBAC decides who may create a `Database`, the namespace's `ResourceQuota` limits how much they may request, and the audit log records who did it. There is no extra permission system.
 - **One object for every tool.** `adhar database create`, the Adhar Console and `kubectl apply` all create the **same** object.
 
 ## The building blocks
 
-Six Crossplane terms explain the rest of the page:
+You need six Crossplane terms to follow the rest of the page:
 
 | Term | What it is | Where it lives in the repo |
 |---|---|---|
@@ -68,7 +68,7 @@ ds-composition-fanout
 
 ### Kinds are named after the thing
 
-Every self-service kind is in `platform.adhar.io/v1alpha1` and is named for what you get: `Database`, `Bucket`, `Application`, **not** `CompositeDatabase`. The old `Composite*` names are **rejected**, not kept as aliases. If a manifest uses one, change its `kind`. `adhar application deploy --file` tells you so for `CompositeApplication`; other old kinds fail with `no matches for kind`.
+Every self-service kind is in `platform.adhar.io/v1alpha1` and is named for what you get: `Database`, `Bucket`, `Application`, **not** `CompositeDatabase`. The old `Composite*` names are **rejected**, not kept as aliases. If a manifest uses one, change its `kind`. For `CompositeApplication`, `adhar application deploy --file` tells you to make this change; other old kinds fail with `no matches for kind`.
 
 Some of these short names also exist in other API groups:
 
@@ -91,7 +91,7 @@ kubectl explain databases.platform.adhar.io.spec.parameters  # every field you c
 
 ## A worked request: PostgreSQL for a team
 
-This walk-through requests a database on a local platform from [Quick Start](/docs/getting-started/quick-start) and follows it down to the objects it makes. On a cloud, change one label and the same steps make RDS or Cloud SQL.
+This walk-through requests a database on the local platform from [Quick Start](/docs/getting-started/quick-start) and follows the request down to the objects it makes. On a cloud, change one label and the same steps make RDS or Cloud SQL.
 
 You need:
 
@@ -179,11 +179,11 @@ kubectl get databases.postgresql.cnpg.io -n team-payments
 adhar database status payments-db --namespace team-payments
 ```
 
-**Check:** the request shows `READY True`, and the CNPG `Cluster` reports healthy instances. If not, read the `describe` output. Its events name the chosen Composition, and any part that is not ready is listed by its `composition-resource-name` (`db-cluster`, `db-scheduled-backup`, …).
+**Check:** the request shows `READY True`, and the CNPG `Cluster` reports healthy instances. If not, read the `describe` output. Its events name the chosen Composition and list any part that is not ready by its `composition-resource-name` (`db-cluster`, `db-scheduled-backup`, …).
 
 ## A cache and a bucket
 
-The same pattern works for other services. These are trimmed from `examples/cache.yaml` and `examples/bucket.yaml`. Neither needs a selector: each has one implementation, used on every provider.
+The same pattern works for other services. These are trimmed from `examples/cache.yaml` and `examples/bucket.yaml`. Neither needs a selector, because each has one implementation, used on every provider.
 
 A **cache** is fast, temporary key-value storage. This gives your team its own Valkey (a Redis-compatible server):
 
@@ -262,13 +262,13 @@ adhar application bind payments-api payments-cache --secret payments-cache-cache
 adhar application bind payments-api payments-invoices --secret payments-invoices-bucket --namespace team-payments
 ```
 
-Without `--secret`, `bind` looks for `<name>-app`. That is right for a local PostgreSQL `Database`, and wrong for a cloud database, a `Cache` or a `Bucket`.
+Without `--secret`, `bind` looks for `<name>-app`. That is right for a local `Database` (PostgreSQL, Valkey or Redis), and wrong for a cloud database, a `Cache` or a `Bucket`.
 
 > **Warning:** Do not set `credentialsSecret` on a database whose apps read `<name>-app`. If you give CNPG your own bootstrap Secret, it stops writing the generated one, and every app that reads `<name>-app` loses it.
 
 ## Deleting, and keeping the data
 
-Deleting a request deletes what it built. Whether the *real* resource (the cloud database, say) goes too depends on `managementPolicies`: the list of actions Crossplane is allowed to take on it.
+Deleting a request deletes what it built. Whether the *real* resource (such as the cloud database) is deleted too depends on `managementPolicies`: the list of actions Crossplane is allowed to take on it.
 
 | Request | On delete | How to keep the data |
 |---|---|---|
@@ -285,9 +285,9 @@ Deleting a request deletes what it built. Whether the *real* resource (the cloud
 
 ## Every self-service API the platform ships
 
-The control plane ships more than 40 XRDs and 60 Compositions, and the numbers grow. List what your cluster has with `kubectl get xrd` and `kubectl get compositions --show-labels`. Every kind below has a working example under `examples/` in the platform repo.
+The control plane ships more than 40 XRDs and 60 Compositions, and the numbers keep growing. List what your cluster has with `kubectl get xrd` and `kubectl get compositions --show-labels`. Every kind below has a working example under `examples/` in the platform repo.
 
-Every kind has a default Composition, so a request with no selector works the same from the CLI, the Console or a bare manifest. Where a kind has several, *default* marks the one a request gets when it has no selector.
+Every kind has a default Composition, so a request with no selector works the same from the CLI, the Console or a bare manifest. Where a kind has several Compositions, *default* marks the one a request gets when it has no selector.
 
 ### Tenancy and delivery
 
@@ -394,6 +394,8 @@ spec:
                 port:     { type: integer }
 ```
 
+The `engine` enum is wider than the Compositions that ship: none serves `mysql`, `mariadb` or `mongodb`, so a request for one of them matches no Composition. For MongoDB, use `NoSqlDatabase`.
+
 Two rules before you write your own XRD:
 
 - **Fields not in the schema are silently dropped.** The API server removes any field the schema does not list, so a Composition that reads it sees nothing. List every field a Composition uses.
@@ -481,11 +483,11 @@ ncc-two-paths
 | **Imperative** | A Go provider interface (`aws`, `azure`, `gcp`, `digitalocean`, `civo`, `kind`, `custom`) | Creating the management cluster, and cluster operations from the CLI |
 | **Declarative** | The Crossplane control plane | Self-service infrastructure, requested as Kubernetes objects |
 
-A control plane cannot create the cluster it runs on, so the imperative path is needed once. After that, everything is declarative, more clusters included (through the `Cluster` API).
+A control plane cannot create the cluster it runs on, so the imperative path is needed once. After that, everything is declarative, including more clusters (through the `Cluster` API).
 
 ## Install order
 
-The `AdharPlatform` controller installs the control plane from files built into the binary. It does this **after** the GitOps ApplicationSet, so packages never wait for Crossplane. Inside the control plane, the order is strict:
+The `AdharPlatform` controller installs the control plane from files built into the binary. It does this **after** it installs the GitOps ApplicationSet, so packages never wait for Crossplane. Inside the control plane, the order is strict:
 
 ```diagram
 ncc-cp-install-order
@@ -498,9 +500,9 @@ Two choices in that order are deliberate:
 
 ## Extend it: add a self-service API
 
-Adding a platform API means adding YAML files, following `platform/controlplane/CONVENTIONS.md`.
+To add a platform API, you add YAML files that follow `platform/controlplane/CONVENTIONS.md`.
 
-**A new implementation of an existing API:** write one more Composition with the same `compositeTypeRef` and a new label. Requests that select that label get it; nobody else is affected.
+**A new implementation of an existing API:** write one more Composition with the same `compositeTypeRef` and a new label. Requests that select that label get the new Composition; nobody else is affected.
 
 **A whole new API**, for example a `Queue` backed by something other than RabbitMQ:
 
@@ -545,7 +547,7 @@ See [Customization](/docs/operations/customization#extend-the-infrastructure-api
 
 ## Day-2 operations
 
-Some jobs are "do this on a schedule", not "keep this thing existing". Crossplane's `Operation`, `CronOperation` and `WatchOperation` kinds (`ops.crossplane.io/v1alpha1`) handle them. They need Crossplane's `--enable-operations` flag, which the platform sets. Five ship in `configuration/operations/`, all running `function-python`:
+Some jobs mean "do this on a schedule", not "keep this thing in existence". Crossplane's `Operation`, `CronOperation` and `WatchOperation` kinds (`ops.crossplane.io/v1alpha1`) handle them. They need Crossplane's `--enable-operations` flag, which the platform sets. Five operations ship in `configuration/operations/`, and all run `function-python`:
 
 | Operation | Kind | Schedule | What it does |
 |---|---|---|---|
@@ -555,7 +557,7 @@ Some jobs are "do this on a schedule", not "keep this thing existing". Crossplan
 | `adhar-reconstructability-drill` (+ observer) | CronOperation + WatchOperation | `0 4 1 * *` | Creates a small Kind-backed drill `Cluster` and measures it against the one-hour rebuild target |
 | `adhar-lakehouse-maintenance` | CronOperation | `0 3 * * *` | Asks the Iceberg catalog to plan and run table maintenance |
 
-List them, and each run with its output:
+List the operations, and each run with its output:
 
 ```bash
 kubectl get cronoperations,watchoperations
@@ -591,7 +593,7 @@ kubectl get providers,functions                                 # all should be 
 
 If the first two return "No resources found", provisioning is broken. A provider showing **0 replicas** is fine: Crossplane runs provider runtimes at zero replicas until one of their CRDs is used.
 
-Look at a stuck request from the top down:
+Inspect a stuck request from the top down:
 
 ```bash
 kubectl describe databases.platform.adhar.io payments-db -n team-payments   # events + parts not ready
@@ -613,7 +615,7 @@ kubectl -n adhar-system logs deploy/crossplane | grep payments-db           # co
 | A field in your request has no effect | It is not in the XRD, so the API server dropped it | `kubectl explain databases.platform.adhar.io.spec.parameters`; fix the spelling |
 | A composed MR fails with "field not declared in schema" | A Composition set `deletionPolicy` on a namespaced MR | Use `managementPolicies` without `Delete` |
 | Every local request fails with "cannot patch resource … forbidden" | Composition RBAC did not apply | Check `status.crossplane.controlPlaneApplied` on the `AdharPlatform`; re-run `adhar up` |
-| `bind` says the `<name>-app` Secret is not found | Only a local PostgreSQL `Database` writes `<name>-app` | Pass `--secret`: `<name>-db` (cloud database), `<name>-cache` or `<name>-bucket` |
+| `bind` says the `<name>-app` Secret is not found | Only a local `Database` writes `<name>-app` | Pass `--secret`: `<name>-db` (cloud database), `<name>-cache` or `<name>-bucket` |
 | Local database runs, but its backups fail | The CNPG Composition reads object-store keys from a Secret named `root-creds` in the request's own namespace | Make `root-creds` available in that namespace (for example with an `ExternalSecret`), or set `enableBackup: false` for throwaway databases |
 | Backup runs at the wrong time of day | A five-field cron in CNPG's six-field `backupSchedule` | Add seconds first: `"0 30 1 * * *"` |
 

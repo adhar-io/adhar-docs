@@ -58,7 +58,7 @@ adhar up -f config.yaml --env prod         # builds the models pool and serves t
 
 Before it builds anything, `adhar up` checks every catalogue entry against Hugging Face and picks the models machine. The last line of its checklist, **Models node**, says what it chose and why, for example a CPU machine because the account has no GPU quota.
 
-> **Tip:** To see every model you can name in `catalog`, run `adhar ai models list --available`. It needs no cluster:
+> **Tip:** `adhar ai models list --available` shows every model you can name in `catalog`. It needs no cluster.
 
 ```terminal
 $ adhar ai models list --available
@@ -197,7 +197,7 @@ kubectl get events -n adhar-system --field-selector involvedObject.name=assistan
 
 ## Step 6 — The same from the command line
 
-`adhar ai models add` builds the same `Model` from flags. Before it creates anything, it checks the model against Hugging Face: that the repository and revision exist, its licence, whether it is gated, and whether a models node can hold it. Without `--revision`, it pins the repository's current commit for you.
+`adhar ai models add` builds the same `Model` from flags. Before it creates anything, it checks the model against Hugging Face: that the repository and revision exist, what its licence is, whether it is gated, and whether a models node can hold it. Without `--revision`, it pins the repository's current commit for you.
 
 `--dry-run` prints the object and creates nothing. With `--skip-check` it needs no network, so you can compare it with your YAML:
 

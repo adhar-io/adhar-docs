@@ -137,9 +137,7 @@ Then **sign in to Argo CD through Keycloak as a non-admin** and check you see th
 
 ### The control plane in compute mode
 
-`status:in-progress`
-
-In compute mode (`clusterMode: compute`, the default), Adhar builds the cluster itself with kubeadm on machines it creates. Without HA mode it starts **one** control-plane node. On AWS, Azure, GCP, DigitalOcean and Civo, `enableHAMode: true` also asks for **three** control planes with stacked etcd, behind an API load balancer that Adhar creates and that `adhar down` deletes. This part is built but has not yet run end to end. A control plane that has run in production today is `clusterMode: managed`.
+In compute mode (`clusterMode: compute`, the default), Adhar builds the cluster itself with kubeadm on machines it creates. Without HA mode it starts **one** control-plane node. On AWS, Azure, GCP, DigitalOcean and Civo, `enableHAMode: true` also asks for **three** control planes with stacked etcd, behind an API load balancer that Adhar creates and that `adhar down` deletes.
 
 | Cloud | The API load balancer (TCP 6443) |
 |---|---|
@@ -229,7 +227,7 @@ The built-in default is **v1.37.0**. The version comes from the first of these t
 2. `kubeVersion` in the environment's `clusterConfig`
 3. the default
 
-So a newer CLI never quietly changes your clusters' version. A node added later, by `adhar cluster scale` or the autoscaler, uses the version the **running** control plane reports. So it cannot introduce a version mismatch.
+So a newer CLI never quietly changes your clusters' version. A node added later, by `adhar cluster scale` or the autoscaler, uses the version the **running** control plane reports, so it cannot introduce a version mismatch.
 
 ### Workload clusters (T3)
 
@@ -419,8 +417,8 @@ Check each item with the command beside it before the first team deploys.
 |---|---|
 | Daily | Review Argo CD drift and failed syncs. Normal is zero |
 | Weekly | Sort through scan reports; review pending package updates |
-| Monthly | Rebuild-drill result; workload-cluster rebuild test (T3); Keycloak access review |
-| Quarterly | Full disaster-recovery restore into an isolated network; capacity and cost review; supply-chain drill |
+| Monthly | Review the rebuild-drill result; test a workload-cluster rebuild (T3); review Keycloak access |
+| Quarterly | Run a full disaster-recovery restore into an isolated network; review capacity and cost; run the supply-chain drill |
 
 The monthly rebuild drill ships as a Crossplane CronOperation (`platform/controlplane/configuration/operations/reconstructability-drill.yaml`). The platform's Crossplane already runs with the `--enable-operations` flag it needs. At 04:00 on the 1st of each month, the drill creates a `Cluster` named `drill-reconstructability`. It records how long the cluster takes to become Ready, against a one-hour target. Review the result, then delete the drill cluster:
 

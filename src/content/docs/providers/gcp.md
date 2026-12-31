@@ -66,14 +66,14 @@ pv-gcp-ownership
 | A Cloud DNS zone delegated from your registrar | `dig +short NS $HOST` |
 | `adhar`, `kubectl`, `gcloud` and `dig` on your PATH | `adhar version` |
 
-The platform stack is built into the `adhar` binary, so `adhar up` works from any folder; there is no repository to clone. See [Installation](/docs/getting-started/installation). Set two shell variables the commands below use:
+The platform stack is built into the `adhar` binary, so `adhar up` works from any folder; there is no repository to clone. See [Installation](/docs/getting-started/installation). Set the two shell variables that the commands below use:
 
 ```bash
 PROJECT=<project-id>
 REGION=asia-southeast1
 ```
 
-Billing is not only about cost. The Cloud DNS and Compute APIs refuse to work for a project without it, and the error only sometimes says so, so it can look like a permissions problem.
+Billing is not only about cost. The Cloud DNS and Compute APIs refuse to work for a project without it. The error only sometimes says so, and it can look like a permissions problem.
 
 ### Service account
 
@@ -98,7 +98,7 @@ gcloud iam service-accounts keys create ~/.config/gcloud/$PROJECT-adhar.json \
 | `roles/iam.serviceAccountUser` | The nodes themselves run as a service account |
 | `roles/serviceusage.serviceUsageAdmin` | Turns on and reads the APIs below |
 
-The last role is the one most often missed, and when it is missing the error blames the API instead. Tell the two apart:
+The last role is the one most often missed. When it is missing, the error blames the API instead. Tell the two cases apart:
 
 ```bash
 gcloud services list --project $PROJECT        # AUTH_PERMISSION_DENIED → the role is missing
@@ -132,7 +132,7 @@ gcloud compute project-info describe --project $PROJECT \
   --format='table(quotas.metric,quotas.limit)' | grep CPUS_ALL_REGIONS
 ```
 
-Size the CPU quotas for the full cluster: control plane + (`maxWorkers` × worker vCPU) + the models node, on both `CPUS` and `CPUS_ALL_REGIONS`. With the shipped file every node is an `e2-highmem-8` (8 vCPU). So one control plane, up to four workers and the 8-vCPU models node is 8 + (4 × 8) + 8 = **48 vCPU**. To need less:
+Size the CPU quotas for the full cluster: control plane + (`maxWorkers` × worker vCPU) + the models node, on both `CPUS` and `CPUS_ALL_REGIONS`. With the shipped file, every node is an `e2-highmem-8` (8 vCPU). So one control plane, up to four workers and the 8-vCPU models node come to 8 + (4 × 8) + 8 = **48 vCPU**. To need less:
 
 - lower `autoscaling.maxWorkers`, or
 - set `controlPlaneMachineType: e2-highmem-4`. It has 4 vCPU and the 32 GiB a control plane needs; `e2-standard-4` (16 GiB) makes `adhar config validate` warn.
@@ -241,7 +241,7 @@ environments:                           # dev, test and prod: namespaces on ONE 
 | `serviceAccountKeyFile` | Write a **full path**. Logging in expands a leading `~`, but the steps that copy the key into the cluster (the PD CSI driver and the DNS secret) read the path as written. |
 | `image_family` | The shipped file sets `ubuntu-2404-lts-amd64`. Without it, the provider uses `ubuntu-2204-lts`. |
 | `disk_type` | `auto` (the default), or a fixed `pd-balanced`, `pd-ssd` or `pd-standard`. Under `auto`, `adhar-block` volumes stay on `pd-standard` so they cannot use up `SSD_TOTAL_GB` later. |
-| `disk_size_gb`, `control_plane_disk_size_gb` | Boot disk sizes. A worker's disk holds the image cache (about 40 GB) and the small node-local volumes. The control plane's holds etcd and images only. |
+| `disk_size_gb`, `control_plane_disk_size_gb` | Boot disk sizes. A worker's disk holds the image cache (about 35 GiB) and the small node-local volumes. The control plane's holds etcd and images only. |
 | `subnet_cidr` | The firewall rules are built from it: SSH (22), the API server (6443), all internal traffic from the subnet, HTTP/HTTPS plus the NodePort range, and Google's load-balancer health-check ranges. Without the last rule, a `LoadBalancer` Service has backends that never turn healthy. |
 | `admin_source_ranges` | Who may reach SSH and the API server. Left out, both are open to the internet. A range that leaves out the machine running `adhar` also blocks scaling and upgrades. |
 | `controlPlaneMachineType`, `workerMachineType` | The size of each role, set once under the provider's `config:`. The defaults are `e2-highmem-4` and `e2-highmem-8`. An environment's `clusterConfig` can override them (`controlPlaneMachineType`, and `machineType` for workers). |
@@ -255,13 +255,13 @@ environments:                           # dev, test and prod: namespaces on ONE 
 | Control plane | 4 vCPU / 32 GiB or more (`e2-highmem-4`; the example uses `e2-highmem-8`) | The API server's memory grows with every resource the platform stores, so `adhar config validate` warns below 32 GiB. |
 | Workers | 8 vCPU / 64 GiB (`e2-highmem-8`), at least two | The platform's services run out of memory long before CPU. Three `e2-highmem-8` workers carry the production package set. |
 
-The shipped `prod` starts at 3 workers and lets the autoscaler move between `minWorkers` and `maxWorkers`. Keep the quotas in step with `maxWorkers`.
+The shipped `prod` starts at 3 workers and lets the autoscaler move the count between `minWorkers` and `maxWorkers`. Keep the quotas in step with `maxWorkers`.
 
 ### Highly available control plane
 
-`status:in-progress`
+`status:complete`
 
-A compute-mode cluster has one control plane by default. With `enableHAMode: true` it asks for **three**, with stacked etcd, behind a regional Network Load Balancer on port 6443 that Adhar creates (address `<cluster>-api-ip`). This path is built but has not yet run end to end.
+A compute-mode cluster has one control plane by default. With `enableHAMode: true` it asks for **three**, with stacked etcd, behind a regional Network Load Balancer on port 6443 that Adhar creates (address `<cluster>-api-ip`).
 
 - The quota check counts every control plane, plus one more static address.
 - A highly available cluster is refused when `admin_source_ranges` restricts the API, because the workers reach the load balancer from their own public addresses.
@@ -320,7 +320,7 @@ adhar up -f config.yaml --env prod
 npb-gcp-sequence
 ```
 
-The preflight runs first. It confirms the Compute Engine API answers for your project, then asks GCP which of the permissions this create needs the account holds. A missing permission stops the run and names the role that grants it. `--verbose` prints the passing checks:
+The preflight runs first. It confirms the Compute Engine API answers for your project, then asks GCP which of the permissions needed for this create the account holds. A missing permission stops the run and names the role that grants it. `--verbose` prints the passing checks:
 
 ```text
 preflight ● credentials and API access: the Compute Engine API answered for
@@ -328,11 +328,11 @@ preflight ● credentials and API access: the Compute Engine API answered for
 preflight ● IAM permissions for the create
 ```
 
-Before creating anything, the provider then runs its own quota check against `CPUS`, `CPUS_ALL_REGIONS` and `SSD_TOTAL_GB` / `DISKS_TOTAL_GB`. A shortfall stops the run and names the metric, the shortfall and the fix.
+Then, before it creates anything, the provider runs its own quota check against `CPUS`, `CPUS_ALL_REGIONS` and `SSD_TOTAL_GB` / `DISKS_TOTAL_GB`. A shortfall stops the run and names the metric, the shortfall and the fix.
 
 > **Warning:** The quota check counts the **starting** nodes, not `maxWorkers`. A clean pass does not mean the autoscaler has room. Size the quotas yourself, as in [Quotas](#quotas).
 
-The CLI then shows the same checklist as on every cloud, with `Cloud cluster` reading `adhar · gcp · asia-southeast1`. After the first nodes join, compute mode installs:
+Then the CLI shows the same checklist as on every cloud, with `Cloud cluster` reading `adhar · gcp · asia-southeast1`. After the first nodes join, compute mode installs:
 
 - the `cloud-provider-gcp` manifest
 - the Persistent Disk CSI driver
@@ -392,7 +392,7 @@ adhar upgrade --name prod --yes                                    # update foun
 adhar cluster upgrade adhar --version 1.37.2 -p gcp -f config.yaml # Kubernetes itself
 ```
 
-On a cloud the `AdharPlatform` resource is named after the environment you built (`prod` here). `adhar upgrade` looks for one named `adhar` unless you pass `--name`. Find the name with `kubectl -n adhar-system get adharplatform`.
+On a cloud, the `AdharPlatform` resource is named after the environment you built (`prod` here). `adhar upgrade` looks for one named `adhar` unless you pass `--name`. Find the name with `kubectl -n adhar-system get adharplatform`.
 
 ### Tear down
 
@@ -426,7 +426,7 @@ gcloud compute disks list --project $PROJECT --filter='-users:*'    # unattached
 
 ### Cost
 
-While the cluster runs you pay for:
+While the cluster runs, you pay for:
 
 - node hours: `maxWorkers` is your spend ceiling as well as your quota ceiling
 - the Gateway's forwarding rule and target pool

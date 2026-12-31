@@ -42,7 +42,7 @@ adhar.config("app.region", "eu-west-1");
 adhar.uuid();  adhar.toJson(obj);  adhar.async(() -> work());
 ```
 
-A shortcut is just the getters combined:
+A shortcut is the getters combined:
 
 - `traced(name, op)` is `getMetrics().recordTime(name, () -> getTracing().executeInSpan(name, op))`.
 - `safe(name, op, fallback)` is `traced(name, () -> getResilience().executeWithFallback(name, op, fallback))`.
@@ -76,7 +76,7 @@ nka-two-switches
 
 ### The facade gate: `adhar.kit.modules.<id>`
 
-A **gate** decides whether an `AdharFacade` getter works. `AdharModuleAccess` holds the gates as a map from module id to on/off, and works on any framework. On Spring Boot, `AdharKitAutoConfiguration` fills it from `adhar.kit.modules.*`. The **same object** goes to `AdharFacade` and to `/actuator/adhar`, so the two always agree.
+A **gate** decides whether an `AdharFacade` getter works. `AdharModuleAccess` holds the gates as a map from module id to on/off. It works on any framework. On Spring Boot, `AdharKitAutoConfiguration` fills it from `adhar.kit.modules.*`. On other runtimes, the same keys are read from system properties, `ADHAR_KIT_MODULES_<ID>` environment variables and MicroProfile Config (and the Micronaut `Environment`). The **same object** goes to `AdharFacade` and to `/actuator/adhar`, so the two always agree.
 
 Every gated getter checks its gate first. A closed gate fails and names the setting to change:
 
@@ -84,12 +84,12 @@ Every gated getter checks its gate first. A closed gate fails and names the sett
 java.lang.IllegalStateException: Adhar Kit module 'ai' is disabled (adhar.kit.modules.ai=false); enable it to use this facade.
 ```
 
-The 22 ids are `logging`, `metrics`, `tracing`, `resilience`, `cache`, `health`, `messaging`, `persistence`, `security`, `config`, `docs`, `grpc`, `ai`, `analytics`, `kubernetes`, `dapr`, `graphql`, `batch`, `notification`, `event-sourcing`, `perf-profiler` and `rewrite`. The first eleven are on by default; the rest are off.
+The 22 ids are `logging`, `metrics`, `tracing`, `resilience`, `cache`, `health`, `messaging`, `persistence`, `security`, `config`, `docs`, `grpc`, `ai`, `analytics`, `kubernetes`, `dapr`, `graphql`, `batch`, `notification`, `event-sourcing`, `perf-profiler` and `rewrite`. On Spring Boot, the first eleven are on by default and the rest are off. On other runtimes, a module nobody switches off is on.
 
 - **Built on first use.** An open module's facade is created the first time you call its getter (behind a `volatile` field and a lock), then reused.
 - **Fixed for the life of the instance.** `AdharFacade.getInstance(moduleAccess)` uses its argument only on the call that creates the instance. Later calls ignore it. You cannot change gates while the app runs.
 - **Unknown ids are on.** `AdharModuleAccess.of(map)` treats any id missing from the map as on.
-- **Spring Boot only.** The Quarkus, Micronaut, Helidon and Vert.x adapters call `AdharFacade.getInstance()`, which turns every module on. To set gates there, create the instance yourself before the container asks for it:
+- **Set in configuration or in code.** The Quarkus, Micronaut, Helidon and Vert.x adapters read the switches from configuration (see [Framework Support](/adhar-kit/frameworks#gating-modules-outside-spring-boot)). To decide in code instead, create the instance yourself before the container asks for it:
 
 ```java
 AdharFacade adhar = AdharFacade.getInstance(
@@ -117,7 +117,7 @@ Messaging's transactional outbox is off until `adhar.messaging.outbox.enabled=tr
 On Spring Boot you do not import anything. Startup goes like this:
 
 1. Each module lists its `@AutoConfiguration` classes in `META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports`. Spring Boot reads that file.
-2. `AdharKitAutoConfiguration` runs when `adhar.kit.enabled` is `true` or missing. It builds `AdharModuleAccess`, the module registry and the graceful-shutdown helper. It prints the banner, and registers the actuator endpoint when Spring Boot Actuator is present.
+2. `AdharKitAutoConfiguration` runs when `adhar.kit.enabled` is `true` or missing. It builds `AdharModuleAccess`, the module registry and the graceful-shutdown helper. It prints the banner. It also registers the actuator endpoint when Spring Boot Actuator is present.
 3. `SpringAdharFacadeConfiguration` runs next and creates the `AdharFacade` bean. It looks for a Micrometer `Tracer` bean and a Resilience4j `CircuitBreakerRegistry` bean, which `adhar-kit-tracing` and `adhar-kit-resilience` provide. It plugs them into the facade for tracing and circuit breaking.
 
 With `adhar.kit.enabled: false`, step 2 is skipped, but the `AdharFacade` bean is still created, with every module on.
@@ -143,7 +143,7 @@ Most modules also offer annotations. An **aspect** is code Spring runs around yo
 kit-annotation-vs-facade
 ```
 
-Use an annotation when the job covers a whole method and you want it visible in the signature. Use a facade call when it covers part of a method, needs a name computed at runtime, or only runs sometimes.
+Use an annotation when the job covers a whole method and you want it visible in the signature. Use a facade call when it covers part of a method, needs a name computed at runtime, or runs only sometimes.
 
 > **Note:** Aspects work through Spring AOP proxies. A method that calls another annotated method on the same object skips the aspect. Facade calls do not have this gap.
 
@@ -185,7 +185,7 @@ AdharFacadeCustomizer stubMetrics(MetricsFacade stub) {
 
 - Packages are `com.adhar.kit.<module>.*`. The cache and logging modules are the exception: they still use `com.adhar.adharkit.cache` and `com.adhar.adharkit.logging`.
 - `AdharCloudEvent` (`com.adhar.kit.commons.event`) is the kit's CloudEvents 1.0 message wrapper.
-- Framework-specific dependencies are `<optional>true</optional>`, so you only pull in the runtime you use.
+- Framework-specific dependencies are `<optional>true</optional>`, so you pull in only the runtime you use.
 
 ## Next steps
 

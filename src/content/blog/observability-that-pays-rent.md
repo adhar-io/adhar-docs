@@ -10,14 +10,14 @@ tags: ["Observability", "Grafana", "SLOs", "OpenCost", "Platform Engineering"]
 
 A dashboard nobody reads is not observability. It is storage you are paying for. Telemetry earns its keep in two moments: when it shortens an incident, and when it changes a decision. Everything else is decoration.
 
-This post covers what Adhar collects for you, the two small things a service has to do itself, and how to move from signals to decisions. In the language of Adhar's [6 D's framework](/docs/core-concepts/ds-framework), that is the step from **Discover** (what is it actually doing?) to **Decide** (what should we do next, and why?).
+This post covers what Adhar collects for you, the two small things a service has to do itself, and how to move from signals to decisions. In the language of Adhar's [6 D's framework](/docs/core-concepts/ds-framework), that is the step from **Discover** (what is it doing?) to **Decide** (what should we do next, and why?).
 
 ## Observable by construction
 
-Most platforms bolt monitoring on per service. Every team then solves label naming, trace propagation and retention again, usually under deadline, and usually differently. Adhar makes three decisions once, for everyone:
+Most platforms bolt monitoring on service by service. Every team then solves label naming, trace propagation and retention again, usually under deadline and usually differently. Adhar makes three decisions once, for everyone:
 
 - **One collection contract: OpenTelemetry.** Workloads never talk to a storage backend. They talk to Grafana Alloy, over OTLP or by exposing `/metrics` to be scraped. The platform can change where data lands without touching any application.
-- **One storage tier: the Grafana LGTM stack.** Loki for logs, Tempo for traces, Mimir for long-term metrics, Prometheus for the fast local tier, and Pyroscope for profiles. They are backed by object storage, so retention is a policy decision rather than a disk limit.
+- **One storage tier: the Grafana LGTM stack.** Loki for logs, Tempo for traces, Mimir for long-term metrics and Prometheus for the fast local tier. Pyroscope adds profiles when you opt in. They are backed by object storage, so retention is a policy decision rather than a disk limit.
 - **One pane: Grafana.** Metrics, logs, traces, profiles and cost, cross-linked.
 
 On a fleet, data planes run only Alloy. Everything flows to the management cluster, stamped with a `cluster` label, so one query spans every cluster.
@@ -53,7 +53,7 @@ This matters for a reason beyond convenience. You can only capture a baseline if
 
 ## The two things a service does itself
 
-Application metrics and traces need one object or one environment variable each.
+Application metrics need one object. Traces need a few environment variables.
 
 **Metrics.** Expose `/metrics` and commit a `ServiceMonitor` next to your Deployment. The golden-path templates already include one.
 
@@ -90,7 +90,7 @@ If you cannot touch the code, enable `beyla` for basic spans from eBPF. It is of
 
 ## Discover: one path through an incident
 
-In Grafana Explore the datasources are linked, so an investigation is one path rather than five tabs:
+In Grafana Explore the datasources are linked, so an investigation is one path, not five tabs:
 
 1. Start on a metric spike. Exemplars carry a `trace_id` and offer a link into Tempo.
 2. From the trace, jump to the Loki lines for that service and pod within five minutes either side, filtered by trace ID.
@@ -137,7 +137,7 @@ spec:
 
 Routing is already wired. Alertmanager groups by namespace and alert name, delivers to the Console's Notification Center, and suppresses `warning` and `info` alerts when a matching `critical` one is firing.
 
-Coverage is not the goal. Leading indicators are. A few the platform documentation recommends:
+Coverage is not the goal. Leading indicators are. The platform documentation recommends a few:
 
 | Alert on | Why it leads |
 |---|---|
@@ -186,7 +186,7 @@ Discover produces signals. Decide turns them into commitments: a budget, a roadm
 
 - **Verify at the reader.** "Configured" is not "working". Adhar once shipped metrics that Mimir rejected for months while Grafana looked fine, because Grafana read through a different path. Prove each signal with a query that must return data.
 - **Dashboards are code.** Grafana runs with UI saves disabled, so edits made in the browser vanish on restart. Export the JSON and commit it as a ConfigMap labelled `grafana_dashboard: "1"`.
-- **Size Loki's volume with its limits.** A volume too small for the ingestion rate and retention does not slow Loki down. It crashes it, and Grafana reports a configuration error rather than a dead backend.
+- **Size Loki's volume with its limits.** A volume too small for the ingestion rate and retention does not slow Loki down. It crashes Loki, and Grafana reports a configuration error rather than a dead backend.
 
 ## Next steps
 

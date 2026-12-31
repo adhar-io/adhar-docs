@@ -23,9 +23,9 @@ export ADHAR_STACK_DIR=$PWD/stack      # every adhar command in this shell now u
 - Keep the copy in your own Git repository, so every change is reviewed.
 - After you upgrade the CLI, export again and carry your changes across before `adhar upgrade`. Otherwise you push the older stack.
 - In the Adhar repository itself, name its tree instead: `--stack-dir platform/stack`.
-- To only toggle a package, the Console's Marketplace works too, with no copy. It makes the change as one commit in the platform's Gitea.
+- If you only want to toggle a package, the Console's Marketplace works too, with no copy. It makes the change as one commit in the platform's Gitea.
 
-The paths on this page start with `stack/`, your copy.
+The paths on this page start with `stack/`, which is your copy.
 
 ## Pick the mechanism
 
@@ -176,7 +176,7 @@ stack/packages/security/cert-manager/
 | File | What to know |
 |---|---|
 | `manifests/install.yaml` | Generated. Hand-edits are lost the next time you render |
-| `*.yaml.tmpl` | Filled in from the `AdharPlatform` settings when the controller copies the stack into Gitea; the `.tmpl` ending is dropped. This is how your host and email reach the stack without being written in |
+| `*.yaml.tmpl` | Filled in from the `AdharPlatform` settings when the controller copies the stack into Gitea; the `.tmpl` ending is dropped. This is how your host and email reach the stack without being written into its files |
 | `adhar-package.yaml` | The package contract. CI fails a package without one (`hack/validate-packages.sh` in the Adhar repository checks it against `marketplace.schema.json`) |
 
 ## Retune a package
@@ -335,7 +335,7 @@ A new template needs:
 
 - `templates/<id>/template.yaml`: a Backstage `scaffolder.backstage.io/v1beta3` Template with its parameters and steps.
 - `templates/<id>/skeleton/`: the files to generate. The renderer supports `${{ values.<key> }}` and `{% if %}…{% endif %}`. A template that uses more than that fails with an error.
-- `preview/kustomization.yaml` in the skeleton, so every new repository gets per-pull-request previews.
+- `preview/kustomization.yaml` in the skeleton when the service answers at a URL of its own, so each new repository gets per-pull-request previews. The function, batch, workflow-worker and agent templates leave it out.
 - `catalog-info.yaml`, `mkdocs.yml` and `docs/` in the skeleton, so the service shows up in the catalog with its docs.
 
 Render every skeleton file before you merge. A file the renderer cannot read is left out of the new repository.

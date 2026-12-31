@@ -23,7 +23,7 @@ Dapr is a *sidecar*: a helper process that runs next to your app in the same pod
 
 ## Quick start
 
-**1. Add the module.** The AspectJ starter is needed for `@DaprState`, `@DaprPublish`, `@DaprLock`, `@DaprInvoke`, `@DaprBinding` and `@DaprConfiguration`.
+**1. Add the module.** `@DaprState`, `@DaprPublish`, `@DaprLock`, `@DaprInvoke`, `@DaprBinding` and `@DaprConfiguration` need the AspectJ starter.
 
 ```xml
 <dependency>
@@ -197,7 +197,7 @@ A handler takes zero or one parameter: the payload type, a `DaprCloudEvent<T>`, 
 | `@DaprInputBinding(name)`, `@DaprJob(name, schedule)` | Input binding and job handlers (Spring MVC only). A job with a `schedule` is scheduled once at startup |
 | `@DaprActor` | Marks an actor class for the actor runtime |
 
-The method annotations run through a Spring proxy. A `this.method()` call from the same class does nothing extra.
+The method annotations run through a Spring proxy. A `this.method()` call from the same class skips the proxy, so the annotation has no effect.
 
 ### Secrets as Spring settings
 
@@ -213,13 +213,13 @@ The location form is `dapr-secrets:<store>[/<name>,...][?prefix=<prefix>]`.
 
 ## Monitoring and failures
 
-- **Startup.** `DaprSidecarLifecycle` waits for the sidecar before the web server opens. If the sidecar is not ready in time, startup goes on and logs an error. Set `sidecar.fail-on-timeout=true` to fail instead. Memory mode never waits.
+- **Startup.** `DaprSidecarLifecycle` waits for the sidecar before the web server opens. If the sidecar is not ready in time, startup continues and logs an error. Set `sidecar.fail-on-timeout=true` to fail instead. Memory mode never waits.
 - **Health.** With `spring-boot-health` present, a `dapr` indicator checks the sidecar (2 s timeout) and reports `mode`, `appId` and `endpoint`. It is always `UP` in memory mode. Add it to readiness: `management.endpoint.health.group.readiness.include=readinessState,dapr`.
 - **Metrics and tracing.** Every facade call is a Micrometer observation named `adhar.dapr`, tagged `dapr.api`, `dapr.operation`, `dapr.component` and `outcome` (`SUCCESS`, `CONFLICT`, `NOT_FOUND`, `CLIENT_ERROR`, `UNAVAILABLE` or `SERVER_ERROR`). Calls pass the current span's trace context, or the incoming request's, to the sidecar.
-- **Errors.** Failures are `DaprError` (a `DaprFacade.DaprException`) with `getStatus()`, `getErrorCode()`, `getDaprMessage()`, and `isNotFound()`, `isConflict()` and `isUnavailable()`.
-- **Service-call protection.** Each target app id gets its own circuit breaker from `DaprResilienceRegistry`, so one failing service does not block the others. `invoke` retries only safe-to-repeat verbs, and only on connection failures and 502/503/504. `invokeServiceResilient` retries every verb and takes a fallback. An open breaker throws `CircuitBreakerOpenException`. A facade built outside Spring uses `ResilienceSettings.defaults()`: 3 attempts, 100 ms backoff, 5 s timeout, breaker opens after 5 failures for 30 s.
+- **Errors.** Failures are `DaprError` (a `DaprFacade.DaprException`). It has `getStatus()`, `getErrorCode()` and `getDaprMessage()`, plus `isNotFound()`, `isConflict()` and `isUnavailable()`.
+- **Service-call protection.** Each target app id gets its own circuit breaker from `DaprResilienceRegistry`, so one failing service does not block the others. `invoke` retries only safe-to-repeat verbs, and only on connection failures and 502/503/504. `invokeServiceResilient` retries every verb and takes a fallback. An open breaker throws `CircuitBreakerOpenException`. A facade built outside Spring uses `ResilienceSettings.defaults()`: 3 attempts, 100 ms backoff, 5 s timeout, and a breaker that opens for 30 s after 5 failures.
 - **ETag conflicts.** `StateRepository.update` retries only real conflicts, up to 3 times by default, then throws `OptimisticConcurrencyException`. Pass a higher `maxRetries` to the `StateRepository` constructor for a busy key. `save` and `state().save` are last-write-wins.
-- **Outbox.** An *outbox* stores an event first and publishes it later, so a crash does not lose it. `OutboxPublisher.append(topic, payload)` writes the event and its index entry in one state transaction. The relay takes a lock on `lockstore`, so one replica publishes per pass. A failed publish counts an attempt. At `max-attempts` the event is parked as `DEAD`. The outbox does not join your own business write.
+- **Outbox.** An *outbox* stores an event first and publishes it later, so a crash does not lose it. `OutboxPublisher.append(topic, payload)` writes the event and its index entry in one state transaction. The relay takes a lock on `lockstore`, so one replica publishes per pass. A failed publish counts as an attempt. At `max-attempts` the event is parked as `DEAD`. The outbox does not join your own business write.
 
 ## Configuration
 

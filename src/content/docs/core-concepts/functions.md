@@ -40,9 +40,9 @@ spec:
 What each part means:
 
 - **`namespace: dev`.** A **namespace** is like a folder in the cluster. Each environment of a project (dev, test, prod) has its own folder. The namespace decides where the function runs.
-- **`runtime` and `image`.** These are the only required fields. The image is what actually runs. `runtime` records what it was built for; Java runtimes also get JVM memory settings.
+- **`runtime` and `image`.** These are the only required fields. The image is what runs. `runtime` records what the image was built for; Java runtimes also get JVM memory settings.
 - **`port`.** Your server must listen on this port. The platform passes it to your process as `$PORT`.
-- **`visibility: public`.** The function answers at `https://hello.dev.<platform domain>`. With `cluster`, only things inside the cluster can call it.
+- **`visibility: public`.** The function answers at `https://hello.dev.<platform domain>`. With `cluster`, only workloads inside the cluster can call it.
 - **`minScale` and `maxScale`.** The fewest and the most copies to run. Each copy is a **pod**: one running instance of your container.
 - **`timeoutSeconds`.** How long one request may run. The most you can set is 600.
 - **`triggers`.** Extra ways to call the function. HTTP always works, with or without triggers.
@@ -112,7 +112,7 @@ The platform writes the result back onto the Function:
 
 That is why one `deploy/base/function.yaml` serves every environment: each overlay puts it in a different namespace. For the default project `adhar`, those namespaces are `dev`, `test` and `prod`.
 
-A Function outside an environment namespace runs too. It then uses the `organisation`, `team`, `project` and `environment` parameters, which default to `adhar`, `platform`, no project and `dev`. It gets no NetworkPolicy, because only environment namespaces block incoming traffic by default.
+A Function outside an environment namespace also runs. It then uses the `organisation`, `team`, `project` and `environment` parameters, which default to `adhar`, `platform`, no project and `dev`. It gets no NetworkPolicy, because only environment namespaces block incoming traffic by default.
 
 ## How a request reaches your code
 
@@ -188,7 +188,7 @@ Each template creates a complete repository that runs and passes its tests strai
 
 | Template | Language | Handler | `runtime` | Run and test locally |
 |---|---|---|---|---|
-| `function-go-service` | Go 1.26, standard library only | `handler.go`, `main.go` | `go125` | `go run .` · `go test ./...` |
+| `function-go-service` | Go 1.26 (`go125` is the newest Go value `runtime` accepts), standard library only | `handler.go`, `main.go` | `go125` | `go run .` · `go test ./...` |
 | `function-nodejs-service` | Node.js 24, no dependencies | `index.js` (`node:http`) | `node24` | `npm start` · `npm test` |
 | `function-python-service` | Python 3.13, Flask, served by gunicorn | `app.py` | `python313` | `flask --app app run --port 8080` · `python -m pytest` |
 | `function-java-service` | Java 25, JDK `HttpServer` on virtual threads | `src/main/java/io/adhar/function/App.java` | `java25` | `mvn -q package && java -jar target/<name>-0.1.0.jar` · `mvn verify` |
@@ -273,18 +273,18 @@ nsv-function-scaling
 | Parameter | Default | What it does |
 |---|---|---|
 | `minScale` | `0` | Pods kept while idle. `0` means scale to zero. A `topic` trigger raises it to 1 |
-| `maxScale` | `20` (templates set `10`) | The most pods allowed. It caps cost, and the load the function can put on the systems it calls |
+| `maxScale` | `20` (templates set `10`) | The most pods allowed. It caps both cost and the load the function can put on the systems it calls |
 | `targetConcurrency` | `100` | The **soft** target of requests in progress per pod. The autoscaler adds pods to stay near it |
 | `containerConcurrency` | `0` (no limit) | The **hard** limit per pod. Extra requests wait in the queue-proxy. Set it only if your handler cannot serve requests in parallel |
 | `timeoutSeconds` | `30` | The longest one request may run, at most 600. Knative ends the request after that |
 
-- **When pods go away.** The platform keeps Knative's own autoscaler defaults. With `minScale: 0`, the last pod goes after 60 seconds without traffic, plus a 30-second grace period.
-- **Choosing `maxScale`.** It is a safety limit as much as a capacity setting. A function that writes to a database can open `maxScale` × (connections per pod) connections at peak. Size it to what the systems it calls can take.
+- **When pods go away.** The platform keeps Knative's own autoscaler defaults. With `minScale: 0`, the last pod is removed after 60 seconds without traffic, plus a 30-second grace period.
+- **Choosing `maxScale`.** It is a safety limit as much as a capacity setting. A function that writes to a database can open `maxScale` × (connections per pod) connections at peak. Size it to what the systems the function calls can take.
 - **CPU and memory.** A Function has no resource fields. In an environment namespace, each container gets a request of 100m CPU and 128Mi, and a limit of 500m and 512Mi, from the namespace's LimitRange. So `maxScale` × 500m must fit in the namespace's quota. Java runtimes get JVM settings that leave at least 256M of heap within 512Mi.
 
 ### Cold starts
 
-The first request after a quiet spell waits for a **cold start**: a pod is placed on a node, the image is downloaded if the node does not have it, and your process starts. The activator holds the request meanwhile; it is not dropped. Go and Node.js functions whose image is already on the node start fastest. A Java function whose image must be downloaded starts slowest.
+The first request after a quiet spell waits for a **cold start**: a pod is placed on a node, the image is downloaded if the node does not have it, and your process starts. Meanwhile, the activator holds the request; it is not dropped. Go and Node.js functions whose image is already on the node start fastest. A Java function whose image must be downloaded starts slowest.
 
 | Lever | Effect |
 |---|---|
@@ -294,7 +294,7 @@ The first request after a quiet spell waits for a **cold start**: a pod is place
 
 ## Delivery
 
-A function reaches production the same way every application does. The Console's Create flow registers it as an **`Application` of type `function`**. That gives it a build pipeline, a Kargo Warehouse, and one Argo CD Application per environment of its project. **Kargo** moves a build from one environment to the next; **Argo CD** makes each environment match what is in Git.
+A function reaches production the same way as every other application. The Console's Create flow registers it as an **`Application` of type `function`**. That gives it a build pipeline, a Kargo Warehouse, and one Argo CD Application per environment of its project. **Kargo** moves a build from one environment to the next; **Argo CD** makes each environment match what is in Git.
 
 ```diagram
 fn-delivery
@@ -302,7 +302,7 @@ fn-delivery
 
 1. **Build.** Every push to `main` runs `app-ci`. It builds the image with Cloud Native Buildpacks and runs the tests, gitleaks, Trivy and an SBOM step. It signs the image with cosign and pushes `library/<name>:<sha>` to Harbor. Kargo records the signed build as **Freight**.
 2. **Promote to dev.** Kargo writes the image **digest** (its exact fingerprint) into `deploy/envs/dev`, renders that overlay, and commits it to the branch `stage/dev`. Argo CD applies `stage/dev` to the `dev` namespace.
-3. **Check.** Kargo checks the function with what Knative reports:
+3. **Check.** Kargo checks the function against what Knative reports:
    - Argo CD's health for the Function is not Degraded
    - its Revision pods are ready
    - nothing restarts
@@ -321,7 +321,7 @@ fn-delivery
 | Tab | What it shows or does |
 |---|---|
 | **Overview** | URL, runtime, triggers, scale, concurrency, timeout, image digest, ready revision, ownership, and conditions |
-| **Revisions & traffic** | Every Revision with its image, and how traffic is split between them |
+| **Revisions & traffic** | Every Revision with its image, and which one receives the traffic |
 | **Scale** | Pods running now, pods the autoscaler wants, limits and target |
 | **Pods & logs** | Pod list and a live log stream from `user-container` |
 | **Metrics** | Requests, 5xx errors, p95 latency, CPU and memory over 1, 6 or 24 hours |
@@ -331,13 +331,13 @@ fn-delivery
 | **Delete** | Deletes the owning Application, and the repository too if you tick the box |
 
 - **Invoke.** The Console server sends the request, as you, to the function's own URL; it never comes from your browser. The body can be up to 64 KiB, the answer is cut at 256 KiB, and the call stops after 15 seconds. Only the function's own hosts are allowed. Every call is audited as `function.invoke`.
-- **Edits go through Git.** Argo CD puts back anything changed by hand on the live Function. So the Configuration tab writes a patch file, `deploy/envs/<env>/function-<name>.patch.yaml`, and opens a pull request. Nothing changes until it merges and the next promotion carries it.
+- **Edits go through Git.** Argo CD puts back anything changed by hand on the live Function. So the Configuration tab writes a patch file, `deploy/envs/<env>/function-<name>.patch.yaml`, and opens a pull request. Nothing changes until the pull request merges and the next promotion carries it.
 - **Other views.** **Deliver → Functions** opens the same page on the Delivery tab. **Adhar Resources → Functions** lists the raw `Function` objects.
 
 ## Security
 
 - **HTTPS ends at the Gateway.** Kourier listens only inside the cluster, and every Knative Service is `cluster-local`. The HTTPRoute is the only public way in, and `visibility: cluster` removes it.
-- **Function URLs have no login.** Platform UIs sit behind Keycloak single sign-on, but a public function answers anyone who can reach the Gateway. Check callers in your handler, for example a bearer token or a webhook signature. For internal-only functions, use `visibility: cluster`.
+- **Function URLs have no login.** Platform UIs sit behind Keycloak single sign-on, but a public function answers anyone who can reach the Gateway. Check callers in your handler, for example with a bearer token or a webhook signature. For internal-only functions, use `visibility: cluster`.
 - **Network isolation.** Environment namespaces block incoming traffic by default. A function's NetworkPolicy lets in only Knative's own namespaces, for the activator and event delivery.
 - **Signed images only.** Kyverno's `verify-supply-chain-images` policy rejects unsigned `library/*` images from Harbor in every profile. `app-ci` signs every build, and Kargo deploys it by digest.
 - **No secrets in `env`.** Values in `spec.parameters.env` sit in Git as plain text, and the Console warns you. With Dapr on (`dapr.enabled: true`), read secrets through the namespace's Dapr `secretstore` component.
@@ -349,7 +349,7 @@ fn-delivery
 - **Logs.** Write JSON to stdout, as the templates do. Read logs in the Console's Pods & logs tab, or with `kubectl -n <namespace> logs -l serving.knative.dev/service=<name> -c user-container`. In the production profile, Alloy sends them to Loki.
 - **Metrics.** The platform collects metrics from Knative's activator, autoscaler and controller, so request counts and 5xx rates exist for every function. Kargo's checks use them. Per-pod request metrics come from each pod's queue-proxy and need a PodMonitor; the Metrics tab says when they are missing.
 - **Dashboards.** Each function gets the Grafana dashboard `app-<name>`, matched to its Revision pods. The catalog links to it.
-- **Traces.** The OpenTelemetry variables already point at Alloy. Add the OpenTelemetry SDK for your language, and traces flow with no more setup.
+- **Traces.** The OpenTelemetry variables already point at Alloy. Add the OpenTelemetry SDK for your language, and traces flow with no further set-up.
 - **Argo CD health.** A Function is Degraded when it fails to reconcile, when `ServiceReady` is False, or when its hostname is claimed elsewhere. It is Healthy once it is Ready.
 
 ## Enable the engine
@@ -364,7 +364,7 @@ This section is for platform engineers. Functions need these packages:
 | `kargo`, `cert-manager`, `argo-rollout` | Promotion across environments | on | on |
 | `tekton`, `adhar-supply-chain`, `harbor` | `app-ci` and the image registry | on | on |
 
-On a laptop, turn the engine on with the CLI. `adhar stack enable` edits the stack files, and `adhar upgrade` applies them. It needs an editable copy of the stack; see [Customization](/docs/operations/customization).
+On a laptop, turn the engine on with the CLI. `adhar stack enable` edits the stack files, and `adhar upgrade` applies them. This needs an editable copy of the stack; see [Customization](/docs/operations/customization).
 
 ```bash
 adhar stack enable knative dapr

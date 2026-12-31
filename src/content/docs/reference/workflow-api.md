@@ -9,7 +9,7 @@ path: "/docs/reference/workflow-api"
 
 This page lists everything you can write and read for durable workflows: the `DurableWorkflow` document, the three request objects, the `TemporalNamespace` and `DurableWorker` APIs, the step Jobs, the roles, the policies and the commands of `adhar workflow` and `adhar gameday`. It ends with the Argo Workflows step catalogue. Use it when you write or debug a workflow by hand. [Workflows](/docs/core-concepts/workflows) explains how the pieces fit.
 
-> **Status:** `status:complete` — every field and command below is implemented. The `temporal` package that serves the four `workflows.adhar.io` APIs is on in the production profile and off locally.
+> **Status:** `status:complete` — every field and command below is implemented, with two exceptions marked in the tables: the `Last run` printer column and `defaults.timeout`. The `temporal` package that serves the four `workflows.adhar.io` APIs is on in the production profile and off locally.
 
 ## At a glance
 
@@ -22,7 +22,7 @@ This page lists everything you can write and read for durable workflows: the `Du
 | `TemporalNamespace` | `platform.adhar.io/v1alpha1` | `tns` | Namespaced, in `adhar-system` only | XRD; composition `temporalnamespace-local` | The Project composition only |
 | `DurableWorker` | `platform.adhar.io/v1alpha1` | `dw` | Namespaced | XRD; composition `durableworker-local` | People, beside their application |
 
-The four `workflows.adhar.io` kinds are in the kubectl categories `adhar` and `workflows`. Turning the package off never deletes them, or the objects made from them.
+The four `workflows.adhar.io` kinds are in the kubectl categories `adhar` and `workflows`. Turning the package off never deletes them or the objects made from them.
 
 ## DurableWorkflow
 
@@ -95,7 +95,7 @@ Each template has a `name` (letters, digits, `-` and `_`, at most 128 characters
 | `outputs.jsonPath` | — | A map of parameter name to a simple path (`$.a.b[0].c`) into the JSON body |
 | `resources` | requests `cpu: 10m`, `memory: 32Mi`; limit `memory: 64Mi` | The step pod's resources |
 
-Every HTTP step returns `statusCode` and its `result` is the status code. The step sends an `Idempotency-Key` header of `<workflowId>/<node>@<attempt>` unless you set one.
+Every HTTP step returns `statusCode`, and its `result` is the status code. The step sends an `Idempotency-Key` header of `<workflowId>/<node>@<attempt>` unless you set one.
 
 **`suspend`** — `duration` (required, positive): a durable timer. A suspend without a duration is refused; use an approval to wait for a person.
 
@@ -142,7 +142,7 @@ A step template reads only its inputs and the workflow's parameters. To use anot
 
 ### depends
 
-Argo's grammar: a task name means it Succeeded or was Skipped. `T.Succeeded`, `T.Failed`, `T.Errored`, `T.Skipped`, `T.Omitted`, `T.AnySucceeded` and `T.AllFailed` (for `withItems` tasks) read one result. Combine them with `&&`, `||`, `!` and parentheses. `T.Daemoned` is never true.
+This field uses Argo's grammar: a task name means that the task Succeeded or was Skipped. `T.Succeeded`, `T.Failed`, `T.Errored`, `T.Skipped`, `T.Omitted`, `T.AnySucceeded` and `T.AllFailed` (for `withItems` tasks) read one result. Combine them with `&&`, `||`, `!` and parentheses. `T.Daemoned` is never true.
 
 - A task whose `depends` can no longer come true is **Omitted**.
 - A DAG **fails** when one of its tasks Failed or Errored and no other task's `depends` names that failure.
@@ -150,7 +150,7 @@ Argo's grammar: a task name means it Succeeded or was Skipped. `T.Succeeded`, `T
 
 ### when
 
-CEL over `inputs`, `workflow.parameters`, `tasks` and `item`. `tasks['T']` has `phase`, `outputs.result` and `outputs.parameters`. It must yield a boolean and may not use `{{…}}`.
+The condition is a CEL expression over `inputs`, `workflow.parameters`, `tasks` and `item`. `tasks['T']` has `phase`, `outputs.result` and `outputs.parameters`. It must yield a boolean and may not use `{{…}}`.
 
 - **False:** the task is **Skipped**.
 - **An error:** the task is **Errored**.
@@ -165,7 +165,7 @@ A task with `templateRef: {name: adhar-steps, template: approval, clusterScope: 
 | `forbidSelfApproval` | `false` | `"true"` stops the person who started the run from deciding it |
 | `timeout` | `72h` | With no decision by then, the step fails with `decision=timeout` |
 
-The step's outputs are `decision`, `approver` and `comment`. **`reject` and a timeout fail the step.** Approvers are frozen when the run starts: a group added to the workflow later never counts for that run.
+The step's outputs are `decision`, `approver` and `comment`. **`reject` and a timeout fail the step.** Approvers are frozen when the run starts: a group added to the workflow later never counts for that run. These defaults differ from the Argo `approval` step in the [Argo step catalogue](#argo-step-catalogue): there `timeout` is `4h`, `forbidSelfApproval` is `"true"`, and the step succeeds either way.
 
 ### Argo template tasks
 
@@ -184,7 +184,7 @@ A task whose `templateRef` names a `WorkflowTemplate` of the same namespace, or 
 
 ### Schedules
 
-Each entry of `spec.schedules` becomes one Temporal schedule called `adhar-<workflow>-<name>` in `<ns>.adhar`. The namespace's interpreter creates it, updates it when the workflow's `spec` changes, and deletes it when the entry goes. An unknown field in an entry is refused.
+Each entry of `spec.schedules` becomes one Temporal schedule called `adhar-<workflow>-<name>` in `<ns>.adhar`. The namespace's interpreter creates it, updates it when the workflow's `spec` changes, and deletes it when the entry is removed. An unknown field in an entry is refused.
 
 ```yaml
 spec:
@@ -328,7 +328,7 @@ Decides a waiting approval: an approval task of a canvas run, or an Update of a 
 | `decision` | Yes | `approve` or `reject` |
 | `comment` | No | At most 2048 characters; it becomes the step's `comment` output |
 
-**On a canvas run**, the interpreter refuses an approval for another run, for a node that is not waiting, from someone in none of the frozen `approvers`, from the run's starter under `forbidSelfApproval`, and any second decision of the same node.
+**On a canvas run**, the interpreter refuses an approval that is for another run, that names a node that is not waiting, that comes from someone in none of the frozen `approvers`, or that comes from the run's starter under `forbidSelfApproval`. It also refuses any second decision on the same node.
 
 **On a code run**, the interpreter sends the Update named by `node` to the workflow, with one argument: `{actor, decision, comment}`. `actor` is the object's `spec.actor`, which admission checked. The run's workflow type and task queue are read from Temporal, never from the request.
 
@@ -433,7 +433,7 @@ Every container, script and HTTP step attempt is a `batch/v1` Job in the run's n
 
 ## TemporalNamespace
 
-The Temporal side of one Kubernetes namespace a Project owns. The Project composition creates one per namespace, named `<project>-temporal` (home) or `<project>-temporal-<env>`, in `adhar-system`, once the `temporal` package is installed. Admission refuses any other creator, and the composition checks every parameter against the owning Project and the target namespace's labels.
+The Temporal side of one Kubernetes namespace that a Project owns. The Project composition creates one per namespace, named `<project>-temporal` (home) or `<project>-temporal-<env>`, in `adhar-system`, once the `temporal` package is installed. Admission refuses any other creator, and the composition checks every parameter against the owning Project and the target namespace's labels.
 
 ```yaml
 apiVersion: platform.adhar.io/v1alpha1
@@ -603,7 +603,7 @@ In Temporal, people hold `read` on their own project's namespaces and nothing mo
 | `adhar-durable-request-actor` (P5) | The three request kinds | Fail closed | `spec.actor` must equal the caller's username and exact set of groups. In prod, only staff and organisation admins may terminate or reset |
 | `adhar-temporal-tenancy-origin` (P6) | `TemporalNamespace` | Fail closed | Only Crossplane may create one, and only in `adhar-system` |
 | `adhar-durableworkflow-gitops-only` (P1) | `DurableWorkflow` | Ignore | In test and prod namespaces, only Argo CD or Crossplane may create, change or delete one |
-| `adhar-durableworkflow-drafts-dev-only` (P2) | `DurableWorkflow` | Ignore | A draft (label `adhar.io/workflow-draft: "true"`) only in dev, named `<definition>-draft-<user>`, with an `adhar.io/draft-expires` time at most seven days ahead |
+| `adhar-durableworkflow-drafts-dev-only` (P2) | `DurableWorkflow` | Ignore | A draft (label `adhar.io/workflow-draft: "true"`) is allowed only in dev. It must be named `<definition>-draft-<user>` and carry an `adhar.io/draft-expires` time at most seven days ahead |
 | `adhar-durable-bounds` (P3) | `DurableWorkflow` | Ignore | A supported contract, at most 200 tasks per DAG, `maxParallel` at most 100, scripts under 64 KiB, resource requests on every step, no literal secret values |
 | `adhar-durableworkflow-draft-expiry` (P4) | `DurableWorkflow` | — | Deletes expired drafts |
 | `adhar-durable-request-expiry` (P4) | The three request kinds | — | Deletes requests 7 days after `settledAt` |
@@ -612,7 +612,7 @@ In Temporal, people hold `read` on their own project's namespaces and nothing mo
 
 ## Command line
 
-`adhar workflow` (aliases `wf`, `workflows`) works on both engines, as you. Persistent flags:
+`adhar workflow` (aliases `wf`, `workflows`) works on both engines and acts as you. Persistent flags:
 
 | Flag | What it does |
 |---|---|
@@ -730,7 +730,7 @@ Three `ClusterWorkflowTemplate`s, written only by Argo CD. Call a step with `tem
 | `http-check` | `url`, `method` (`GET`; `GET`, `HEAD` or `POST`), `successCondition` (`response.statusCode >= 200 && response.statusCode < 300`), `body` (`""`), `timeout` (`5m`) | — |
 | `wait-healthy` | `kind` (`Deployment`, `StatefulSet`, `Rollout` or `Job`), `name`, `timeout` (`10m`) | — |
 | `k6-load` | `url`, `vus` (`10`), `duration` (`60s`), `p95Ms` (`500`), `errorRate` (`0.01`), `failOnThresholds` (`"false"`) | `summary` |
-| `durable-run` | `definition` (a `DurableWorkflow` in the workflow's namespace), `parameters` (`{}`; a JSON object of strings), `timeout` (`23h`) | `result`: the `DurableRun` as JSON. The step succeeds only when the durable run succeeds. It is never retried, because a retry would start a second run. |
+| `durable-run` | `definition` (a `DurableWorkflow` in the workflow's namespace), `parameters` (`{}`; a JSON object of strings), `timeout` (`23h`) | `result`: the `DurableRun` as JSON. The step succeeds only when the durable run succeeds. It is never retried, because a retry would start a second run |
 
 **`adhar-batch-steps`**
 

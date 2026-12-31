@@ -140,9 +140,9 @@ Attach this IAM policy to identity 1. It lists the API calls the provider makes.
 }
 ```
 
-The NAT and address entries are there only so teardown can remove things an in-cluster controller created. Managed mode (`clusterMode: managed`) also needs `eks:*` on the cluster and node groups, plus `iam:CreateRole`, `TagRole`, `GetRole`, `DeleteRole`, `AttachRolePolicy`, `DetachRolePolicy`, `ListAttachedRolePolicies` and `PassRole`. An account that has never run EKS also needs `iam:CreateServiceLinkedRole` for `eks.amazonaws.com` and `eks-nodegroup.amazonaws.com`. The preflight asks IAM about these before anything is built.
+The NAT and address entries are there only so that teardown can remove what an in-cluster controller created. Managed mode (`clusterMode: managed`) also needs `eks:*` on the cluster and node groups, plus `iam:CreateRole`, `TagRole`, `GetRole`, `DeleteRole`, `AttachRolePolicy`, `DetachRolePolicy`, `ListAttachedRolePolicies` and `PassRole`. An account that has never run EKS also needs `iam:CreateServiceLinkedRole` for `eks.amazonaws.com` and `eks-nodegroup.amazonaws.com`. The preflight asks IAM about these before anything is built.
 
-> **Note:** Too few permissions can look like a missing image. The first call that is usually denied is `ec2:DescribeImages`, which shows up as "no AMI found", not as a permissions error.
+> **Note:** Too few permissions can look like a missing image. The first denied call is usually `ec2:DescribeImages`, which shows up as "no AMI found", not as a permissions error.
 
 **Check** the identity and one real permission:
 
@@ -155,7 +155,7 @@ The second command must fail with `DryRunOperation` (allowed), not `Unauthorized
 
 ### vCPU quota
 
-`L-1216C47A` is *Running On-Demand Standard (A, C, D, H, I, M, R, T, Z) instances*. It counts **vCPUs, not machines**, and a new account often starts at 5. Size it for `maxWorkers`. The shipped `examples/aws-config.yaml` runs one `m6i.xlarge` control plane plus up to ten `r6i.xlarge` workers: 4 + (10 × 4) = **44 vCPU**. A lower `maxWorkers` needs less. Raising the quota takes a support case.
+`L-1216C47A` is *Running On-Demand Standard (A, C, D, H, I, M, R, T, Z) instances*. It counts **vCPUs, not machines**, and a new account often starts at 5. Size it for `maxWorkers`. The shipped `examples/aws-config.yaml` runs one `r6i.xlarge` control plane (4 vCPU), up to four `r6i.2xlarge` workers (8 vCPU each) and the 8-vCPU models node: 4 + (4 × 8) + 8 = **44 vCPU**. A lower `maxWorkers` needs less. Raising the quota takes a support case.
 
 ```bash
 aws service-quotas get-service-quota --service-code ec2 --quota-code L-1216C47A \
@@ -164,11 +164,11 @@ aws service-quotas get-service-quota --service-code ec2 --quota-code L-1216C47A 
 
 > **Check:** the value is at least 44 for the shipped config.
 
-Elastic IP, NAT gateway and load balancer quotas are not checked first. If the identity cannot call `servicequotas:GetServiceQuota`, the vCPU check only warns and the run continues, so grant it.
+Elastic IP, NAT gateway and load balancer quotas are not checked first. If the identity cannot call `servicequotas:GetServiceQuota`, the vCPU check only warns and the run continues, so grant that permission.
 
 ### Route 53 zone
 
-`globalSettings.defaultHost` is the name every URL ends in, and the wildcard certificate covers `*.<defaultHost>`. It must be a subdomain delegated to a Route 53 **public** hosted zone. Adhar never creates the zone.
+`globalSettings.defaultHost` is the name every URL ends in, and the wildcard certificate covers `*.<defaultHost>`. This name must be a subdomain delegated to a Route 53 **public** hosted zone. Adhar never creates the zone.
 
 1. Create the zone and read its nameservers:
 
@@ -290,19 +290,19 @@ environments:                           # dev, test and prod: namespaces on ONE 
 |---|---|---|
 | Control plane | 4 vCPU / 32 GiB (`r6i.xlarge`) | The platform has many CRDs, which makes a smaller API server unstable. Its memory also grows with every resource stored, so `adhar config validate` warns below 32 GiB. Burstable types (`t3.*`) slow etcd down in ways that look like a network fault. |
 | Workers | 8 vCPU / 64 GiB (`r6i.2xlarge`), at least two | With node-local storage as the default, memory per worker is the limit, and vCPU is what the quota counts. Two is the minimum; the autoscaler adds more during the first sync. |
-| Disk | 128 GiB gp3 in the example | The image cache (about 40 GB) and the small node-local volumes share this disk. The stores that keep growing (RustFS, Harbor's registry, Loki) use `adhar-block` volumes of their own. Too small a disk, and the kubelet adds a `disk-pressure:NoSchedule` taint that looks like a CPU shortage. |
+| Disk | 128 GiB gp3 in the example | The image cache (about 35 GiB) and the small node-local volumes share this disk. The stores that keep growing (RustFS, Harbor's registry, Loki) use `adhar-block` volumes of their own. Too small a disk, and the kubelet adds a `disk-pressure:NoSchedule` taint that looks like a CPU shortage. |
 
 **Quota for the example:** one 4-vCPU control plane, up to four 8-vCPU workers and the 8-vCPU models node come to **44 vCPU**.
 
 ### Highly available control plane
 
-`status:in-progress`
+`status:complete`
 
-A compute-mode cluster has one control plane by default. With `enableHAMode: true` it asks for **three**, with stacked etcd, behind a Network Load Balancer named `<cluster>-api` that Adhar creates. This path is built but has not yet run end to end.
+A compute-mode cluster has one control plane by default. With `enableHAMode: true` it asks for **three**, with stacked etcd, behind a Network Load Balancer named `<cluster>-api` that Adhar creates.
 
 - Three `r6i.xlarge` control planes use 12 vCPU of quota before the first worker.
 - To keep one control plane with `enableHAMode: true`, add `- { key: controlPlaneReplicas, value: "1" }` to the environment's `clusterConfig`.
-- The load balancer and the control planes sit in one subnet, so in one availability zone. The control plane survives losing a machine, not the zone.
+- The load balancer and the control planes sit in one subnet, and so in one availability zone. The control plane survives the loss of a machine, but not of the zone.
 - A cluster built with one control plane cannot become highly available in place. Build a new cluster.
 - EKS ignores this setting: AWS runs that control plane.
 
@@ -442,7 +442,7 @@ adhar upgrade --name dev --yes                                     # update foun
 adhar cluster upgrade adhar --version 1.37.2 -p aws -f config.yaml # Kubernetes itself
 ```
 
-On a cloud the `AdharPlatform` resource is named after the environment you built (`dev` here). `adhar upgrade` looks for one named `adhar` unless you pass `--name`. Find the name with `kubectl -n adhar-system get adharplatform`.
+On a cloud, the `AdharPlatform` resource is named after the environment you built (`dev` here). `adhar upgrade` looks for one named `adhar` unless you pass `--name`. Find the name with `kubectl -n adhar-system get adharplatform`.
 
 ### Tear down
 
@@ -452,7 +452,7 @@ adhar down -f config.yaml --env dev --keep-volumes             # keep the cluste
 adhar down -f config.yaml --env dev --purge-orphaned-volumes   # also sweep untagged leftovers
 ```
 
-`adhar down` shows what it will delete and asks you to type `yes` (skip with `--yes` or `--force`). Use the same config file you used for `up`. With any other file it prints `Nothing was deleted.` and names the providers it searched.
+`adhar down` shows what it will delete and asks you to type `yes` (skip with `--yes` or `--force`). Use the same config file you used for `up`. With any other file, it prints `Nothing was deleted.` and names the providers it searched.
 
 > **Warning:** `--env dev` removes the whole cluster. With `isolation: namespace`, `dev`, `test` and `prod` share the one cluster `adhar`, so tearing down any of them deletes all three. If you passed `--name` to `adhar up`, pass the same `--name` to `adhar down`.
 
@@ -484,7 +484,7 @@ aws ec2 describe-volumes --region $R --filters Name=status,Values=available \
 
 ### Cost
 
-While the cluster runs you pay for:
+While the cluster runs, you pay for:
 
 - node hours: `maxWorkers` is your spend ceiling as well as your quota ceiling
 - one load balancer per `LoadBalancer` Service
@@ -505,7 +505,7 @@ Node-local volumes cost nothing extra. Adhar creates no NAT gateway, so there ar
 | EKS: preflight `✖ EKS pod addresses` | The node subnet is smaller than a `/22` | Remove `vpcConfig.subnetCidrs`, or set a `/22` or larger |
 | EKS: `kubectl` cannot log in on another machine | The kubeconfig logs in through `aws eks get-token` | Install the `aws` CLI there and give it credentials |
 | Order fails with `SERVFAIL looking up CAA` | `example.com` is delegated to nameservers holding no zone | Delegate only the platform subdomain |
-| Trusted TLS never issues although the cluster builds | Adhar used an instance role or SSO session, so DNS-01 got temporary credentials | Use static keys; Route 53 DNS-01 needs them |
+| A trusted certificate is never issued, although the cluster builds | Adhar used an instance role or SSO session, so DNS-01 got temporary credentials | Use static keys; Route 53 DNS-01 needs them |
 | Pods `Pending` with `exceed max volume count` | More `adhar-block` claims than the instances can attach | Add workers, or move the workload to `adhar-local` |
 | Node tainted `disk-pressure` soon after boot | The disk is too small for the image cache plus node-local volumes | Raise `diskSizeGb` under the provider's `config:` |
 | `down` says `Nothing was deleted.` | The config file does not define the provider that built the cluster | Use the file you ran `up` with |

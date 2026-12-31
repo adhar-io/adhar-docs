@@ -130,7 +130,7 @@ management:
 What these lines do:
 
 - `adhar.kit.modules.<id>` switches `AdharFacade` getters on and off. Eleven are on by default: `logging`, `metrics`, `tracing`, `resilience`, `security`, `persistence`, `cache`, `messaging`, `config`, `health`, `docs`. Eleven are off: `ai`, `analytics`, `kubernetes`, `dapr`, `grpc`, `graphql`, `batch`, `notification`, `event-sourcing`, `perf-profiler`, `rewrite`.
-- `adhar.security.authorization.permit-all` is needed because `adhar-kit-security` switches on as soon as it is on the classpath. It then requires a login on every path except `/actuator/health` and `/actuator/info`. With no JWT issuer set, every other request gets `403`. Before you deploy, replace `"/**"` with real rules and set `adhar.security.jwt.issuer-uri` or `adhar.security.jwt.jwk-set-uri`.
+- You need `adhar.security.authorization.permit-all` because `adhar-kit-security` switches on as soon as it is on the classpath. It then requires a login on every path except `/actuator/health` and `/actuator/info`. With no JWT issuer set, every other request gets `403`. Before you deploy, replace `"/**"` with real rules and set `adhar.security.jwt.issuer-uri` or `adhar.security.jwt.jwk-set-uri`.
 - You do not need a database. With no `spring.datasource.url`, `adhar-kit-persistence` turns off the JDBC, JPA and Flyway auto-configuration and logs that it did.
 
 ## Step 3: Write the service
@@ -217,7 +217,7 @@ Start the service:
 mvn spring-boot:run
 ```
 
-**Check:** the startup log shows the Adhar Kit banner. `adhar-kit-logging` writes logs as JSON, so the banner text is in the `message` field of several lines in a row from `AdharKitAutoConfiguration`:
+**Check:** the startup log shows the Adhar Kit banner. `adhar-kit-logging` writes logs as JSON, so the banner text appears in the `message` field of several lines in a row from `AdharKitAutoConfiguration`:
 
 ```text
 ===============================================================================
@@ -283,7 +283,7 @@ curl -s http://localhost:8080/actuator/adhar
 }
 ```
 
-`GET /actuator/adhar/{id}` returns one module, for example `/actuator/adhar/cache`. `status` only shows the switch: `UP` means switched on. It is not a health check.
+`GET /actuator/adhar/{id}` returns one module, for example `/actuator/adhar/cache`. `status` shows only the switch: `UP` means switched on. It is not a health check.
 
 ## Troubleshooting
 
