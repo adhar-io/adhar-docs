@@ -51,6 +51,7 @@ Each row is a job most teams pay a separate service for. Adhar ships an open-sou
 | Deployments and promotion | A hosted CD service | **Argo CD**, **Kargo** and **Argo Rollouts** | On by default |
 | Cloud dev environments | GitHub Codespaces | **Coder** | On by default |
 | AI pull-request review | A hosted AI review bot | **PR-Agent**: describes, reviews and suggests improvements on every Gitea pull request | On by default |
+| API gateway | Kong, Apigee | **Apache APISIX**: one address for your APIs, with sign-in on each route | On by default |
 | Workflows, approvals and runbooks | A hosted workflow engine | **Argo Workflows**; **Temporal** for long-running, durable workflows | On by default |
 
 ### Plan and design

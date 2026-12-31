@@ -125,7 +125,7 @@ The contract knows nine categories. Seven have packages wired in, each with a fo
 | **infrastructure** | Provisioning engines and node runtimes | `crossplane`, `terraform`, `kata-containers`, `gpu-operator` |
 | **security** | Sign-in, secrets, policy, runtime and supply-chain security | `keycloak`, `adhar-local-budget` (on locally only), `openbao`, `vault`, `external-secrets`, `cert-manager`, `kyverno`, `adhar-kyverno-policies`, `adhar-policy-packs`, `adhar-policy-reporter`, `adhar-supply-chain-policies`, `adhar-supply-chain-policies-enforce`, `adhar-tenant-quotas`, `adhar-credential-rotation`, `falco`, `tetragon`, `trivy`, `cosign` |
 | **observability** | Metrics, logs, traces, profiles, network flows, cost, alerts | `kube-prometheus`, `mimir`, `loki`, `tempo`, `alloy`, `faro`, `beyla`, `pyroscope`, `pixie`, `hubble`, `hubble-l7-visibility`, `metrics-server`, `victoria-metrics`, `fluent-bit`, `opencost`, `adhar-cost-governance`, `oncall`, `headlamp`, `langfuse` (AI call tracing) |
-| **application** | Delivery, supply chain, runtimes and developer tools | `tekton`, `buildpack`, `harbor`, `nexus`, `adhar-supply-chain`, `adhar-supply-chain-kyverno`, `adhar-libraries`, `adhar-scorecards`, `adhar-preview-environments`, `adhar-preview-environments-kyverno`, `argo-events`, `argo-rollout`, `argo-workflows`, `argo-workflows-triggers`, `temporal`, `kargo`, `keda`, `knative`, `dapr`, `external-dns`, `coder`, `k6`, `litmus`, `n8n`, `posthog`, `plane`, `penpot`, `baserow`, `strapi`, `tolgee`, `tooljet` |
+| **application** | Delivery, supply chain, runtimes and developer tools | `tekton`, `buildpack`, `harbor`, `nexus`, `adhar-supply-chain`, `adhar-supply-chain-kyverno`, `adhar-libraries`, `adhar-scorecards`, `adhar-preview-environments`, `adhar-preview-environments-kyverno`, `argo-events`, `argo-rollout`, `argo-workflows`, `argo-workflows-triggers`, `temporal`, `apisix`, `kargo`, `keda`, `knative`, `dapr`, `external-dns`, `coder`, `k6`, `litmus`, `n8n`, `posthog`, `plane`, `penpot`, `baserow`, `strapi`, `tolgee`, `tooljet` |
 | **data** | Databases, streaming, object storage, lakehouse, ML and BI | `cnpg`, `mongodb`, `mysql-operator`, `mariadb-operator`, `neo4j`, `valkey`, `valkey-admin`, `redis`, `rabbitmq`, `kafka-operator`, `kafka-ui`, `opensearch`, `rustfs`, `minio`, `trino`, `airbyte`, `dagster`, `prefect`, `spark-operator`, `kubeflow`, `jupyterhub`, `mlflow`, `metabase`, `open-metadata`, `libredb-studio` |
 | **ai** | The AI agent layer ([Adhar AI](/docs/core-concepts/adhar-ai)) and model serving ([Self-Hosted Models](/docs/core-concepts/models)) | `adhar-ai`, `agentgateway`, `k8sgpt`, `pr-agent`, `adhar-models`, `llm-d`, `llm-d-cpu`, `llm-d-gpu`, `vllm`, `vllm-cpu`, `vllm-gpu` |
 
@@ -222,6 +222,7 @@ Every UI uses the same Keycloak realm (`adhar`), so you sign in once. A URL work
 | Harbor | `https://harbor.adhar.localtest.me:8443` | Container registry (signed images) |
 | Headlamp | `https://headlamp.adhar.localtest.me:8443` | Kubernetes UI (production profile) |
 | Hubble | `https://hubble.adhar.localtest.me:8443` | Live network flows (production profile) |
+| APISIX | `https://apisix.adhar.localtest.me:8443` | Admin UI of the API gateway, for platform staff (production profile) |
 
 To list the addresses on your own platform, read the routes. Get passwords from the CLI:
 
@@ -254,6 +255,7 @@ Platform services are also what your apps run on:
   - In **production only**, the `adhar-supply-chain-policies` pack adds `verify-image-signatures`, `restrict-image-registries` and `disallow-latest-tag`, each in an Audit and an Enforce version. It is off locally.
 - **Observability:** telemetry is collected automatically. Once a package is on, Grafana sees it. Each organisation's metrics, logs and traces are stored separately; see [Observability](/docs/operations/observability#tenancy-who-sees-which-data).
 - **Workflows:** Argo Workflows (production profile) runs step-by-step jobs, approvals and game days. Temporal (`temporal`, on in production, opt-in locally) runs durable workflows that wait on people, timers and signals. See [Workflows](/docs/core-concepts/workflows).
+- **APIs:** Apache APISIX (`apisix`, on in production, opt-in locally) is the API gateway. It serves your APIs at `https://api.<host>/<namespace>/…`, behind the platform Gateway. You publish an API with an `ApisixRoute` in your own namespace, and the shared `keycloak-jwt` plugin config makes the route ask for a Keycloak token.
 - **Policy:** Kyverno lets workloads in or turns them away. When an Enforce-mode policy rejects one, the message names the policy.
 - **Self-service infrastructure:** request databases, caches and buckets as [Control Plane](/docs/core-concepts/control-plane) objects.
 - **Readiness:** every 30 minutes, `adhar-scorecards` scores every service 0–100 from signals in the cluster. It writes the `adhar-scorecards` ConfigMap, which the Console reads. To score now and read the result:

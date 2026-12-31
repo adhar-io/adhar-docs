@@ -135,7 +135,7 @@ const Footer = () => {
           {/* Bottom section with improved layout */}
           <div className="flex flex-col lg:flex-row justify-between items-center space-y-4 lg:space-y-0">
             <p className="text-sm md:text-base text-muted-foreground text-center lg:text-left">
-              &copy; 2026 Anvita Systems Pvt Ltd. All rights reserved.
+              &copy; 2027 Anvita Systems Pvt Ltd. All rights reserved.
             </p>
             
             <div className="flex flex-wrap justify-center lg:justify-end gap-x-5 md:gap-6">

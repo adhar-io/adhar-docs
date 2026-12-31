@@ -54,6 +54,7 @@ const META: Record<string, { name: string; tagline: string; logo: string }> = {
   "pr-agent": { name: "PR-Agent", tagline: "Automated pull-request review", logo: gh("qodo-ai") },
   vllm: { name: "vLLM", tagline: "Self-hosted LLM inference server", logo: `${SI}/vllm` },
   // Delivery and applications
+  apisix: { name: "Apache APISIX", tagline: "API gateway with sign-in per route", logo: `${J}/apache/apisix@master/logos/apache-apisix.png` },
   "argo-events": { name: "Argo Events", tagline: "Event-driven automation", logo: ARGO },
   "argo-rollout": { name: "Argo Rollouts", tagline: "Canary and blue-green delivery", logo: ARGO },
   "argo-workflows": { name: "Argo Workflows", tagline: "Container-native workflow engine", logo: ARGO },
@@ -74,6 +75,7 @@ const META: Record<string, { name: string; tagline: string; logo: string }> = {
   plane: { name: "Plane", tagline: "Project and issue tracking", logo: gh("makeplane") },
   posthog: { name: "PostHog", tagline: "Product analytics", logo: gh("PostHog") },
   strapi: { name: "Strapi", tagline: "Headless CMS", logo: `${SI}/strapi` },
+  temporal: { name: "Temporal", tagline: "Durable workflows that wait and resume", logo: `${SI}/temporal` },
   tekton: { name: "Tekton", tagline: "Kubernetes-native CI pipelines", logo: `${J}/cdfoundation/artwork/former_project_logos/tekton/icon/color/tekton-icon-color.svg` },
   tolgee: { name: "Tolgee", tagline: "Localisation and translation", logo: gh("tolgee") },
   tooljet: { name: "ToolJet", tagline: "Low-code internal tools", logo: gh("ToolJet") },
@@ -122,6 +124,7 @@ const META: Record<string, { name: string; tagline: string; logo: string }> = {
   headlamp: { name: "Headlamp", tagline: "Kubernetes web UI", logo: `${CNCF}/headlamp/icon/color/headlamp-icon-color.png` },
   hubble: { name: "Hubble", tagline: "Network flow visibility", logo: `${J}/cilium/hubble@main/Documentation/images/hubble_logo.png` },
   "kube-prometheus": { name: "Prometheus", tagline: "Metrics, alerting and Grafana", logo: `${DEV}/prometheus/prometheus-original.svg` },
+  langfuse: { name: "Langfuse", tagline: "Tracing and cost for AI model calls", logo: gh("langfuse") },
   "loki-stack": { name: "Grafana Loki", tagline: "Log store", logo: "https://grafana.com/static/img/logos/logo-loki.svg" },
   "metrics-server": { name: "metrics-server", tagline: "Resource metrics for autoscaling", logo: KUBERNETES },
   mimir: { name: "Grafana Mimir", tagline: "Long-term metrics storage", logo: "https://grafana.com/static/img/logos/logo-mimir.svg" },
