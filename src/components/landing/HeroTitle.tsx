@@ -1,6 +1,5 @@
 import React from 'react';
-import { Download } from "lucide-react";
-import { EBOOK_URL } from "./EbookSection";
+import { ArrowRight } from "lucide-react";
 import { delay, focusRing, rise } from "./styles";
 
 interface HeroTitleProps {
@@ -9,11 +8,10 @@ interface HeroTitleProps {
 
 const HeroTitle = ({ isVisible }: HeroTitleProps) => (
   <div className="mx-auto max-w-4xl">
-    {/* Announcement pill — downloads the ebook */}
+    {/* Announcement pill — scrolls to the ebook section further down the page */}
     <div className={rise(isVisible)}>
       <a
-        href={EBOOK_URL}
-        download
+        href="/#ebook"
         className={`group inline-flex items-center gap-2 rounded-full border border-border/70 bg-background/70 backdrop-blur py-1 pl-1 pr-3 text-xs font-medium text-muted-foreground shadow-[var(--shadow-xs)] transition-colors hover:border-border hover:text-foreground ${focusRing}`}
       >
         <span className="rounded-full bg-primary px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-primary-foreground">
@@ -21,7 +19,7 @@ const HeroTitle = ({ isVisible }: HeroTitleProps) => (
         </span>
         <span className="sm:hidden">Free ebook: Platform Engineering with ADHAR</span>
         <span className="hidden sm:inline">Free ebook: Practical Platform Engineering with ADHAR</span>
-        <Download className="h-3 w-3 transition-transform group-hover:translate-y-0.5" aria-hidden />
+        <ArrowRight className="h-3 w-3 transition-transform group-hover:translate-x-0.5" aria-hidden />
       </a>
     </div>
 
