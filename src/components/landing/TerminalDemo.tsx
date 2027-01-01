@@ -6,7 +6,8 @@ import TerminalContent, { WORDMARK, type Block, type Line, type Seg } from './te
 // A session replayed from the CLI's own renderers at v0.1.108: the wordmark
 // banner, run header, stage checklist, ready panel, status boxes, credentials
 // table and sign-off are laid out and coloured the way cmd/helpers draws them
-// on a dark terminal. `adhar get status` stops after Cluster Resources (the
+// on a dark terminal. `adhar help` is the installed CLI's own text (v0.1.109).
+// `adhar get status` stops after Cluster Resources (the
 // conditions, packages and URL sections that follow are left out). The
 // timings, counts, host and passwords are illustrative — no password here was
 // ever real.
@@ -38,6 +39,10 @@ const C = {
   readyBorder: 'text-[#636FF6]',
   th: 'font-bold text-[#94a3b8]',
   rule: 'text-[#334155]',
+  cmd: 'font-bold text-[#58a6ff]',
+  desc: 'text-[#8b949e]',
+  faint: 'text-[#484f58]',
+  green: 'text-[#3fb950]',
 };
 
 const BLANK: Line = [];
@@ -117,6 +122,134 @@ const FOOTER: Line[] = [
   BLANK,
   [['  Adhar • Built with ', C.signOff], ['❤️', C.heart], [' for developers!', C.signOff]],
   BLANK,
+];
+
+// `adhar help`: the root help, as cmd/helptext.go lays it out. It prints its
+// own banner and sign-off, and the same persona groups, flags and examples.
+const HELP_GROUPS: [icon: string, name: string, subtitle: string, commands: [string, string][]][] = [
+  ['▸‍⎔', 'DEVELOP', 'build, ship & self-serve resources', [
+    ['ai', "⎔ Ask, investigate and act through the platform's own AI data plane"],
+    ['application', 'Manage the application development lifecycle'],
+    ['batch', "Run and operate the platform's batch jobs"],
+    ['bucket', 'Self-service S3 object storage for your applications'],
+    ['cache', 'Self-service in-memory cache (Valkey/Redis) for your applications'],
+    ['database', 'Database management and operations'],
+    ['environment', 'Manage platform environments'],
+    ['function', 'Create and manage serverless Functions on the platform'],
+    ['gitops', 'Manage GitOps operations and ArgoCD'],
+    ['organisation', 'Create and inspect organisations (Organisation → Team → Project → Application)'],
+    ['pipeline', 'Manage CI/CD pipelines'],
+    ['project', 'Manage Adhar projects (Organisation → Team → Project → Application)'],
+    ['release', "Promote an application's build into an environment (a Kargo promotion, as an object)"],
+    ['repo', 'Self-service code repositories (Gitea + CI + image registry)'],
+    ['routes', 'Inspect and manage Services, endpoints and ingress routes'],
+    ['storage', 'Manage storage and volumes'],
+    ['team', 'Create and inspect teams inside an organisation'],
+    ['workflow', 'Run, watch and operate Argo Workflows runs, templates and schedules'],
+  ]],
+  ['▸', 'OBSERVE', 'health, logs, metrics & traces', [
+    ['events', 'Read the platform event stream'],
+    ['get', 'Get information about Adhar platform resources'],
+    ['health', 'Check platform health and status'],
+    ['logs', 'View platform logs and events'],
+    ['metrics', 'Manage metrics and monitoring'],
+    ['network', 'Network diagnostics and management'],
+    ['traces', 'Manage distributed tracing'],
+  ]],
+  ['⎔', 'OPERATE', 'day-2 operations', [
+    ['backup', 'Manage platform backups'],
+    ['cluster', 'Manage Kubernetes clusters'],
+    ['gameday', 'Plan, run and review game days (chaos experiments with a hypothesis)'],
+    ['restore', 'Restore platform from Velero backups'],
+    ['scale', 'Manage resource scaling and optimization'],
+    ['upgrade', '→ Upgrade the platform: converge foundation, review stack diff, sync'],
+  ]],
+  ['⛨', 'ADMINISTER', 'platform lifecycle & governance', [
+    ['auth', 'Manage authentication and authorization'],
+    ['compliance', "Control posture from the platform's policy reports"],
+    ['config', 'Manage Adhar platform configuration'],
+    ['controller', '⎔ Run the platform controller manager (adhar-controlplane mode)'],
+    ['cost', 'What the platform is spending, per namespace and team'],
+    ['down', 'Tears down an Adhar environment and cleans up its resources'],
+    ['fleet', 'Operate every registered workload cluster as one fleet'],
+    ['policy', 'Manage platform policies'],
+    ['secrets', 'Manage secrets and sensitive data'],
+    ['security', 'Security scanning and management'],
+    ['stack', "▣ Manage the platform's own packages — list, enable, disable, sync"],
+    ['up', '▣ Launch Adhar Internal Developer Platform'],
+    ['webhook', 'Manage webhooks and integrations'],
+  ]],
+  ['▸', 'UTILITIES', 'tooling', [
+    ['completion', 'Generate the autocompletion script for the specified shell'],
+    ['dev', 'Run your working tree on the cluster and re-sync on every save'],
+    ['help', 'Get help on any command'],
+    ['push', 'Create the Deployment and Service for a service built by app-ci'],
+    ['version', 'Print the version information of Adhar'],
+  ]],
+];
+
+const label = (text: string): Line => [[`  ${text}`, C.highlight]];
+
+const HELP: Line[] = [
+  ...BANNER,
+  [['  The Open Foundation for your Internal Developer Platform', C.info]],
+  BLANK,
+  ...[
+    'Adhar turns an empty cloud account or laptop into a complete,',
+    'production-grade internal developer platform with one command. It provisions',
+    'the cluster and then assembles 92 curated CNCF and open-source packages —',
+    'GitOps delivery, CI, observability, security, data and AI — into a single',
+    'coherent whole behind one sign-on and one gateway. Everything is declarative',
+    'and reconciled from Git, so what is running is always what is committed. The',
+    'same commands work locally on Kind and on AWS, Azure, GCP, DigitalOcean and',
+    'Civo.',
+  ].map((l): Line => [[`  ${l}`, C.desc]]),
+  BLANK,
+  label('USAGE'),
+  [['    adhar <command> [flags]', C.green]],
+  BLANK,
+  ...HELP_GROUPS.flatMap(([icon, name, subtitle, commands]): Line[] => [
+    [[`  ${icon}  `], [name, C.title], ['   '], [subtitle, C.desc]],
+    ...commands.map(([cmd, short]): Line => [['    '], ['▸', C.desc], [' '], [cmd.padEnd(12), C.cmd], ['   '], [short, C.desc]]),
+    BLANK,
+  ]),
+  label('GLOBAL FLAGS'),
+  ...[
+    '      --colored-logs[=true|false]   Enable colored output in logs (default true)',
+    '      --debug[=true|false]          Enable debug mode',
+    '  -h, --help[=true|false]           help for adhar',
+    '      --kubeconfig string           Path to the kubeconfig file to use for Platform requests',
+    '      --log-level string            Set the log level (debug, info, warn, error, fatal) (default "info")',
+    '      --no-color[=true|false]       Disable color output',
+    '      --no-footer[=true|false]      Hide the Adhar Platform footer',
+    '      --no-header[=true|false]      Hide the Adhar Platform header',
+    '      --theme string                Theme for markdown rendering (auto, dark, light) (default "auto")',
+    '  -v, --verbose[=true|false]        Enable verbose output',
+  ].map((l): Line => [[`  ${l}`, C.desc]]),
+  BLANK,
+  label('EXAMPLES'),
+  ...[
+    '# Launch a complete local platform in minutes',
+    'adhar up',
+    '',
+    "# Preview what 'up' would do, without changing anything",
+    'adhar up --dry-run',
+    '',
+    '# Check platform health and grab credentials',
+    'adhar get status',
+    'adhar get secrets -p argocd',
+    '',
+    '# Tear the local platform down',
+    'adhar down',
+  ].map((l): Line => (l ? [[`    ${l}`, l.startsWith('#') ? C.faint : C.green]] : BLANK)),
+  BLANK,
+  label('NEXT STEPS'),
+  ...[
+    ['adhar up', 'to launch a local platform'],
+    ['adhar <command> --help', 'for details on any command'],
+    ['adhar version', 'for build information'],
+  ].map(([cmd, desc]): Line => [['    '], ['→', C.green], [' Run '], [cmd, C.cmd], [' '], [desc, C.desc]]),
+  ...FOOTER,
 ];
 
 // `adhar up -f gcp-config.yaml`: the run header, the shared-cluster note, then
@@ -283,6 +416,7 @@ const SECRETS: Line[] = (() => {
 const streamed = (lines: Line[]) => (t: number) => lines.slice(0, Math.max(0, Math.floor(t / LINE_MS) + 1));
 
 const SCRIPT = [
+  { command: 'adhar help', runMs: HELP.length * LINE_MS, output: streamed(HELP) },
   { command: 'adhar up -f gcp-config.yaml', runMs: HEAD_MS + TRACK_MS + UP_TAIL.length * LINE_MS, output: upOutput },
   { command: 'adhar get status', runMs: STATUS.length * LINE_MS, output: streamed(STATUS) },
   { command: 'adhar get secrets', runMs: SECRETS.length * LINE_MS, output: streamed(SECRETS) },
@@ -352,7 +486,7 @@ const TerminalDemo = () => {
         <TerminalContent
           blocks={blocks}
           idle={idle}
-          label="Terminal demo: adhar up -f gcp-config.yaml prints the Adhar banner and works through its provisioning checklist on Google Cloud, from preflight to the GitOps sync of 75 platform apps and the models node, then lists the platform URLs and next steps; adhar get status reports the platform healthy with its core services and cluster resources; adhar get secrets lists the admin credentials for ArgoCD, Gitea and Keycloak."
+          label="Terminal demo: adhar help prints the Adhar banner and lists every command by persona (develop, observe, operate, administer, utilities) with the global flags and examples; adhar up -f gcp-config.yaml works through its provisioning checklist on Google Cloud, from preflight to the GitOps sync of 75 platform apps and the models node, then lists the platform URLs and next steps; adhar get status reports the platform healthy with its core services and cluster resources; adhar get secrets lists the admin credentials for ArgoCD, Gitea and Keycloak."
         />
       </div>
     </div>
