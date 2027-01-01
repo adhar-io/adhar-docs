@@ -54,7 +54,7 @@ const META: Record<string, { name: string; tagline: string; logo: string }> = {
   "pr-agent": { name: "PR-Agent", tagline: "Automated pull-request review", logo: gh("qodo-ai") },
   vllm: { name: "vLLM", tagline: "Self-hosted LLM inference server", logo: `${SI}/vllm` },
   // Delivery and applications
-  apisix: { name: "Apache APISIX", tagline: "API gateway with sign-in per route", logo: `${J}/apache/apisix@master/logos/apache-apisix.png` },
+  apisix: { name: "Apache APISIX", tagline: "API gateway with sign-in per route", logo: `${J}/apache/apisix-website@master/website/static/img/logo2.svg` },
   "argo-events": { name: "Argo Events", tagline: "Event-driven automation", logo: ARGO },
   "argo-rollout": { name: "Argo Rollouts", tagline: "Canary and blue-green delivery", logo: ARGO },
   "argo-workflows": { name: "Argo Workflows", tagline: "Container-native workflow engine", logo: ARGO },

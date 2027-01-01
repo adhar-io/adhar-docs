@@ -118,7 +118,7 @@ const About = () => {
     {
       name: "Mahendra Sai Kiran",
       role: "Frontend Engineering & UX",
-      avatar: "",
+      avatar: "/avatars/mahendra-sai-kiran.jpeg",
       bio: "Designs user-centered platform interfaces that simplify complex workflows and deliver consistent, accessible, high-confidence developer experiences.",
       location: "Singapore",
       social: {
