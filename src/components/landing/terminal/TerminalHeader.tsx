@@ -1,5 +1,6 @@
 
 import React from 'react';
+import { Terminal } from 'lucide-react';
 
 interface Props {
   commands: string[];
@@ -15,7 +16,11 @@ const TerminalHeader = ({ commands, active, onSelect }: Props) => (
       <span className="h-3 w-3 rounded-full bg-[#febc2e]" />
       <span className="h-3 w-3 rounded-full bg-[#28c840]" />
     </div>
-    <div className="flex min-w-0 flex-1 gap-1 overflow-x-auto scrollbar-hide font-mono text-[11px] sm:text-xs">
+    <div className="flex shrink-0 items-center gap-2">
+      <Terminal className="h-4 w-4 text-gray-400" />
+      <span className="text-sm font-medium text-gray-400">ADHAR CLI</span>
+    </div>
+    <div className="hidden min-w-0 flex-1 justify-end gap-1 sm:flex overflow-x-auto scrollbar-hide font-mono text-[11px] sm:text-xs">
       {commands.map((command, i) => (
         <button
           key={command}
